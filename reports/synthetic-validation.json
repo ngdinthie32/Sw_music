@@ -1,0 +1,149 @@
+{
+  "report_version": 1,
+  "data_origin": "synthetic",
+  "run_at": "2026-11-17T17:17:31.164Z",
+  "dataset_id": "lb_synthetic_seeded",
+  "run_id": "ba1ae63e-2b22-5a0c-835f-332d611d27f7",
+  "generator_version": "synthetic-v2",
+  "source_output_sha256": "ffd391d2f8e74054c00974d4b9e1ce19a5ae28db674aca0b080d16ac9ea615f5",
+  "analyzed_fact_count": 8000,
+  "query_id": "synthetic_reducer_effects_v1",
+  "filters": {
+    "data_origin": "synthetic",
+    "run_id": "ba1ae63e-2b22-5a0c-835f-332d611d27f7",
+    "effect_eligibility": "is_started AND is_finalized AND ttfa_ms IS NOT NULL"
+  },
+  "method": "two-sided normal 95% confidence intervals with standard errors clustered by synthetic user",
+  "effects": [
+    {
+      "name": "completion_treatment_uplift",
+      "true_effect": 0.08,
+      "estimate": 0.07196491411128603,
+      "lower_95": 0.049143059707574335,
+      "upper_95": 0.09478676851499772,
+      "n_treatment": 3626,
+      "n_control": 3658,
+      "clusters": 2000,
+      "covers_ground_truth": true,
+      "significant_05": true,
+      "unit": "probability"
+    },
+    {
+      "name": "jamendo_ttfa_shift",
+      "true_effect": 500,
+      "estimate": 504.71782958511585,
+      "lower_95": 477.97367627744575,
+      "upper_95": 531.461982892786,
+      "n_treatment": 2464,
+      "n_control": 2374,
+      "clusters": 1950,
+      "covers_ground_truth": true,
+      "significant_05": true,
+      "unit": "ms"
+    },
+    {
+      "name": "early_skip_probability_per_second_ttfa",
+      "true_effect": 0.025,
+      "estimate": 0.023665685562285824,
+      "lower_95": 0.007824558997992174,
+      "upper_95": 0.03950681212657947,
+      "n_treatment": 7284,
+      "n_control": 0,
+      "clusters": 2000,
+      "covers_ground_truth": true,
+      "significant_05": true,
+      "unit": "probability_per_second"
+    },
+    {
+      "name": "negative_local_ttfa_shift",
+      "true_effect": 0,
+      "estimate": -3.7522544242924596,
+      "lower_95": -29.526619173450758,
+      "upper_95": 22.02211032486584,
+      "n_treatment": 2446,
+      "n_control": 2374,
+      "clusters": 1950,
+      "covers_ground_truth": true,
+      "significant_05": false,
+      "unit": "ms"
+    },
+    {
+      "name": "negative_random_tag_completion",
+      "true_effect": 0,
+      "estimate": 0.0035555514003667854,
+      "lower_95": -0.01959271897902585,
+      "upper_95": 0.02670382177975942,
+      "n_treatment": 3673,
+      "n_control": 3611,
+      "clusters": 2000,
+      "covers_ground_truth": true,
+      "significant_05": false,
+      "unit": "probability"
+    }
+  ],
+  "power": {
+    "alpha": 0.05,
+    "target_power": 0.8,
+    "planned_completion_uplift": 0.07999999999999996,
+    "required_independent_units_per_arm": 604,
+    "design_independent_units_per_arm": 1000,
+    "assumption": "independent user outcomes, balanced two-arm allocation, normal two-proportion approximation"
+  },
+  "method_simulations": {
+    "formula_minimum_sample": {
+      "repetitions": 200,
+      "n_per_arm": 604,
+      "true_effect": 0.07999999999999996,
+      "coverage_95": 0.95,
+      "rejection_rate_05": 0.79,
+      "seed": 42,
+      "process": "independent Bernoulli method simulation, separate from raw-event reducer validation"
+    },
+    "planted_effect": {
+      "repetitions": 200,
+      "n_per_arm": 1000,
+      "true_effect": 0.07999999999999996,
+      "coverage_95": 0.94,
+      "rejection_rate_05": 0.945,
+      "seed": 42,
+      "process": "independent Bernoulli method simulation, separate from raw-event reducer validation"
+    },
+    "negative_control": {
+      "repetitions": 200,
+      "n_per_arm": 1000,
+      "true_effect": 0,
+      "coverage_95": 0.96,
+      "rejection_rate_05": 0.04,
+      "seed": 43,
+      "process": "independent Bernoulli method simulation, separate from raw-event reducer validation"
+    },
+    "acceptance": {
+      "coverage_95": [
+        0.9,
+        0.99
+      ],
+      "minimum_power": 0.8,
+      "maximum_false_positive_rate": 0.07
+    },
+    "passes": true
+  },
+  "raw_reducer_dq": {
+    "outcomes": {
+      "completed": 4118,
+      "early_skip": 1004,
+      "start_error": 338,
+      "partial_play": 1969,
+      "playback_error": 193,
+      "cancelled_before_start": 378
+    },
+    "stored_events": 27402,
+    "outcomes_match": true,
+    "duplicate_events": 532
+  },
+  "limits": [
+    "User assignment in raw simulation is deterministic and balanced.",
+    "Confidence-interval calibration repeats an independent Bernoulli method simulation, not 200 complete ETL runs.",
+    "Provider latency contrasts compare group means. The planted value is an additive shift.",
+    "These results validate a controlled method and contain no SW Music beta product result."
+  ]
+}

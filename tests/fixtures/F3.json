@@ -1,0 +1,116 @@
+{
+  "events": [
+    {
+      "event_id": "00000000-0000-4000-8000-0000000003f0",
+      "event_type": "play_requested",
+      "schema_version": "0.1",
+      "occurred_at": "2026-11-06T00:00:00.000Z",
+      "client_monotonic_ms": 0,
+      "tab_id": "00000000-0000-4000-8000-000000000002",
+      "sequence_no": 1,
+      "anonymous_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": null,
+      "play_id": "00000000-0000-4000-8000-000000000003",
+      "provider": "audius",
+      "provider_track_id": "fixture-track",
+      "environment": "dev",
+      "user_group": "internal_dogfood",
+      "is_synthetic": true,
+      "payload": {
+        "context_type": "search",
+        "track_duration_ms": 180000
+      }
+    },
+    {
+      "event_id": "00000000-0000-4000-8000-0000000003f1",
+      "event_type": "play_started",
+      "schema_version": "0.1",
+      "occurred_at": "2026-11-06T00:00:00.000Z",
+      "client_monotonic_ms": 800,
+      "tab_id": "00000000-0000-4000-8000-000000000002",
+      "sequence_no": 2,
+      "anonymous_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": null,
+      "play_id": "00000000-0000-4000-8000-000000000003",
+      "provider": "audius",
+      "provider_track_id": "fixture-track",
+      "environment": "dev",
+      "user_group": "internal_dogfood",
+      "is_synthetic": true,
+      "payload": {
+        "position_ms": 0,
+        "cumulative_playing_ms": 0
+      }
+    },
+    {
+      "event_id": "00000000-0000-4000-8000-0000000003f2",
+      "event_type": "play_heartbeat",
+      "schema_version": "0.1",
+      "occurred_at": "2026-11-06T00:00:00.000Z",
+      "client_monotonic_ms": 10800,
+      "tab_id": "00000000-0000-4000-8000-000000000002",
+      "sequence_no": 3,
+      "anonymous_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": null,
+      "play_id": "00000000-0000-4000-8000-000000000003",
+      "provider": "audius",
+      "provider_track_id": "fixture-track",
+      "environment": "dev",
+      "user_group": "internal_dogfood",
+      "is_synthetic": true,
+      "payload": {
+        "position_ms": 10000,
+        "cumulative_playing_ms": 10000,
+        "player_state": "playing"
+      }
+    },
+    {
+      "event_id": "00000000-0000-4000-8000-0000000003f3",
+      "event_type": "seek_completed",
+      "schema_version": "0.1",
+      "occurred_at": "2026-11-06T00:00:00.000Z",
+      "client_monotonic_ms": 11000,
+      "tab_id": "00000000-0000-4000-8000-000000000002",
+      "sequence_no": 4,
+      "anonymous_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": null,
+      "play_id": "00000000-0000-4000-8000-000000000003",
+      "provider": "audius",
+      "provider_track_id": "fixture-track",
+      "environment": "dev",
+      "user_group": "internal_dogfood",
+      "is_synthetic": true,
+      "payload": {
+        "cumulative_playing_ms": 10000,
+        "from_ms": 10000,
+        "to_ms": 170000
+      }
+    },
+    {
+      "event_id": "00000000-0000-4000-8000-0000000003f4",
+      "event_type": "play_ended",
+      "schema_version": "0.1",
+      "occurred_at": "2026-11-06T00:00:00.000Z",
+      "client_monotonic_ms": 16000,
+      "tab_id": "00000000-0000-4000-8000-000000000002",
+      "sequence_no": 5,
+      "anonymous_id": "00000000-0000-4000-8000-000000000001",
+      "user_id": null,
+      "play_id": "00000000-0000-4000-8000-000000000003",
+      "provider": "audius",
+      "provider_track_id": "fixture-track",
+      "environment": "dev",
+      "user_group": "internal_dogfood",
+      "is_synthetic": true,
+      "payload": {
+        "position_ms": 175000,
+        "cumulative_playing_ms": 15000,
+        "reason": "user_next"
+      }
+    }
+  ],
+  "expected": {
+    "listened_ms": 15000,
+    "early_skip": false
+  }
+}

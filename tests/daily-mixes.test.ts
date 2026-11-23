@@ -1,0 +1,71 @@
+import {describe, it, expect} from 'vitest';
+import {
+  generateDailyMixes,
+  getTodayDateString,
+  millisecondsUntilVietnamDayChanges,
+} from '../apps/web/src/player/dailyMixEngine';
+
+describe('dailyMixEngine', () => {
+  it('rolls over at midnight in Vietnam independent of the host time zone', () => {
+    const beforeMidnight = new Date('2026-11-16T16:59:59.999Z');
+    const midnight = new Date('2026-11-16T17:00:00.000Z');
+
+    expect(getTodayDateString(beforeMidnight)).toBe('2026-11-16');
+    expect(millisecondsUntilVietnamDayChanges(beforeMidnight)).toBe(1);
+    expect(getTodayDateString(midnight)).toBe('2026-11-17');
+    expect(millisecondsUntilVietnamDayChanges(midnight)).toBe(86_400_000);
+  });
+
+  it('generates 4 valid Daily Mixes for today', () => {
+    const mixes = generateDailyMixes('2026-11-16');
+    expect(mixes).toHaveLength(4);
+
+    expect(mixes[0].title).toBe('Daily Mix 1');
+    expect(mixes[1].title).toBe('Daily Mix 2');
+    expect(mixes[2].title).toBe('Daily Mix 3');
+    expect(mixes[3].title).toBe('Daily Mix 4');
+
+    mixes.forEach((mix) => {
+      expect(mix.tracks).toHaveLength(8);
+      expect(new Set(mix.tracks.map((track) => track.youtube_id)).size).toBe(mix.tracks.length);
+      expect(mix.gradient).toContain('linear-gradient');
+      expect(mix.accentColor).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(mix.date).toBe('2026-11-16');
+
+      mix.tracks.forEach((track) => {
+        expect(track.id).toBeTruthy();
+        expect(track.title).toBeTruthy();
+        expect(track.artist).toBeTruthy();
+        expect(track.provider).toBe('youtube');
+        expect(track.youtube_id).toMatch(/^[a-zA-Z0-9_-]{11}$/);
+        expect(track.source_url).toBe(`https://www.youtube.com/watch?v=${track.youtube_id}`);
+        expect(track.streamable).toBe(false);
+        expect(track.stream_url).toBeUndefined();
+        expect(track.analytics_allowed).toBe(false);
+      });
+    });
+  });
+
+  it('produces deterministic output for the same date and salt', () => {
+    const run1 = generateDailyMixes('2026-11-16', 2);
+    const run2 = generateDailyMixes('2026-11-16', 2);
+
+    expect(run1).toEqual(run2);
+  });
+
+  it.each([
+    ['on a new day', '2026-11-17', 0],
+    ['on the next manual refresh', '2026-11-16', 1],
+  ] as const)('changes the first track and membership of each mix %s', (_label, day, variation) => {
+    const initial = generateDailyMixes('2026-11-16');
+    const latest = generateDailyMixes(day, variation);
+
+    initial.forEach((mix, index) => {
+      const initialIds = mix.tracks.map((track) => track.youtube_id);
+      const latestIds = latest[index].tracks.map((track) => track.youtube_id);
+
+      expect(initialIds[0]).not.toBe(latestIds[0]);
+      expect(initialIds.sort()).not.toEqual(latestIds.sort());
+    });
+  });
+});

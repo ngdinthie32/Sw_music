@@ -1,0 +1,1112 @@
+import Fastify, {type FastifyReply, type FastifyRequest} from 'fastify';
+import cors from '@fastify/cors';
+import rateLimit from '@fastify/rate-limit';
+import {registerAccountRoutes, readAccountSession, isAccountMutationAllowed} from './accounts';
+import {expectedTelemetryAccount, isLocalTelemetryRequest, prepareAccountTelemetry, readTelemetryKey, telemetryDevEnabled, telemetryPolicyVersion} from './telemetryPrivacy';
+import {getLicensePolicies} from './licensePolicy';
+import {
+  batchSchema,
+  maxYouTubeInputLength,
+  parseYouTubeUrl,
+  youtubeVideoIdFromUrl,
+  youtubeVideoIdPattern,
+  resolveOfficialYouTubeId,
+  cleanTrackTitle,
+  isMusicTrackCandidate,
+  parseDurationSec,
+  type ListeningEvent,
+  type SearchResults,
+  type Track,
+  type TrackAvailability
+} from '@swmusic/contracts';
+import {getJamendoTrack, searchItunes, searchJamendo} from './musicCatalog';
+import {getCuratedShelves, getReviewedProviders, getReviewedTrack, parseProviderTrackId, reviewOnlineTracks, searchBundledCatalog, toReviewedTrack} from './reviewedCatalog';
+import {registerFavoriteRoutes} from './accountFavorites';
+import {analyticsAdminIds, isAllowedWebOrigin, isLocalPeer, trustedProxyAddresses} from './runtimeConfig';
+
+const discoveryGenres = new Set(['Electronic', 'Hip-Hop/Rap', 'Pop', 'Rock', 'Jazz', 'Ambient', 'R&B/Soul']);
+const listenDataOrigins = new Set(['public_dataset', 'synthetic', 'synthetic_fixture', 'unknown']);
+const playbackDataOrigins = new Set([...listenDataOrigins, 'real_beta', 'internal_dogfood']);
+
+export type StampedEvent = Omit<ListeningEvent, 'user_id'> & {user_id: string | null};
+
+export interface EventStore {
+  ping(): Promise<void | 'schema_incomplete'>;
+  insert(events:StampedEvent[] | ListeningEvent[]):Promise<number>;
+  query?(sql:string, params?:any[]):Promise<{rows:any[]}>;
+}
+export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
+  const production = process.env.NODE_ENV === 'production';
+  const app=Fastify({logger:false,bodyLimit:256*1024,trustProxy:trustedProxyAddresses()});
+  const allowedOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
+  const analyticsAdmins = analyticsAdminIds();
+
+  const requireAnalyticsAccess = async (request: FastifyRequest, reply: FastifyReply) => {
+    reply.header('Cache-Control', 'no-store');
+    if (!production && isLocalPeer(request.raw.socket.remoteAddress) && isLocalPeer(request.ip) &&
+        (!request.headers.origin || isAllowedWebOrigin(request.headers.origin, allowedOrigin, false))) return;
+    if (analyticsAdmins.size && store.query) {
+      try {
+        const user = await readAccountSession(request, store.query);
+        if (user && analyticsAdmins.has(user.id.toLowerCase())) return;
+      } catch {
+        return reply.code(503).send({error: 'Analytics authorization unavailable'});
+      }
+    }
+    return reply.code(403).send({error: 'Analytics access restricted'});
+  };
+
+  app.addHook('onRequest', async (_request, reply) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('X-Frame-Options', 'SAMEORIGIN');
+    reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  });
+  app.register(cors, {
+    origin: (origin, cb) => cb(null, isAllowedWebOrigin(origin, allowedOrigin, production))
+  });
+  app.register(rateLimit,{max:60,timeWindow:'1 minute'});
+  app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin));
+  app.get('/api/health',async()=>({status:'ok',service:'swmusic-api'}));
+  app.register(async (favorites) => registerFavoriteRoutes(favorites, store.query, allowedOrigin));
+  app.get('/api/ready', async (_req, reply) => {
+    try {
+      if (await store.ping() === 'schema_incomplete') {
+        return reply.code(503).send({database: 'unavailable', reason: 'schema_incomplete'});
+      }
+      return {database: 'ready'};
+    } catch {
+      return reply.code(503).send({database: 'unavailable'});
+    }
+  });
+
+  // Register these routes after the rate-limit plugin has attached its onRoute hook.
+  app.register(async (limited) => {
+    limited.get('/api/tracks/curated', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (_request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      try {
+        if (!store.query) return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+        return {shelves: await getCuratedShelves(store.query)};
+      } catch {
+        return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+      }
+    });
+
+    limited.get('/api/tracks/daily-mixes', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (_request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const vietnamOffsetMs = 7 * 60 * 60 * 1000;
+      const localMidnight = new Date(Date.now() + vietnamOffsetMs);
+      localMidnight.setUTCHours(0, 0, 0, 0);
+      const tomorrow = new Date(localMidnight);
+      tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+
+      return reply.send({
+        date: localMidnight.toISOString().slice(0, 10),
+        refreshed_at: new Date(localMidnight.getTime() - vietnamOffsetMs).toISOString(),
+        next_refresh_at: new Date(tomorrow.getTime() - vietnamOffsetMs).toISOString(),
+        status: 'active',
+        cadence: 'daily_midnight_vietnam'
+      });
+    });
+
+    limited.get('/api/tracks/availability', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const {provider, id} = request.query as {provider?: unknown; id?: unknown};
+      if ((provider !== 'audius' && provider !== 'jamendo' && provider !== 'incompetech') || typeof id !== 'string') {
+        return reply.code(400).send({error: 'Invalid track identity'});
+      }
+      const rawId = parseProviderTrackId(provider, id);
+      if (!rawId) return reply.code(400).send({error: 'Invalid track identity'});
+      try {
+        if (!store.query) return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+        const track = await getReviewedTrack(store.query, provider, rawId);
+        if (!track?.stream_url) return reply.code(404).send({error: 'Track unavailable'});
+        if (provider === 'jamendo') {
+          const clientId = process.env.JAMENDO_CLIENT_ID?.trim();
+          if (!clientId) return reply.code(503).send({error: 'Jamendo unavailable'});
+          const liveTrack = await getJamendoTrack(fetcher, rawId, clientId).catch(() => undefined);
+          if (liveTrack === undefined) return reply.code(502).send({error: 'Jamendo unavailable'});
+          if (!liveTrack?.stream_url || liveTrack.license_url?.replace(/\/$/, '') !== track.license_url?.replace(/\/$/, '')) {
+            return reply.code(404).send({error: 'Track unavailable'});
+          }
+          track.stream_url = liveTrack.stream_url;
+        }
+        const availability: TrackAvailability = {track, stream_url: track.stream_url, analytics_allowed: track.analytics_allowed === true};
+        return availability;
+      } catch {
+        return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+      }
+    });
+    // Resolve metadata for an external YouTube link.
+    limited.get('/api/youtube/resolve', {config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const {url, q} = request.query as {url?: unknown; q?: unknown};
+      const candidate = url ?? q;
+      if (typeof candidate !== 'string' || !candidate.trim()) {
+        return reply.code(400).send({ok: false, error: 'Thiếu đường dẫn hoặc truy vấn YouTube.'});
+      }
+      if (candidate.length > maxYouTubeInputLength) {
+        return reply.code(400).send({ok: false, error: 'Đường dẫn YouTube quá dài.'});
+      }
+
+      const input = candidate.trim().replace(/^(?:!play|\/play|!p|\/p)\s+/i, '');
+      const parsed = parseYouTubeUrl(input);
+      const rawVideoId = youtubeVideoIdPattern.test(input) ? input : parsed && youtubeVideoIdFromUrl(parsed);
+      const videoId = rawVideoId ? resolveOfficialYouTubeId(rawVideoId) : null;
+
+      if (!videoId) {
+        return reply.code(400).send({
+          ok: false,
+          error: 'Không tìm thấy ID video YouTube hợp lệ. Vui lòng dán link YouTube (youtube.com, youtu.be, shorts).'
+        });
+      }
+
+      try {
+        const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`;
+        const res = await fetcher(oembedUrl, {signal: AbortSignal.timeout(4500), redirect: 'error'});
+        if (!res.ok) {
+          return reply.code(404).send({
+            ok: false,
+            error: 'Video YouTube này không tồn tại hoặc đã bị gỡ bỏ / đặt ở chế độ riêng tư.'
+          });
+        }
+
+        const data = await res.json() as {title?: unknown; author_name?: unknown} | null;
+        const title = typeof data?.title === 'string' ? data.title.trim().slice(0, 512) : '';
+        const author = typeof data?.author_name === 'string' ? data.author_name.trim().slice(0, 256) : '';
+
+        let rawTitle = title || 'Video YouTube';
+        let artist = author || 'YouTube';
+
+        rawTitle = rawTitle
+          .replace(/\s*(\(|\[)(?:official\s+(?:music\s+)?video|official\s+audio|lyric\s+video|audio|mv|mv\s+hd|m\/v|audio\s+visualizer)(\)|\])/gi, '')
+          .replace(/\s*\|\s*Official\s+Music\s+Video/gi, '')
+          .trim();
+
+        const separator = rawTitle.indexOf(' - ');
+        const prefix = rawTitle.slice(0, Math.max(0, separator)).trim();
+        const channelName = artist.replace(/\s+official$/i, '').trim();
+        if (separator > 0 && prefix.toLocaleLowerCase('vi') === channelName.toLocaleLowerCase('vi')) {
+          artist = prefix;
+          rawTitle = rawTitle.slice(separator + 3).trim();
+        }
+
+        const track: Track = {
+          id: `yt-${videoId}`,
+          provider: 'youtube',
+          youtube_id: videoId,
+          title: rawTitle,
+          artist,
+          album: 'YouTube',
+          duration_ms: 0,
+          source_url: `https://www.youtube.com/watch?v=${videoId}`,
+          artwork_url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          streamable: false,
+          embeddable: true,
+          license_type: 'Standard YouTube License',
+          attribution_text: author || undefined,
+          analytics_allowed: false
+        };
+
+        return reply.send({ok: true, track});
+      } catch {
+        return reply.code(502).send({ok: false, error: 'Không thể kết nối đến máy chủ YouTube.'});
+      }
+    });
+
+    // Search YouTube Music API for official tracks
+    limited.get('/api/youtube/search', {config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const {q, fallback} = request.query as {q?: unknown; fallback?: unknown};
+      if (typeof q !== 'string' || !q.trim()) {
+        return reply.code(400).send({ok: false, error: 'Thiếu từ khóa tìm kiếm.'});
+      }
+      const query = q.trim().slice(0, 120);
+      const apiKey = process.env.YOUTUBE_DATA_API_KEY;
+      const regionCode = process.env.YOUTUBE_REGION_CODE || 'VN';
+
+      if (!apiKey) {
+        if (fallback === 'true' || fallback === '1') {
+          try {
+            const ytSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
+            const searchRes = await fetcher(ytSearchUrl, {
+              signal: AbortSignal.timeout(6000),
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept-Language': 'vi,en;q=0.9'
+              }
+            });
+
+            if (searchRes.ok) {
+              const html = await searchRes.text();
+              let validItems: Track[] = [];
+
+              // Method A: Parse ytInitialData for structured metadata with real duration
+              let data: any = null;
+              const ytMatch = /ytInitialData\s*=\s*(\{[\s\S]+?\});\s*(?:var\s|<\/script>)/.exec(html) ||
+                /var\s+ytInitialData\s*=\s*(\{[\s\S]+?\});/.exec(html);
+              if (ytMatch) {
+                try {
+                  data = JSON.parse(ytMatch[1]);
+                } catch {}
+              }
+              if (!data) {
+                const startIdx = html.indexOf('var ytInitialData = ');
+                if (startIdx !== -1) {
+                  const endIdx = html.indexOf(';</script>', startIdx);
+                  if (endIdx !== -1) {
+                    try {
+                      data = JSON.parse(html.slice(startIdx + 'var ytInitialData = '.length, endIdx));
+                    } catch {}
+                  }
+                }
+              }
+
+              if (data) {
+                try {
+                  const videoRenderers: any[] = [];
+                  const walk = (o: any) => {
+                    if (!o || typeof o !== 'object') return;
+                    if (o.videoRenderer) videoRenderers.push(o.videoRenderer);
+                    for (const k of Object.keys(o)) walk(o[k]);
+                  };
+                  walk(data);
+
+                  for (const v of videoRenderers) {
+                    const rawId = v.videoId;
+                    if (!rawId || typeof rawId !== 'string' || !youtubeVideoIdPattern.test(rawId)) continue;
+                    const rawTitle = v.title?.runs?.map((r: any) => r.text).join('') || v.title?.simpleText || '';
+                    const author = v.ownerText?.runs?.map((r: any) => r.text).join('') || 'YouTube';
+                    const lengthText = v.lengthText?.simpleText || '';
+                    const durationSec = parseDurationSec(lengthText);
+
+                    // STRICT MUSIC FILTER: drop audiobooks, stories, podcasts, news, full albums, short teasers
+                    if (!isMusicTrackCandidate({ title: rawTitle, channel: author, durationSec })) {
+                      continue;
+                    }
+
+                    // Keep title, artwork, and video ID from the same source
+                    const videoId = rawId;
+                    const title = cleanTrackTitle(rawTitle, author);
+                    const artist = author.replace(/\s+official$/i, '').trim() || 'YouTube';
+
+                    let artworkUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+                    if (Array.isArray(v.thumbnail?.thumbnails) && v.thumbnail.thumbnails.length > 0) {
+                      const bestThumb = v.thumbnail.thumbnails[v.thumbnail.thumbnails.length - 1]?.url;
+                      if (bestThumb && typeof bestThumb === 'string' && bestThumb.startsWith('http')) {
+                        artworkUrl = bestThumb;
+                      }
+                    }
+
+                    validItems.push({
+                      id: `yt-${videoId}`,
+                      provider: 'youtube' as const,
+                      youtube_id: videoId,
+                      title,
+                      artist,
+                      album: 'YouTube Music',
+                      duration_ms: durationSec * 1000,
+                      source_url: `https://www.youtube.com/watch?v=${videoId}`,
+                      artwork_url: artworkUrl,
+                      streamable: false,
+                      ...(typeof v.status?.embeddable === 'boolean' ? { embeddable: v.status.embeddable } : {}),
+                      license_type: 'Standard YouTube License',
+                      attribution_text: author,
+                      analytics_allowed: false
+                    });
+
+                    if (validItems.length >= 12) break;
+                  }
+                } catch {
+                  // Fall back to oembed approach below
+                }
+              }
+
+              // Method B: Fallback regex + oembed verification if ytInitialData parsing produced no items
+              if (validItems.length === 0) {
+                const videoIds = [...new Set([...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)].map((m) => m[1]))].slice(0, 10);
+                if (videoIds.length > 0) {
+                  const verifiedItems = await Promise.all(
+                    videoIds.map(async (vid) => {
+                      try {
+                        const oembedRes = await fetcher(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${vid}&format=json`, {
+                          signal: AbortSignal.timeout(4000)
+                        });
+                        if (!oembedRes.ok) return null;
+                        const oembed = await oembedRes.json() as { title?: string; author_name?: string };
+                        if (!oembed.title) return null;
+
+                        const rawTitle = oembed.title;
+                        const author = oembed.author_name || 'YouTube';
+
+                        if (!isMusicTrackCandidate({ title: rawTitle, channel: author })) {
+                          return null;
+                        }
+
+                        const videoId = vid;
+                        const title = cleanTrackTitle(rawTitle, author);
+                        const artist = author.replace(/\s+official$/i, '').trim() || 'YouTube';
+
+                        return {
+                          id: `yt-${videoId}`,
+                          provider: 'youtube' as const,
+                          youtube_id: videoId,
+                          title,
+                          artist,
+                          album: 'YouTube Music',
+                          duration_ms: 0,
+                          source_url: `https://www.youtube.com/watch?v=${videoId}`,
+                          artwork_url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+                          streamable: false,
+                          ...(typeof (oembed as any).status?.embeddable === 'boolean' ? { embeddable: (oembed as any).status.embeddable } : {}),
+                          license_type: 'Standard YouTube License',
+                          attribution_text: oembed.author_name,
+                          analytics_allowed: false
+                        };
+                      } catch {
+                        return null;
+                      }
+                    })
+                  );
+                  validItems = verifiedItems.filter((t): t is NonNullable<typeof t> => t !== null);
+                }
+              }
+
+              if (validItems.length > 0) {
+                validItems.sort((a, b) => {
+                  const isKaraokeA = /karaoke|beat\s*có\s*bè/i.test(a.title);
+                  const isKaraokeB = /karaoke|beat\s*có\s*bè/i.test(b.title);
+                  if (isKaraokeA !== isKaraokeB) return isKaraokeA ? 1 : -1;
+                  return 0;
+                });
+                return reply.send({
+                  ok: true,
+                  items: validItems,
+                  providerStatus: 'ready'
+                });
+              }
+            }
+          } catch {
+            // Fall through to missing_config response
+          }
+        }
+
+        return reply.send({
+          ok: true,
+          items: [],
+          providerStatus: 'missing_config',
+          message: 'Chưa cấu hình YOUTUBE_DATA_API_KEY trên máy chủ.'
+        });
+      }
+
+      try {
+        const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+        searchUrl.searchParams.set('part', 'snippet');
+        searchUrl.searchParams.set('type', 'video');
+        searchUrl.searchParams.set('videoCategoryId', '10'); // Music category
+        searchUrl.searchParams.set('q', query);
+        searchUrl.searchParams.set('maxResults', '15');
+        searchUrl.searchParams.set('regionCode', regionCode);
+        searchUrl.searchParams.set('key', apiKey);
+
+        const res = await fetcher(searchUrl.href, {signal: AbortSignal.timeout(6000), redirect: 'error'});
+        if (!res.ok) {
+          let errData: any = null;
+          try {
+            errData = await res.json();
+          } catch {}
+          const reason = errData?.error?.errors?.[0]?.reason || '';
+          const message = errData?.error?.message || '';
+          const isKeyInvalid = res.status === 400 || reason === 'keyInvalid' || reason === 'badRequest' || /api key/i.test(message);
+          const isQuota = res.status === 403 && (reason === 'quotaExceeded' || reason === 'dailyLimitExceeded' || /quota/i.test(message));
+
+          if (isKeyInvalid) {
+            return reply.send({
+              ok: true,
+              items: [],
+              providerStatus: 'invalid_key',
+              message: 'Khóa YOUTUBE_DATA_API_KEY không hợp lệ hoặc đã hết hạn.'
+            });
+          }
+          if (isQuota || res.status === 403) {
+            return reply.send({
+              ok: true,
+              items: [],
+              providerStatus: 'quota_exceeded',
+              message: 'Hết hạn mức YouTube Data API trong ngày.'
+            });
+          }
+          return reply.code(502).send({ok: false, error: 'YouTube API trả về lỗi.'});
+        }
+
+        const data = await res.json() as {
+          items?: Array<{
+            id?: { videoId?: string };
+            snippet?: {
+              title?: string;
+              channelTitle?: string;
+              thumbnails?: { high?: { url?: string }; default?: { url?: string } };
+            };
+            status?: {
+              embeddable?: boolean;
+            };
+          }>;
+        };
+
+        const rawItems = Array.isArray(data.items) ? data.items : [];
+        const items = rawItems
+          .map((item) => {
+            const rawId = item.id?.videoId;
+            if (!rawId || !youtubeVideoIdPattern.test(rawId)) return null;
+            const videoId = rawId;
+            const rawTitle = item.snippet?.title ?? 'Video YouTube';
+            const artist = item.snippet?.channelTitle?.replace(/\s+official$/i, '').trim() || 'YouTube';
+
+            if (!isMusicTrackCandidate({ title: rawTitle, channel: artist })) {
+              return null;
+            }
+
+            const title = cleanTrackTitle(rawTitle, artist);
+            const artworkUrl = item.snippet?.thumbnails?.high?.url || item.snippet?.thumbnails?.default?.url || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+            const embeddable = typeof item.status?.embeddable === 'boolean' ? item.status.embeddable : undefined;
+            return {
+              id: `yt-${videoId}`,
+              provider: 'youtube' as const,
+              youtube_id: videoId,
+              title,
+              artist,
+              album: 'YouTube',
+              duration_ms: 0,
+              source_url: `https://www.youtube.com/watch?v=${videoId}`,
+              artwork_url: artworkUrl,
+              streamable: false,
+              ...(embeddable !== undefined ? { embeddable } : {}),
+              license_type: 'Standard YouTube License',
+              attribution_text: item.snippet?.channelTitle,
+              analytics_allowed: false
+            };
+          })
+          .filter((t): t is NonNullable<typeof t> => t !== null);
+
+        return reply.send({
+          ok: true,
+          items,
+          providerStatus: 'ready'
+        });
+      } catch {
+        return reply.code(502).send({ok: false, error: 'Không thể kết nối đến máy chủ YouTube.'});
+      }
+    });
+
+    limited.get('/api/tracks/discover', {config:{rateLimit:{max:20,timeWindow:'1 minute'}}}, async (request, reply) => {
+      const {feed = 'trending', genre} = request.query as {feed?: string; genre?: string};
+      if (!['trending', 'latest'].includes(feed) || (genre && (feed !== 'trending' || !discoveryGenres.has(genre)))) {
+        return reply.code(400).send({error: 'Invalid discovery feed or genre'});
+      }
+
+      const url = new URL('https://api.audius.co/v1/tracks/' + feed);
+      url.searchParams.set('limit', '36');
+      url.searchParams.set('app_name', process.env.AUDIUS_APP_NAME ?? 'SWMusicLocal');
+      if (process.env.AUDIUS_API_KEY) url.searchParams.set('api_key', process.env.AUDIUS_API_KEY);
+      if (feed === 'trending') url.searchParams.set('time', 'week');
+      if (genre) url.searchParams.set('genre', genre);
+
+      reply.header('Cache-Control', 'no-store');
+      if (!store.query) return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+      try {
+        if (!(await getReviewedProviders(store.query)).has('audius')) return {tracks: []};
+      } catch {
+        return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+      }
+
+      let tracks: Track[];
+      try {
+        const upstream = await fetcher(url, {signal: AbortSignal.timeout(9000), redirect: 'error'});
+        if (!upstream.ok) return reply.code(502).send({error: 'Music provider unavailable'});
+        const body = await upstream.json() as {data?: Array<{
+          id?: string; title?: string; duration?: number; permalink?: string;
+          is_streamable?: boolean; is_stream_gated?: boolean;
+          user?: {name?: string}; artwork?: Record<string, string>;
+        }>};
+        if (!Array.isArray(body.data)) return reply.code(502).send({error: 'Invalid music provider response'});
+        const candidates = new Map<string, Track>();
+        for (const row of body.data) {
+          if (!row?.id || !row.title || !row.permalink?.startsWith('/') || row.permalink.startsWith('//') ||
+              row.is_streamable !== true || row.is_stream_gated || !(Number(row.duration) > 0) ||
+              !Number.isFinite(Number(row.duration))) continue;
+          const source = new URL(row.permalink, 'https://audius.co');
+          if (source.origin !== 'https://audius.co') continue;
+          const artwork = row.artwork?.['480x480'] ?? row.artwork?.['150x150'];
+          candidates.set(row.id, {
+            id: row.id,
+            title: row.title,
+            artist: row.user?.name ?? 'Nghệ sĩ Audius',
+            duration_ms: Math.round(Number(row.duration) * 1000),
+            artwork_url: artwork?.startsWith('https://') ? artwork : null,
+            source_url: source.href,
+            streamable: true
+          });
+        }
+        tracks = [...candidates.values()];
+      } catch {
+        return reply.code(502).send({error: 'Music provider unavailable'});
+      }
+      try {
+        return {tracks: await reviewOnlineTracks(store.query, tracks)};
+      } catch {
+        return reply.code(503).send({error: 'Reviewed catalog unavailable'});
+      }
+    });
+    limited.get('/api/tracks/search', {config:{rateLimit:{max:20,timeWindow:'1 minute'}}}, async(req,reply)=>{
+      reply.header('Cache-Control', 'no-store');
+      const query=(req.query as Record<string,unknown>).q;
+      if(typeof query!=='string'||!query.trim()||query.length>120) return reply.code(400).send({error:'Query must be 1–120 characters'});
+      const url=new URL('https://api.audius.co/v1/tracks/search');
+      url.search=new URLSearchParams({query:query.trim(),limit:'50',app_name:process.env.AUDIUS_APP_NAME??'SWMusicLocal'}).toString();
+      if(process.env.AUDIUS_API_KEY)url.searchParams.set('api_key',process.env.AUDIUS_API_KEY);
+      const queryReviewed = store.query;
+      const reviewed = queryReviewed ? getReviewedProviders(queryReviewed) : Promise.resolve(null);
+      const audiusRequest = async () => {
+        const providers = await reviewed;
+        if (!providers || !queryReviewed) throw new Error('Reviewed catalog unavailable');
+        if (!providers.has('audius')) return [];
+        const result=await fetcher(url,{signal:AbortSignal.timeout(6000),redirect:'error'});
+        if (!result.ok) throw new Error('Audius unavailable');
+        const body=await result.json() as {data?:Array<Record<string,any>>};
+        if (!Array.isArray(body.data)) throw new Error('Invalid Audius response');
+        const tracks:Track[]=body.data.filter(t=>t?.id && t.title && t.is_streamable===true&&!t.is_stream_gated).map(t=>({
+          id:String(t.id),title:String(t.title),artist:String(t.user?.name??'Unknown artist'),duration_ms:Number(t.duration)*1000,
+          source_url:new URL(String(t.permalink??''),'https://audius.co').href,
+          artwork_url:t.artwork?.['480x480']??null,streamable:true,
+        })).filter(t=>t.source_url.startsWith('https://audius.co/')&&Number.isFinite(t.duration_ms)&&t.duration_ms>0);
+        return reviewOnlineTracks(queryReviewed, tracks);
+      };
+      const jamendoId = process.env.JAMENDO_CLIENT_ID?.trim();
+      const jamendoRequest = async () => {
+        if (!jamendoId) return null;
+        const providers = await reviewed;
+        if (!providers || !queryReviewed) throw new Error('Reviewed catalog unavailable');
+        if (!providers.has('jamendo')) return [];
+        return reviewOnlineTracks(queryReviewed, await searchJamendo(fetcher, query.trim(), jamendoId));
+      };
+      const bundledRequest = async () => queryReviewed && (await reviewed)?.has('incompetech')
+        ? searchBundledCatalog(queryReviewed, query.trim()) : [];
+      const [audius, itunes, jamendo, bundled] = await Promise.allSettled([
+        audiusRequest(), searchItunes(fetcher, query.trim()), jamendoRequest(), bundledRequest()
+      ]);
+      if (audius.status === 'rejected' && itunes.status === 'rejected' &&
+          (jamendo.status === 'rejected' || jamendo.value === null) &&
+          (bundled.status === 'rejected' || !bundled.value.length)) return reply.code(502).send({error:'Music providers unavailable'});
+      const result: SearchResults = {tracks: [], catalog: [], unavailable: []};
+      if (bundled.status === 'fulfilled') result.tracks.push(...bundled.value);
+      else result.unavailable.push('Incompetech');
+      if (audius.status === 'fulfilled') result.tracks.push(...audius.value);
+      else result.unavailable.push('Audius');
+      if (jamendo.status === 'fulfilled' && jamendo.value) result.tracks.push(...jamendo.value);
+      if (jamendo.status === 'rejected') result.unavailable.push('Jamendo');
+      if (itunes.status === 'fulfilled') result.catalog = itunes.value;
+      else result.unavailable.push('iTunes');
+      return result;
+    });
+    limited.post('/api/events', {
+      config: {
+        rateLimit: {
+          max: 120,
+          timeWindow: '1 minute'
+        }
+      }
+    }, async (req, reply) => {
+      const isProduction = process.env.NODE_ENV === 'production';
+      if (!isProduction && !telemetryDevEnabled()) return reply.code(503).send({error: 'collector_disabled'});
+      if (!isProduction && !isLocalTelemetryRequest(req)) return reply.code(403).send({error: 'collector_requires_loopback'});
+      try {
+        const expected = expectedTelemetryAccount(req);
+        const user = store.query ? await readAccountSession(req, store.query) : null;
+        if (expected !== (user?.id ?? undefined)) return reply.code(409).send({error: 'account_scope_changed'});
+        if (isProduction && !user) return reply.code(401).send({error: 'unauthenticated_telemetry'});
+        if ((user || req.headers.origin !== undefined || req.headers['sec-fetch-site'] !== undefined) &&
+            !isAccountMutationAllowed(req, allowedOrigin)) {
+          return reply.code(403).send({error: 'invalid_origin'});
+        }
+
+        const parsed = batchSchema.safeParse(req.body);
+        if (!parsed.success) {
+          return reply.code(400).send({
+            error: 'Invalid event batch',
+            issues: parsed.error.issues.map((issue) => ({path: issue.path, message: issue.message}))
+          });
+        }
+        const {events} = parsed.data;
+        if (events.some((event) => event.sequence_no > 2_147_483_647)) {
+          return reply.code(400).send({error: 'Invalid event sequence'});
+        }
+        if (!isProduction && events.some((event) => event.environment !== 'dev')) {
+          return reply.code(400).send({error: 'Local collector accepts dev events only'});
+        }
+        if (isProduction && events.some((event) => event.is_synthetic)) {
+          return reply.code(400).send({error: 'Synthetic events are not accepted in production'});
+        }
+
+        if (user) {
+          const key = readTelemetryKey();
+          if (!key || !store.query) return reply.code(503).send({error: 'telemetry_unavailable'});
+          const {subjectKey, events: preparedEvents} = prepareAccountTelemetry(user.id, events, key);
+          const result = await store.query(
+            'SELECT accepted, duplicates, reason FROM app.record_account_telemetry($1, $2, $3, $4, $5::jsonb, $6)',
+            [user.id, telemetryPolicyVersion, key.version, subjectKey, JSON.stringify(preparedEvents), isProduction]
+          );
+          const row = result.rows[0];
+          if (!row || row.reason === 'key_version_conflict') return reply.code(503).send({error: 'telemetry_unavailable'});
+          return {accepted: row.accepted, duplicates: row.duplicates, ...(row.reason && {reason: row.reason})};
+        }
+
+        const stampedEvents: StampedEvent[] = events.map((event) => ({
+          ...event,
+          user_id: null,
+          data_origin: event.is_synthetic
+            ? 'synthetic'
+            : (event.user_group === 'internal_dogfood' ? 'internal_dogfood' : 'unknown')
+        }));
+        const inserted = await store.insert(stampedEvents);
+        return {accepted: inserted, duplicates: events.length - inserted};
+      } catch {
+        return reply.code(503).send({ error: 'Event store unavailable; retry with identical event IDs' });
+      }
+    });
+  });
+
+  app.get('/api/licenses/policy', async (_req, reply) => {
+    if (!store.query) {
+      return reply.code(501).send({ error: 'License policy queries not supported' });
+    }
+    try {
+      const policies = await getLicensePolicies(store.query);
+      return { policies };
+    } catch {
+      return reply.code(500).send({ error: 'Failed to retrieve license policies' });
+    }
+  });
+
+  app.get('/api/analytics/playback-kpi', {onRequest: requireAnalyticsAccess}, async (request, reply) => {
+    if (!store.query) {
+      return reply.code(501).send({ error: 'Analytics queries not supported by current event store' });
+    }
+    const query = request.query as {include_dogfood?: string; data_origin?: unknown};
+    const dataOrigin = query.data_origin === undefined
+      ? (query.include_dogfood === 'true' ? 'internal_dogfood' : 'real_beta')
+      : query.data_origin;
+    if (typeof dataOrigin !== 'string' || !playbackDataOrigins.has(dataOrigin)) {
+      return reply.code(400).send({error: 'Invalid playback data_origin'});
+    }
+
+    const summarySql = `
+      SELECT
+        COUNT(*)::int AS total_observed_plays,
+        COUNT(*)::int AS total_requested,
+        COUNT(*) FILTER (WHERE is_started)::int AS n_started,
+        COUNT(*) FILTER (WHERE outcome_status = 'start_error')::int AS n_start_error,
+        COUNT(*) FILTER (WHERE outcome_status = 'cancelled_before_start')::int AS n_cancelled_before_start,
+        COUNT(*) FILTER (WHERE outcome_status = 'pending')::int AS n_pending,
+        COUNT(*) FILTER (WHERE outcome_status = 'censored' AND NOT is_started)::int AS n_censored_before_start,
+        COUNT(*) FILTER (WHERE outcome_status = 'censored' AND is_started)::int AS n_censored_after_start,
+        COUNT(*) FILTER (WHERE outcome_status = 'censored')::int AS n_censored,
+        COUNT(*) FILTER (WHERE is_eligible_attempt AND is_finalized)::int AS n_eligible_attempts,
+        COUNT(*) FILTER (WHERE outcome_status = 'start_error' AND is_eligible_attempt AND is_finalized)::int AS n_start_errors,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE outcome_status = 'start_error' AND is_eligible_attempt AND is_finalized)
+          / NULLIF(COUNT(*) FILTER (WHERE is_eligible_attempt AND is_finalized), 0),
+          2
+        )::float AS start_error_rate_pct,
+
+        COUNT(*) FILTER (WHERE is_started AND ttfa_ms IS NOT NULL)::int AS n_ttfa_valid,
+        COUNT(*) FILTER (WHERE is_started AND ttfa_ms IS NOT NULL)::int AS n_valid_ttfa,
+        ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY ttfa_ms)
+          FILTER (WHERE is_started AND ttfa_ms IS NOT NULL))::numeric, 0)::float AS ttfa_p50_ms,
+        ROUND((PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ttfa_ms)
+          FILTER (WHERE is_started AND ttfa_ms IS NOT NULL))::numeric, 0)::float AS ttfa_p95_ms,
+
+        COUNT(*) FILTER (WHERE is_started AND is_finalized)::int AS n_started_finalized,
+        COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_completed)::int AS n_completed,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_completed)
+          / NULLIF(COUNT(*) FILTER (WHERE is_started AND is_finalized), 0),
+          2
+        )::float AS completion_rate_pct,
+
+        COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_hard_skip)::int AS n_hard_skips,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_hard_skip)
+          / NULLIF(COUNT(*) FILTER (WHERE is_started AND is_finalized), 0),
+          2
+        )::float AS early_skip_rate_pct,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND outcome_status = 'censored')
+          / NULLIF(COUNT(*) FILTER (WHERE is_started), 0),
+          2
+        )::float AS censored_after_start_rate_pct,
+        COUNT(*) FILTER (WHERE outcome_status = 'playback_error')::int AS n_playback_errors_after_start
+      FROM dw.fact_playback
+      WHERE data_origin = $1;
+    `;
+
+    const byContextSql = `
+      SELECT
+        provider,
+        context_type,
+        COUNT(*)::int AS total_observed_plays,
+        COUNT(*)::int AS total_requested,
+        COUNT(*) FILTER (WHERE is_started)::int AS n_started,
+        COUNT(*) FILTER (WHERE outcome_status = 'start_error')::int AS n_start_error,
+        COUNT(*) FILTER (WHERE outcome_status = 'cancelled_before_start')::int AS n_cancelled_before_start,
+        COUNT(*) FILTER (WHERE outcome_status = 'pending')::int AS n_pending,
+        COUNT(*) FILTER (WHERE outcome_status = 'censored' AND NOT is_started)::int AS n_censored_before_start,
+        COUNT(*) FILTER (WHERE outcome_status = 'censored' AND is_started)::int AS n_censored_after_start,
+        COUNT(*) FILTER (WHERE is_eligible_attempt AND is_finalized)::int AS n_eligible_attempts,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE outcome_status = 'start_error' AND is_eligible_attempt AND is_finalized)
+          / NULLIF(COUNT(*) FILTER (WHERE is_eligible_attempt AND is_finalized), 0),
+          2
+        )::float AS start_error_rate_pct,
+        COUNT(*) FILTER (WHERE is_started AND ttfa_ms IS NOT NULL)::int AS n_ttfa_valid,
+        COUNT(*) FILTER (WHERE is_started AND ttfa_ms IS NOT NULL)::int AS n_valid_ttfa,
+        ROUND((PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY ttfa_ms)
+          FILTER (WHERE is_started AND ttfa_ms IS NOT NULL))::numeric, 0)::float AS ttfa_p50_ms,
+        ROUND((PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ttfa_ms)
+          FILTER (WHERE is_started AND ttfa_ms IS NOT NULL))::numeric, 0)::float AS ttfa_p95_ms,
+        COUNT(*) FILTER (WHERE is_started AND is_finalized)::int AS n_started_finalized,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_completed)
+          / NULLIF(COUNT(*) FILTER (WHERE is_started AND is_finalized), 0),
+          2
+        )::float AS completion_rate_pct,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND is_finalized AND is_hard_skip)
+          / NULLIF(COUNT(*) FILTER (WHERE is_started AND is_finalized), 0),
+          2
+        )::float AS early_skip_rate_pct,
+        ROUND(
+          100.0 * COUNT(*) FILTER (WHERE is_started AND outcome_status = 'censored')
+          / NULLIF(COUNT(*) FILTER (WHERE is_started), 0),
+          2
+        )::float AS censored_after_start_rate_pct
+      FROM dw.fact_playback
+      WHERE data_origin = $1
+      GROUP BY provider, context_type
+      ORDER BY total_observed_plays DESC;
+    `;
+
+    const dqSql = `
+      WITH raw_stats AS (
+        SELECT
+          COUNT(*)::int AS raw_play_count,
+          COUNT(*) FILTER (WHERE NOT EXISTS (
+            SELECT 1 FROM dw.fact_playback f
+            WHERE f.play_id = r.play_id AND f.data_origin = $1
+          ))::int AS reconciliation_gap
+        FROM analytics.play_candidates r
+        WHERE r.data_origin = $1
+      ),
+      fact_stats AS (
+        SELECT
+          COUNT(*)::int AS fact_play_count,
+          COUNT(*) FILTER (
+            WHERE track_duration_ms > 0 AND listened_ms > track_duration_ms * 1.2
+          )::int AS duration_outlier_count
+        FROM dw.fact_playback
+        WHERE data_origin = $1
+      ),
+      dup_stats AS (
+        SELECT COUNT(*)::int AS duplicate_play_id_count
+        FROM (
+          SELECT play_id FROM dw.fact_playback WHERE data_origin = $1 GROUP BY play_id HAVING COUNT(*) > 1
+        ) d
+      ),
+      wm AS (
+        SELECT last_received_at, updated_at
+        FROM dw.etl_watermarks
+        WHERE job_name = 'reduce_fact_playback'
+        LIMIT 1
+      )
+      SELECT
+        r.raw_play_count,
+        f.fact_play_count,
+        r.reconciliation_gap,
+        d.duplicate_play_id_count,
+        f.duration_outlier_count,
+        w.last_received_at AS watermark_last_received_at,
+        w.updated_at AS watermark_updated_at
+      FROM raw_stats r
+      CROSS JOIN fact_stats f
+      CROSS JOIN dup_stats d
+      LEFT JOIN wm w ON TRUE;
+    `;
+
+    try {
+      const [summaryRes, byContextRes, dqRes] = await Promise.all([
+        store.query(summarySql, [dataOrigin]),
+        store.query(byContextSql, [dataOrigin]),
+        store.query(dqSql, [dataOrigin])
+      ]);
+
+      return reply.send({
+        data_origin: dataOrigin,
+        include_dogfood: dataOrigin === 'internal_dogfood',
+        summary: summaryRes.rows[0] ?? null,
+        by_context: byContextRes.rows,
+        data_quality: dqRes.rows[0] ?? null
+      });
+    } catch {
+      return reply.code(500).send({ error: 'Failed to query analytics data' });
+    }
+  });
+
+  app.get('/api/analytics/cohort-segments', {onRequest: requireAnalyticsAccess}, async (request, reply) => {
+    if (!store.query) {
+      return reply.code(501).send({ error: 'Database query interface not configured' });
+    }
+    const {data_origin: dataOrigin = 'public_dataset'} = request.query as {data_origin?: unknown};
+    if (typeof dataOrigin !== 'string' || !listenDataOrigins.has(dataOrigin)) {
+      return reply.code(400).send({error: 'Invalid dataset data_origin'});
+    }
+
+    const manifestSql = `
+      SELECT
+        dataset_id,
+        dump_source_name,
+        data_origin,
+        source_name,
+        source_license,
+        downloaded_at,
+        observation_start_at,
+        observation_end_at,
+        total_raw_lines,
+        valid_listens_count,
+        duplicate_lines_count,
+        rejected_lines_count,
+        public_sample,
+        ROUND(100.0 * mbid_mapped_count / NULLIF(valid_listens_count, 0), 2)::float AS recording_mbid_coverage_pct,
+        ROUND(100.0 * artist_mbid_mapped_count / NULLIF(valid_listens_count, 0), 2)::float AS artist_mbid_coverage_pct
+      FROM dw.lb_dataset_manifests
+      WHERE data_origin = $1
+        AND ($1 <> 'public_dataset' OR public_sample->>'portfolio_sample_ready' = 'true')
+      ORDER BY imported_at DESC, dataset_id
+      LIMIT 1;
+    `;
+
+    const cohortsSql = `
+      SELECT
+        cohort_week::text AS cohort_week,
+        total_cohort_users,
+        n_eligible_14d_users,
+        n_right_censored_excluded,
+        n_returned_w1_users,
+        CASE
+          WHEN $2 = 'public_dataset' AND n_eligible_14d_users < 30 THEN NULL
+          ELSE w1_return_rate_pct
+        END AS w1_return_rate_pct,
+        CASE
+          WHEN $2 = 'public_dataset' AND n_eligible_14d_users < 30 THEN 'withheld'
+          ELSE 'measured'
+        END AS publication_status
+      FROM dw.v_lb_w1_cohort_retention
+      WHERE dataset_id = $1 AND data_origin = $2
+      ORDER BY cohort_week ASC;
+    `;
+
+    const segmentsSql = `
+      SELECT
+        behavioral_segment,
+        COUNT(*)::int AS user_count,
+        ROUND(AVG(total_listens)::numeric, 1)::float AS avg_listens,
+        ROUND(AVG(recency_days)::numeric, 1)::float AS avg_recency_days,
+        ROUND(AVG(artist_diversity_ratio * 100)::numeric, 1)::float AS avg_artist_diversity_pct,
+        ROUND(AVG(repeat_listen_ratio * 100)::numeric, 1)::float AS avg_repeat_ratio_pct,
+        ROUND(AVG(recording_mbid_coverage_pct)::numeric, 1)::float AS avg_mbid_coverage_pct,
+        CASE
+          WHEN $2 = 'public_dataset' AND COUNT(*) < 30 THEN 'withheld'
+          ELSE 'measured'
+        END AS publication_status
+      FROM dw.v_lb_user_behavioral_segments
+      WHERE dataset_id = $1 AND data_origin = $2
+      GROUP BY behavioral_segment
+      HAVING $2 <> 'public_dataset' OR COUNT(*) >= 30
+      ORDER BY user_count DESC;
+    `;
+
+    try {
+      const manifest = (await store.query(manifestSql, [dataOrigin])).rows[0];
+      if (!manifest) return reply.send({data_origin: dataOrigin, manifest: null, cohorts: [], segments: []});
+      const [cohortsRes, segmentsRes] = await Promise.all([
+        store.query(cohortsSql, [manifest.dataset_id, dataOrigin]),
+        store.query(segmentsSql, [manifest.dataset_id, dataOrigin])
+      ]);
+
+      return reply.send({
+        data_origin: dataOrigin,
+        manifest,
+        cohorts: cohortsRes.rows,
+        segments: segmentsRes.rows
+      });
+    } catch {
+      return reply.code(500).send({ error: 'Failed to query cohort & segmentation data' });
+    }
+  });
+
+  app.get('/api/analytics/recommender-benchmark', {onRequest: requireAnalyticsAccess}, async (request, reply) => {
+    if (!store.query) {
+      return reply.code(501).send({ error: 'Database query interface not configured' });
+    }
+    const {data_origin: dataOrigin = 'public_dataset'} = request.query as {data_origin?: unknown};
+    if (typeof dataOrigin !== 'string' || !listenDataOrigins.has(dataOrigin)) {
+      return reply.code(400).send({error: 'Invalid dataset data_origin'});
+    }
+
+    const runSql = `
+      SELECT
+        run_id,
+        r.dataset_id,
+        r.data_origin,
+        split_timestamp,
+        train_listens_count,
+        test_listens_count,
+        eval_users_count,
+        catalog_tracks_count,
+        half_life_days,
+        daily_cap,
+        r.created_at,
+        m.source_name,
+        m.source_license,
+        m.downloaded_at
+      FROM dw.recommender_eval_runs r
+      JOIN dw.lb_dataset_manifests m ON m.dataset_id = r.dataset_id AND m.data_origin = r.data_origin
+      WHERE r.data_origin = $1
+        AND ($1 <> 'public_dataset' OR m.public_sample->>'portfolio_sample_ready' = 'true')
+      ORDER BY r.created_at DESC, r.run_id
+      LIMIT 1;
+    `;
+
+    const metricsSql = `
+      SELECT
+        model_name,
+        is_baseline,
+        ndcg_at_10,
+        catalog_coverage_pct,
+        precision_at_10,
+        recall_at_10,
+        notes
+      FROM dw.recommender_eval_metrics
+      WHERE run_id = $1
+      ORDER BY is_baseline ASC, ndcg_at_10 DESC;
+    `;
+
+    try {
+      const run = (await store.query(runSql, [dataOrigin])).rows[0];
+      if (!run) return reply.send({data_origin: dataOrigin, run_info: null, metrics: []});
+      const metricsRes = await store.query(metricsSql, [run.run_id]);
+
+      return reply.send({
+        data_origin: dataOrigin,
+        run_info: run,
+        metrics: metricsRes.rows
+      });
+    } catch {
+      return reply.code(500).send({ error: 'Failed to query recommender benchmark data' });
+    }
+  });
+
+  app.register(async (limited) => {
+    limited.get('/api/albums', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (_request, reply) => {
+      if (!store.query) {
+        return reply.send({ data_origin: 'synthetic_fixture', albums: [] });
+      }
+
+      try {
+        const res = await store.query(
+          'SELECT * FROM dw.v_album_analytics ORDER BY release_date DESC'
+        );
+        const rows = res.rows.map((r: any) => ({ ...r, data_origin: 'synthetic_fixture' }));
+        return reply.send({ data_origin: 'synthetic_fixture', albums: rows });
+      } catch {
+        return reply.send({ data_origin: 'synthetic_fixture', albums: [] });
+      }
+    });
+
+    limited.get('/api/albums/:id', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      if (!store.query) {
+        return reply.code(404).send({ error: 'Album not found' });
+      }
+
+      const { id } = request.params as { id: string };
+      if (!id || typeof id !== 'string') {
+        return reply.code(400).send({ error: 'Invalid album id' });
+      }
+
+      const albumSql = 'SELECT * FROM dw.v_album_analytics WHERE release_id = $1 LIMIT 1';
+      const tracksSql = `
+        SELECT
+          rt.release_track_id,
+          rt.disc_number,
+          rt.track_number,
+          rec.recording_id,
+          rec.canonical_title AS title,
+          rec.artist_name AS artist,
+          rec.duration_ms,
+          COALESCE(GREATEST(rt.play_count, rec.play_count), 0)::int AS play_count,
+          ts.provider,
+          ts.provider_track_id,
+          ts.source_page_url,
+          ts.stream_url,
+          ts.artwork_url,
+          ts.license_type,
+          ts.license_url,
+          ts.attribution_text,
+          ts.license_checked_at,
+          ts.analytics_allowed
+        FROM app.release_tracks rt
+        JOIN app.recordings rec ON rec.recording_id = rt.recording_id
+        LEFT JOIN LATERAL (
+          SELECT * FROM app.playable_tracks pt
+          WHERE pt.recording_id = rec.recording_id
+          ORDER BY pt.license_checked_at DESC, pt.source_id
+          LIMIT 1
+        ) ts ON TRUE
+        WHERE rt.release_id = $1
+        ORDER BY rt.disc_number ASC, rt.track_number ASC;
+      `;
+
+      try {
+        const [albumRes, tracksRes] = await Promise.all([
+          store.query(albumSql, [id]),
+          store.query(tracksSql, [id])
+        ]);
+
+        if (albumRes.rows.length === 0) {
+          return reply.code(404).send({ error: 'Album not found' });
+        }
+
+        return reply.send({
+          data_origin: 'synthetic_fixture',
+          album: {
+            ...albumRes.rows[0],
+            data_origin: 'synthetic_fixture',
+            tracks: tracksRes.rows.map((row) => {
+              const track = row.provider ? toReviewedTrack(row) : null;
+              return {
+                release_track_id: row.release_track_id, disc_number: row.disc_number, track_number: row.track_number,
+                recording_id: row.recording_id, title: row.title, artist: row.artist, duration_ms: row.duration_ms, play_count: row.play_count,
+                provider: track?.provider ?? null, provider_track_id: track ? row.provider_track_id : null,
+                source_page_url: track?.source_url ?? null, stream_url: track?.stream_url ?? null,
+                artwork_url: track?.artwork_url ?? null, license_type: track?.license_type ?? null,
+                license_url: track?.license_url ?? null, attribution_text: track?.attribution_text ?? null,
+                license_checked_at: track?.license_checked_at ?? null, analytics_allowed: track?.analytics_allowed === true
+              };
+            })
+          }
+        });
+      } catch {
+        return reply.code(404).send({ error: 'Album not found' });
+      }
+    });
+  });
+  return app;
+}

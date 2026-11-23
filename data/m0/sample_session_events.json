@@ -1,0 +1,183 @@
+[
+  {
+    "event_id": "f126bc3a-b381-4515-82f2-442e5a5816ee",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:01.000Z",
+    "client_monotonic_ms": 1000,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 1,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_requested",
+    "payload": {
+      "context_type": "search",
+      "track_duration_ms": 186000
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "0f28e8ad-dfd5-40e4-81d5-dcfe502c90ca",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:02.250Z",
+    "client_monotonic_ms": 2250,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 2,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_started",
+    "payload": {
+      "position_ms": 0,
+      "cumulative_playing_ms": 0
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "32764325-ba97-4a4f-8d24-a87e48642795",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:22.250Z",
+    "client_monotonic_ms": 22250,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 3,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_heartbeat",
+    "payload": {
+      "position_ms": 20000,
+      "cumulative_playing_ms": 20000,
+      "player_state": "playing"
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "48c07737-823c-4bed-8e04-371c1798ea3a",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:42.250Z",
+    "client_monotonic_ms": 42250,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 4,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_heartbeat",
+    "payload": {
+      "position_ms": 40000,
+      "cumulative_playing_ms": 40000,
+      "player_state": "playing"
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "e81b7350-9e94-4dd6-a570-9f3d79a905d2",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:47.250Z",
+    "client_monotonic_ms": 47250,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 5,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_paused",
+    "payload": {
+      "position_ms": 45000,
+      "cumulative_playing_ms": 45000
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "93e7eb82-e090-4428-9643-3532c4cacd99",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:53.250Z",
+    "client_monotonic_ms": 53250,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 6,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_resumed",
+    "payload": {
+      "position_ms": 45000,
+      "cumulative_playing_ms": 45000,
+      "resume_reason": "user"
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "5d30764e-90dd-41fc-9fa5-05cc6a6fb97d",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:00:55.350Z",
+    "client_monotonic_ms": 55350,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 7,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "seek_completed",
+    "payload": {
+      "from_ms": 47000,
+      "to_ms": 67000,
+      "cumulative_playing_ms": 47000
+    },
+    "data_origin": "synthetic_fixture"
+  },
+  {
+    "event_id": "54aa3a8a-f5a2-4e34-a393-63148365b075",
+    "schema_version": "0.1",
+    "occurred_at": "2026-11-07T12:01:08.350Z",
+    "client_monotonic_ms": 68350,
+    "tab_id": "d25589f0-0389-4f2c-b085-8114b7d04ddf",
+    "sequence_no": 8,
+    "anonymous_id": "aa5bf9be-09c0-426a-bd95-86501903c014",
+    "user_id": null,
+    "play_id": "8f998d82-1b70-47d7-8893-173ef370c005",
+    "provider": "audius",
+    "provider_track_id": "rbJ25aY",
+    "environment": "dev",
+    "user_group": "internal_dogfood",
+    "is_synthetic": true,
+    "event_type": "play_ended",
+    "payload": {
+      "position_ms": 80000,
+      "cumulative_playing_ms": 60000,
+      "reason": "user_next"
+    },
+    "data_origin": "synthetic_fixture"
+  }
+]

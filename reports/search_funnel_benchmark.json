@@ -1,0 +1,47 @@
+{
+  "generated_at": "2026-11-23T05:06:22.850Z",
+  "total_test_cases": 25,
+  "baseline": {
+    "total_queries": 25,
+    "queries_with_results": 22,
+    "catalog_gap_count": 3,
+    "query_match_rate_pct": 88,
+    "track_selected_count": 22,
+    "track_selection_rate_pct": 100,
+    "in_app_audio_selected": 0,
+    "in_app_audio_started": 0,
+    "audio_start_success_rate_pct": 0,
+    "external_link_selected": 22,
+    "external_link_valid_dispatches": 20,
+    "external_link_dispatch_rate_pct": 90.91,
+    "true_recording_accuracy_pct": 86.36,
+    "embed_block_errors": 2,
+    "non_music_video_matches": 1,
+    "funnel_completion_rate_pct": 80
+  },
+  "optimized": {
+    "total_queries": 25,
+    "queries_with_results": 22,
+    "catalog_gap_count": 3,
+    "query_match_rate_pct": 88,
+    "track_selected_count": 22,
+    "track_selection_rate_pct": 100,
+    "in_app_audio_selected": 0,
+    "in_app_audio_started": 0,
+    "audio_start_success_rate_pct": 0,
+    "external_link_selected": 22,
+    "external_link_valid_dispatches": 22,
+    "external_link_dispatch_rate_pct": 100,
+    "true_recording_accuracy_pct": 95.45,
+    "embed_block_errors": 0,
+    "non_music_video_matches": 0,
+    "funnel_completion_rate_pct": 88
+  },
+  "delta": {
+    "query_match_rate_pct": 0,
+    "true_recording_accuracy_pct": 9.09,
+    "funnel_completion_rate_pct": 8,
+    "embed_block_errors_prevented": 2,
+    "non_music_videos_eliminated": 1
+  }
+}

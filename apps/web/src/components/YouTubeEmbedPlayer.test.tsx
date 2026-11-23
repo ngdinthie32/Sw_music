@@ -1,0 +1,316 @@
+// @vitest-environment happy-dom
+import {act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+import {YouTubeEmbedPlayer} from './YouTubeEmbedPlayer';
+
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('keeps the official video visible and offers a watch link when embedding is denied', async () => {
+  const player = {playVideo: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn()};
+  let reportError: ((event: {target: typeof player; data: number}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onError: typeof reportError}}) {
+      reportError = options.events.onError;
+      return player;
+    }
+  }});
+  const close = vi.fn(() => root.render(null));
+  await act(async () => root.render(<YouTubeEmbedPlayer selection={{id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans'}}
+    onClose={close} queueOpen onPlayback={vi.fn()} controls={{current: null}} />));
+
+  expect(container.querySelector('section.youtube-player')).not.toBeNull();
+  const frame = container.querySelector('iframe')!;
+  const url = new URL(frame.src);
+  expect(url.origin).toBe('https://www.youtube.com');
+  expect(url.pathname).toBe('/embed/zepHPnUDROE');
+  expect(url.searchParams.get('origin')).toBe(window.location.origin);
+  expect(url.searchParams.get('enablejsapi')).toBe('1');
+  expect(url.searchParams.has('autoplay')).toBe(false);
+  expect(frame.referrerPolicy).toBe('strict-origin-when-cross-origin');
+  expect(player.playVideo).not.toHaveBeenCalled();
+
+  expect(reportError).toBeDefined();
+  act(() => reportError?.({target: player, data: 150}));
+  expect(container.querySelector('[role="status"]')?.textContent).toContain('tắt quyền phát nhúng');
+  expect(container.querySelector('a')?.href).toBe('https://www.youtube.com/watch?v=zepHPnUDROE');
+
+  act(() => container.querySelector('button')?.click());
+  expect(close).toHaveBeenCalledOnce();
+  expect(player.destroy).toHaveBeenCalledOnce();
+  expect(container.querySelector('iframe')).toBeNull();
+});
+
+it('keeps the queue order, custom labels and position for repeated videos', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'zepHPnUDROE'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 2, getPlayerState: () => 1,
+    getDuration: () => 120, getCurrentTime: () => 24, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  let visible: (() => void) | undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: {intersectionRatio: number}[]) => void) {
+      visible = () => callback([{intersectionRatio: 1}]);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const first = {id: queue[0], title: 'Từng Quen', artist: 'Wren Evans'};
+  const second = {id: queue[1], title: 'Nghe lại Đôi Mươi', customTitle: true};
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({track: {title: 'ĐÔI MƯƠI', artist: 'Hoàng Dũng'}})));
+  await act(async () => root.render(<YouTubeEmbedPlayer selection={{...first, queue: [first, second, first], queueName: 'Playlist cá nhân'}}
+    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={{current: null}} />));
+  await act(async () => ready?.({target: player}));
+  act(() => visible?.());
+
+  const rows = [...container.querySelectorAll<HTMLButtonElement>('.youtube-queue-list button')];
+  expect(rows.map(row => row.querySelector('strong')?.textContent)).toEqual(['Từng Quen', 'Nghe lại Đôi Mươi', 'Từng Quen']);
+  expect(rows[1].querySelector('small')?.textContent).toBe('Hoàng Dũng');
+  expect(container.querySelector('#youtube-queue header p')?.textContent).toBe('Playlist cá nhân');
+  expect(rows[2].getAttribute('aria-current')).toBe('true');
+  act(() => rows[0].click());
+  expect(player.playVideoAt).toHaveBeenLastCalledWith(0);
+});
+
+async function mountBlockedPlaylist(continuous = false) {
+  vi.useFakeTimers();
+  let queue = ['zepHPnUDROE', 'zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'];
+  let slot = 0;
+  let state = -1;
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    loadPlaylist: vi.fn((ids: string[], startIndex: number, _startSeconds: number) => {queue = ids; slot = startIndex;}),
+    getPlaylist: () => queue, getPlaylistIndex: () => slot, getPlayerState: () => state,
+    getDuration: () => 0, getCurrentTime: () => 0, getVolume: () => 100, isMuted: () => false
+  };
+  type Events = {
+    onReady: (event: {target: typeof player}) => void;
+    onError: (event: {target: typeof player; data: number}) => void;
+    onStateChange: (event: {target: typeof player; data: number}) => void;
+  };
+  let events: Events;
+  let showFrame: (() => void) | undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: (entries: {intersectionRatio: number}[]) => void) {
+      showFrame = () => callback([{intersectionRatio: 1}]);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: Events}) {
+      events = options.events;
+      return player;
+    }
+  }});
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+  const pool = [{id: 'hjYOanJelUs', title: 'Vạn Sự Như Ý', artist: 'Trúc Nhân'}, ...videos];
+  await act(async () => root.render(<YouTubeEmbedPlayer selection={{...videos[0], queue: videos}}
+    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={{current: null}}
+    autoplayPool={continuous ? pool : undefined} />));
+  act(() => events.onReady({target: player}));
+  act(() => showFrame?.());
+  return {
+    calls: player.playVideoAt,
+    loads: player.loadPlaylist,
+    at: (index: number) => {slot = index;},
+    playing: () => act(() => {state = 1; events.onStateChange({target: player, data: state});}),
+    ended: () => act(() => {state = 0; events.onStateChange({target: player, data: state});}),
+    block: (code: number) => act(() => {state = -1; events.onError({target: player, data: code});}),
+    advanceTime: (ms: number) => act(() => {vi.advanceTimersByTime(ms);})
+  };
+}
+
+it('continues at the last song in the same visible player and honors the toggle', async () => {
+  const playlist = await mountBlockedPlaylist(true);
+  const frame = container.querySelector('iframe');
+  playlist.playing();
+  playlist.ended();
+  expect(playlist.loads).not.toHaveBeenCalled();
+  playlist.at(3);
+  playlist.playing();
+  playlist.ended();
+  playlist.ended();
+  expect(playlist.loads).toHaveBeenCalledExactlyOnceWith(
+    ['hjYOanJelUs', 'zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'], 0, 0,
+  );
+  playlist.playing();
+  expect(container.querySelector('iframe')).toBe(frame);
+  expect(container.querySelector('.youtube-queue-list strong')?.textContent).toBe('Vạn Sự Như Ý');
+
+  const toggle = container.querySelector<HTMLButtonElement>('.youtube-queue-continuous')!;
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  act(() => toggle.click());
+  playlist.at(3);
+  playlist.playing();
+  playlist.ended();
+  expect(playlist.loads).toHaveBeenCalledTimes(1);
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+});
+
+it('refills when the final song is blocked and excludes that ID from the new batch', async () => {
+  const playlist = await mountBlockedPlaylist(true);
+  playlist.at(3);
+  playlist.block(150);
+  playlist.advanceTime(1250);
+  expect(playlist.loads).toHaveBeenCalledExactlyOnceWith(
+    ['hjYOanJelUs', 'zepHPnUDROE', 'WgYQhO5D9uk'], 0, 0,
+  );
+});
+
+it('deduplicates embed errors by queue position and stops after two consecutive automatic skips', async () => {
+  const playlist = await mountBlockedPlaylist();
+  playlist.block(150);
+  playlist.block(101);
+  playlist.advanceTime(1249);
+  expect(playlist.calls).not.toHaveBeenCalled();
+  playlist.advanceTime(1);
+  expect(playlist.calls.mock.calls).toEqual([[1]]);
+
+  playlist.at(1);
+  playlist.block(101);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1], [2]]);
+
+  playlist.at(2);
+  playlist.block(150);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1], [2]]);
+  expect(container.querySelector('.youtube-embed-fallback')?.textContent).toContain('Đã dừng tự chuyển');
+  playlist.playing();
+  playlist.block(150);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1], [2], [3]]);
+});
+
+it('respects a request to stay and avoids skipping if YouTube has already changed the index', async () => {
+  const playlist = await mountBlockedPlaylist();
+  playlist.block(150);
+  const actions = [...container.querySelectorAll<HTMLButtonElement>('.youtube-embed-fallback button')];
+  act(() => actions.find((button) => button.textContent === 'Ở lại bài này')?.click());
+  playlist.advanceTime(1250);
+  expect(playlist.calls).not.toHaveBeenCalled();
+
+  act(() => actions.find((button) => button.textContent?.includes('Bài tiếp theo'))?.click());
+  expect(playlist.calls.mock.calls).toEqual([[1]]);
+  playlist.at(1);
+  playlist.block(150);
+  playlist.at(2);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1]]);
+
+  playlist.block(153);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1]]);
+  playlist.at(3);
+  playlist.block(150);
+  playlist.advanceTime(1250);
+  expect(playlist.calls.mock.calls).toEqual([[1]]);
+  expect(container.querySelector('.youtube-embed-fallback button')).toBeNull();
+});
+
+it('prevents rapid multiple next clicks via transition lock and emits queue updates', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'];
+  let slot = 0;
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn((idx: number) => { slot = idx; }), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => slot, getPlayerState: () => 1,
+    getDuration: () => 180, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const playbackUpdates: any[] = [];
+  const controlsRef = { current: null as any };
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={true}
+    onPlayback={(state) => playbackUpdates.push(state)}
+    controls={controlsRef}
+    audioOnly={true}
+  />));
+
+  await act(async () => ready?.({ target: player }));
+
+  // Controls should be assigned
+  expect(controlsRef.current).toBeDefined();
+
+  // Call next once
+  act(() => controlsRef.current.next());
+  expect(player.playVideoAt).toHaveBeenCalledWith(1);
+
+  // Rapid duplicate next click should be ignored because transition is locked
+  act(() => controlsRef.current.next());
+  expect(player.playVideoAt).toHaveBeenCalledTimes(1);
+
+  // Check that onPlayback was called with live queue
+  const queueUpdate = playbackUpdates.find((u) => Array.isArray(u.queue));
+  expect(queueUpdate).toBeDefined();
+  expect(queueUpdate.queue.length).toBe(3);
+});
+
+it('exposes playback errors with proper codes and video URLs to onPlayback callback', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 0, getPlayerState: () => -1,
+    getDuration: () => 0, getCurrentTime: () => 0, getVolume: () => 100, isMuted: () => false
+  };
+  let reportError: ((event: {target: typeof player; data: number}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onError: typeof reportError}}) {
+      reportError = options.events.onError;
+      return player;
+    }
+  }});
+  const playbackUpdates: any[] = [];
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={false}
+    onPlayback={(state) => playbackUpdates.push(state)}
+    controls={{ current: null }}
+    audioOnly={true}
+  />));
+
+  // Trigger error 150 (embed blocked)
+  act(() => reportError?.({ target: player, data: 150 }));
+
+  const lastUpdate = playbackUpdates[playbackUpdates.length - 1];
+  expect(lastUpdate).toBeDefined();
+  expect(lastUpdate.errorCode).toBe(150);
+  expect(lastUpdate.error).toContain('không cho phát nhúng');
+  expect(lastUpdate.blockedUrl).toBe('https://www.youtube.com/watch?v=zepHPnUDROE');
+});

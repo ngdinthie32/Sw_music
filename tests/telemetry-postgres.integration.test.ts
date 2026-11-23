@@ -1,0 +1,269 @@
+import {randomBytes, randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import pg from 'pg';
+import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {bundledIncompetechStream, type ListeningEvent} from '@swmusic/contracts';
+import {createApp} from '../apps/api/src/app';
+
+const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
+const origin = 'https://music.example.test';
+const consentUrl = '/api/account/telemetry';
+const trackId = 'USUAN2500001';
+const trackDuration = 245_064;
+const keyVersion = 'integration-v1';
+
+function playback(occurredAt: Date): ListeningEvent[] {
+  const session = {
+    schema_version: '0.1',
+    tab_id: randomUUID(),
+    anonymous_id: randomUUID(),
+    user_id: null,
+    play_id: randomUUID(),
+    provider: 'incompetech',
+    provider_track_id: trackId,
+    environment: 'production',
+    user_group: 'internal_dogfood',
+    is_synthetic: false,
+    data_origin: 'internal_dogfood'
+  } as const;
+  const position = {position_ms: trackDuration, cumulative_playing_ms: trackDuration};
+  return [
+    {...session, event_id: randomUUID(), sequence_no: 1, client_monotonic_ms: 1000,
+      occurred_at: occurredAt.toISOString(), event_type: 'play_requested',
+      payload: {context_type: 'home_shelf', context_id: 'open_music', track_duration_ms: trackDuration}},
+    {...session, event_id: randomUUID(), sequence_no: 2, client_monotonic_ms: 1500,
+      occurred_at: new Date(occurredAt.getTime() + 500).toISOString(), event_type: 'play_started',
+      payload: {position_ms: 0, cumulative_playing_ms: 0}},
+    {...session, event_id: randomUUID(), sequence_no: 3, client_monotonic_ms: 1500 + trackDuration,
+      occurred_at: new Date(occurredAt.getTime() + 500 + trackDuration).toISOString(), event_type: 'play_ended',
+      payload: {...position, reason: 'natural_end'}}
+  ];
+}
+
+// The suite uses only an explicitly supplied, migrated PostgreSQL test database.
+// Each scenario shares a transaction across API calls and always rolls it back.
+describe.skipIf(!testDatabaseUrl)('telemetry consent with PostgreSQL', () => {
+  let pool: pg.Pool;
+  let connection: pg.PoolClient | undefined;
+  let application: ReturnType<typeof createApp> | undefined;
+  let app: ReturnType<typeof createApp>;
+  let client: pg.PoolClient;
+
+  beforeAll(() => {
+    pool = new pg.Pool({connectionString: testDatabaseUrl, connectionTimeoutMillis: 5000});
+  });
+
+  beforeEach(async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('WEB_ORIGIN', origin);
+    vi.stubEnv('TRUST_PROXY', 'false');
+    vi.stubEnv('TRUSTED_PROXY_CIDRS', '');
+    vi.stubEnv('TELEMETRY_HMAC_KEY', randomBytes(32).toString('hex'));
+    vi.stubEnv('TELEMETRY_HMAC_KEY_VERSION', keyVersion);
+    client = connection = await pool.connect();
+    await client.query('BEGIN');
+    app = application = createApp({
+      ping: async () => {await client.query('SELECT 1');},
+      query: (sql, params) => client.query(sql, params),
+      insert: async () => {throw new Error('Production must persist through account consent.');}
+    });
+  });
+
+  afterEach(async () => {
+    try {
+      await application?.close();
+    } finally {
+      try {
+        await connection?.query('ROLLBACK');
+      } finally {
+        connection?.release();
+        connection = undefined;
+        application = undefined;
+        vi.unstubAllEnvs();
+      }
+    }
+  });
+
+  afterAll(async () => {await pool?.end();});
+
+  type Scope = {origin: string; cookie: string; 'x-swmusic-account': string};
+
+  async function register(): Promise<Scope> {
+    const response = await app.inject({
+      method: 'POST', url: '/api/auth/register', headers: {origin},
+      payload: {email: `telemetry-${randomUUID()}@example.test`, displayName: 'Telemetry integration', password: randomUUID()}
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    const session = response.headers['set-cookie'];
+    expect(session).toMatch(/^__Host-swmusic_session=.*; Secure$/);
+    return {origin, cookie: String(session).split(';')[0], 'x-swmusic-account': response.json().user.id};
+  }
+
+  async function classify(scope: Scope, accountClass: 'external' | 'internal') {
+    await client.query('UPDATE app.account_users SET account_class = $1 WHERE id = $2',
+      [accountClass, scope['x-swmusic-account']]);
+  }
+
+  function consent(headers: Scope, enabled: boolean) {
+    return app.inject({method: 'PUT', url: consentUrl, headers, payload: {enabled, policyVersion: 'telemetry-v1'}});
+  }
+
+  function send(headers: Scope, events: ListeningEvent[]) {
+    return app.inject({method: 'POST', url: '/api/events', headers, payload: {events}});
+  }
+
+  async function expectCollected(headers: Scope, events: ListeningEvent[], result: {accepted: number; duplicates: number; reason?: string}) {
+    const response = await send(headers, events);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual(result);
+  }
+
+  async function playbackNow() {
+    const {rows: [row]} = await client.query<{occurred_at: Date}>(
+      "SELECT clock_timestamp() + interval '10 milliseconds' AS occurred_at");
+    return playback(row.occurred_at);
+  }
+
+  it('gates catalog playback by consent, pseudonymizes and deduplicates events, then erases only the owner raw and facts', async () => {
+    const availability = await app.inject(`/api/tracks/availability?provider=incompetech&id=incompetech%3A${trackId}`);
+    expect(availability.statusCode, availability.body).toBe(200);
+    expect(availability.json()).toMatchObject({stream_url: bundledIncompetechStream(trackId), analytics_allowed: true});
+
+    const external = await register();
+    const internal = await register();
+    const beforeGrant = playback(new Date('2020-01-01T00:00:00Z')).slice(0, 1);
+    expect((await consent(external, true)).statusCode).toBe(409);
+    await expectCollected(external, beforeGrant, {accepted: 0, duplicates: 0, reason: 'account_not_eligible'});
+
+    await classify(external, 'external');
+    await classify(internal, 'internal');
+    await expectCollected(external, beforeGrant, {accepted: 0, duplicates: 0, reason: 'no_consent'});
+    for (const account of [external, internal]) {
+      const response = await consent(account, true);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual({enabled: true, eligible: true, policyVersion: 'telemetry-v1'});
+    }
+
+    await expectCollected(external, beforeGrant, {accepted: 0, duplicates: 0});
+    const externalPlayback = await playbackNow();
+    const [startRequest] = externalPlayback;
+    const excluded = {...startRequest, event_id: randomUUID(), play_id: randomUUID(), provider_track_id: 'USUAN2400001'};
+    await expectCollected(external, [excluded], {accepted: 0, duplicates: 0});
+    const synthetic = await send(external, [{...startRequest, is_synthetic: true, data_origin: 'synthetic'}]);
+    expect(synthetic.statusCode).toBe(400);
+    expect(synthetic.json().error).toBe('Synthetic events are not accepted in production');
+
+    await expectCollected(external, externalPlayback, {accepted: 3, duplicates: 0});
+    await expectCollected(external, externalPlayback, {accepted: 0, duplicates: 3});
+    await expectCollected(internal, await playbackNow(), {accepted: 3, duplicates: 0});
+
+    const ownerIds = [external['x-swmusic-account'], internal['x-swmusic-account']];
+    const {rows: keys} = await client.query<{account_id: string; subject_key: string}>(
+      'SELECT account_id, subject_key FROM app.account_telemetry_keys WHERE account_id = ANY($1::uuid[])', [ownerIds]);
+    const externalKey = keys.find(({account_id}) => account_id === ownerIds[0])?.subject_key;
+    const internalKey = keys.find(({account_id}) => account_id === ownerIds[1])?.subject_key;
+    expect(externalKey).toMatch(/^integration-v1:[a-f0-9]{64}$/);
+    expect(internalKey).toMatch(/^integration-v1:[a-f0-9]{64}$/);
+    expect(externalKey).not.toBe(internalKey);
+
+    const raw = await client.query<{body: Record<string, unknown>}>(
+      "SELECT body FROM telemetry.events WHERE body->>'analytics_user_key' = $1 ORDER BY sequence_no", [externalKey]);
+    expect(raw.rows).toHaveLength(3);
+    for (const [index, {body}] of raw.rows.entries()) {
+      expect(body).toMatchObject({data_origin: 'real_beta', user_group: 'external', environment: 'production'});
+      expect(body).not.toHaveProperty('user_id');
+      expect(body).not.toHaveProperty('anonymous_id');
+      for (const id of ['event_id', 'play_id', 'tab_id'] as const) expect(body[id]).not.toBe(externalPlayback[index][id]);
+    }
+    const {rows: internalOrigins} = await client.query(
+      "SELECT DISTINCT body->>'data_origin' AS data_origin FROM telemetry.events WHERE body->>'analytics_user_key' = $1", [internalKey]);
+    expect(internalOrigins).toEqual([{data_origin: 'internal_dogfood'}]);
+
+    const reduceSql = await readFile(new URL('../data/sql/reduce_fact_playback.sql', import.meta.url), 'utf8');
+    await client.query('SELECT pg_advisory_xact_lock(383512711, 1)');
+    await client.query(reduceSql);
+    const fact = await client.query(
+      'SELECT data_origin, provider_track_id, ttfa_ms, is_completed FROM dw.fact_playback WHERE pseudonymous_user_key = $1', [externalKey]);
+    expect(fact.rows).toEqual([{data_origin: 'real_beta', provider_track_id: trackId, ttfa_ms: 500, is_completed: true}]);
+
+    const disabled = await consent(external, false);
+    expect(disabled.statusCode).toBe(200);
+    expect(disabled.json()).toMatchObject({enabled: false});
+    await expectCollected(external, await playbackNow(), {accepted: 0, duplicates: 0, reason: 'no_consent'});
+    const erased = await app.inject({method: 'DELETE', url: consentUrl, headers: external});
+    expect(erased.statusCode, erased.body).toBe(204);
+    await client.query(reduceSql);
+
+    const counts = await client.query(`
+      SELECT
+        (SELECT count(*)::int FROM telemetry.events WHERE body->>'analytics_user_key' = $1) AS raw,
+        (SELECT count(*)::int FROM dw.fact_playback WHERE pseudonymous_user_key = $1) AS facts,
+        (SELECT count(*)::int FROM app.account_telemetry_keys WHERE subject_key = $1) AS keys,
+        (SELECT count(*)::int FROM telemetry.events WHERE body->>'analytics_user_key' = $2) AS internal_raw,
+        (SELECT count(*)::int FROM dw.fact_playback WHERE pseudonymous_user_key = $2) AS internal_facts
+    `, [externalKey, internalKey]);
+    expect(counts.rows).toEqual([{raw: 0, facts: 0, keys: 0, internal_raw: 3, internal_facts: 1}]);
+    await expectCollected(external, await playbackNow(), {accepted: 0, duplicates: 0, reason: 'no_consent'});
+  }, 15_000);
+
+  it('rejects a changed HMAC key under the active version without persisting data', async () => {
+    const external = await register();
+    await classify(external, 'external');
+    expect((await consent(external, true)).statusCode).toBe(200);
+    const [requested] = await playbackNow();
+    await expectCollected(external, [requested], {accepted: 1, duplicates: 0});
+    vi.stubEnv('TELEMETRY_HMAC_KEY', randomBytes(32).toString('hex'));
+
+    const conflict = await send(external, (await playbackNow()).slice(0, 1));
+    expect(conflict.statusCode).toBe(503);
+    expect(conflict.json()).toEqual({error: 'telemetry_unavailable'});
+    const persisted = await client.query(`
+      SELECT count(t.event_id)::int AS events, count(DISTINCT k.subject_key)::int AS keys
+      FROM app.account_telemetry_keys k
+      LEFT JOIN telemetry.events t ON t.body->>'analytics_user_key' = k.subject_key
+      WHERE k.account_id = $1 AND k.key_version = $2
+    `, [external['x-swmusic-account'], keyVersion]);
+    expect(persisted.rows).toEqual([{events: 1, keys: 1}]);
+  });
+
+  it('censors an inactive play outside the replay window without moving the watermark back', async () => {
+    const external = await register();
+    await classify(external, 'external');
+    expect((await consent(external, true)).statusCode).toBe(200);
+    const events = (await playbackNow()).slice(0, 2);
+    await expectCollected(external, events, {accepted: 2, duplicates: 0});
+
+    const {rows: [{subject_key: subjectKey}]} = await client.query<{subject_key: string}>(
+      'SELECT subject_key FROM app.account_telemetry_keys WHERE account_id = $1 AND key_version = $2',
+      [external['x-swmusic-account'], keyVersion],
+    );
+    await client.query(`
+      UPDATE telemetry.events SET received_at = now() - INTERVAL '20 minutes'
+      WHERE body->>'analytics_user_key' = $1`, [subjectKey]);
+    const reduceSql = await readFile(new URL('../data/sql/reduce_fact_playback.sql', import.meta.url), 'utf8');
+    await client.query('SELECT pg_advisory_xact_lock(383512711, 1)');
+    await client.query(reduceSql);
+    const readOutcome = () => client.query(
+      'SELECT outcome_status, is_finalized FROM dw.fact_playback WHERE pseudonymous_user_key = $1', [subjectKey],
+    );
+    expect((await readOutcome()).rows).toEqual([{outcome_status: 'pending', is_finalized: false}]);
+
+    // Simulate another reducer run after this player timed out and newer traffic moved the watermark.
+    await client.query(`
+      UPDATE telemetry.events SET received_at = now() - INTERVAL '31 minutes'
+      WHERE body->>'analytics_user_key' = $1`, [subjectKey]);
+    await client.query(`
+      UPDATE dw.fact_playback SET last_event_received_at = now() - INTERVAL '31 minutes'
+      WHERE pseudonymous_user_key = $1`, [subjectKey]);
+    await client.query(`
+      UPDATE dw.etl_watermarks SET last_received_at = now() - INTERVAL '2 minutes'
+      WHERE job_name = 'reduce_fact_playback'`);
+
+    await client.query(reduceSql);
+    expect((await readOutcome()).rows).toEqual([{outcome_status: 'censored', is_finalized: false}]);
+    const watermark = await client.query(`
+      SELECT last_received_at = now() - INTERVAL '2 minutes' AS unchanged
+      FROM dw.etl_watermarks WHERE job_name = 'reduce_fact_playback'`);
+    expect(watermark.rows).toEqual([{unchanged: true}]);
+  });
+});

@@ -1,0 +1,57 @@
+{
+  "name": "sw-music",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n api,web \"npm run dev -w @swmusic/api\" \"npm run dev -w @swmusic/web\"",
+    "build": "npm run typecheck && npm run build -w @swmusic/web",
+    "typecheck": "tsc --noEmit -p packages/contracts && tsc --noEmit -p apps/api && tsc --noEmit -p apps/web && tsc --noEmit -p tsconfig.tools.json",
+    "test": "vitest run",
+    "test:integration": "node -e \"if (!process.env.TEST_DATABASE_URL?.trim()) { console.error('Set TEST_DATABASE_URL to a migrated test database.'); process.exit(1); }\" && vitest run tests/telemetry-postgres.integration.test.ts",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose stop",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "db:seed:albums": "node --env-file-if-exists=.env --import tsx scripts/seed-albums.ts",
+    "db:seed:policy": "node --env-file-if-exists=.env --import tsx scripts/seed-license-policy.ts",
+    "ingest:jamendo": "node --env-file-if-exists=.env --import tsx scripts/ingest-jamendo.ts",
+    "db:check": "node --env-file-if-exists=.env --import tsx scripts/check-db.ts",
+    "etl:reduce": "node --env-file-if-exists=.env --import tsx scripts/etl-playback-fact.ts",
+    "data:prune:telemetry": "node --import tsx scripts/prune-telemetry.ts",
+    "etl:listenbrainz": "node --env-file-if-exists=.env --import tsx scripts/etl-listenbrainz.ts",
+    "eval:recommender": "node --env-file-if-exists=.env --import tsx scripts/evaluate-recommender.ts",
+    "catalog:health": "node --import tsx scripts/check-catalog-health.ts",
+    "funnel:benchmark": "node --import tsx scripts/benchmark-search-funnel.ts",
+    "data:report": "node --env-file-if-exists=.env --import tsx scripts/data-report.ts",
+    "reports:build": "node --env-file-if-exists=.env --import tsx scripts/build-reports.ts",
+    "reports:notebook": "node --import tsx scripts/generate-notebook.ts",
+    "reports:audit": "node --import tsx scripts/audit-reports.ts",
+    "data:generate:synthetic": "node --env-file-if-exists=.env --import tsx scripts/generate-synthetic-data.ts",
+    "data:validate:synthetic": "node --env-file-if-exists=.env --import tsx scripts/validate-synthetic.ts",
+    "data:import:public": "node --env-file-if-exists=.env --import tsx scripts/ingest-public-listenbrainz.ts",
+    "data:prepare:public": "node --env-file-if-exists=.env --import tsx scripts/prepare-listenbrainz-public.ts",
+    "portfolio:verify": "node --import tsx scripts/verify-portfolio-gate.ts",
+    "package:release": "node --import tsx scripts/package-release.ts",
+    "graph:index": "gitnexus analyze",
+    "graph:status": "gitnexus status"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "concurrently": "10.0.6",
+    "happy-dom": "21.0.4",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

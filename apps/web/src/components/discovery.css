@@ -1,0 +1,548 @@
+.audio-discovery {
+  max-width: 84rem;
+  margin-inline: auto;
+}
+
+.discovery-radio {
+  display: block;
+  padding: clamp(24px, 3.5vw, 38px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: radial-gradient(ellipse at 100% 35%, var(--accent-muted), transparent 55%), var(--panel);
+}
+
+.discovery-radio-copy { min-width: 0; }
+.discovery-radio h2 {
+  margin: 0;
+  font-size: clamp(26px, 4vw, 49px);
+  font-weight: 760;
+  line-height: 1.05;
+  letter-spacing: -.04em;
+}
+.discovery-radio p { margin: 10px 0 20px; color: var(--text-muted); }
+
+.discovery-radio-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.discovery-radio-actions :is(.discovery-radio-play, .discovery-radio-library) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-weight: 710;
+  text-decoration: none;
+}
+.discovery-radio-actions .discovery-radio-play { color: var(--accent-foreground); background: var(--accent); }
+.discovery-radio-actions .discovery-radio-play:hover { background: var(--accent-hover); }
+.discovery-radio-actions .discovery-radio-library { color: var(--text); background: var(--panel); border-color: var(--line-strong); }
+.discovery-radio-actions .discovery-radio-library:hover { background: var(--panel-hover); }
+
+.discovery-radio-art {
+  display: grid;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--accent-hover);
+  background: repeating-radial-gradient(circle at center, transparent 0 14px, var(--line) 15px 16px), var(--surface-recessed);
+}
+.discovery-radio-art svg { width: min(44%, 80px); height: auto; }
+
+.audio-discovery .feed-title { margin-bottom: 4px; }
+.discovery-audio-license {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 0 18px;
+  color: var(--text-muted);
+  font-size: .89rem;
+}
+.discovery-audio-license a {
+  display: inline-grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  color: var(--accent-hover);
+}
+
+.discovery-audio-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: clamp(10px, 2vw, 24px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.discovery-audio-grid li { min-width: 0; }
+.discovery-audio-card {
+  display: grid;
+  width: 100%;
+  gap: 5px;
+  padding: 0 0 5px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  text-align: start;
+}
+.discovery-audio-card :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.discovery-audio-card small { color: var(--text-muted); }
+.discovery-audio-art {
+  --art-light: #34396d;
+  --art-dark: #171e40;
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.45;
+  margin-bottom: 5px;
+  border-radius: var(--radius-md);
+  color: #f1f3ff;
+  background: repeating-radial-gradient(circle at center, transparent 0 13px, #f1f3ff25 14px 15px),
+    linear-gradient(135deg, var(--art-light), var(--art-dark));
+}
+.discovery-audio-grid li:nth-child(4n + 2) .discovery-audio-art { --art-light: #644125; --art-dark: #2b2522; }
+.discovery-audio-grid li:nth-child(4n + 3) .discovery-audio-art { --art-light: #305451; --art-dark: #172e35; }
+.discovery-audio-grid li:nth-child(4n + 4) .discovery-audio-art { --art-light: #613958; --art-dark: #352237; }
+.discovery-audio-card:is(:hover, :focus-visible) strong { color: var(--accent-hover); }
+.discovery-audio-play {
+  position: absolute;
+  inset-inline-end: 8px;
+  inset-block-end: 8px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+@media (max-width: 820px) {
+  .discovery-audio-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .discovery-radio { grid-template-columns: minmax(0, 1fr); }
+  .discovery-radio-art { display: none; }
+}
+
+
+/* Curated Music Shelves (Spotify style) */
+.discovery-shelves {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(28px, 4vw, 44px);
+  margin-top: clamp(24px, 3.5vw, 36px);
+}
+
+.discovery-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.discovery-shelf-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.discovery-shelf-header h2 {
+  margin: 0;
+  font-size: clamp(20px, 2.5vw, 26px);
+  font-weight: 760;
+  color: var(--text, #ffffff);
+  letter-spacing: -0.02em;
+}
+
+.discovery-shelf-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted, #b3b3b3);
+}
+
+.discovery-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: clamp(12px, 1.8vw, 20px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.discovery-track-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.2s ease, transform 0.2s ease;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.discovery-track-card:hover {
+  background: rgba(255, 255, 255, 0.08);
+  transform: translateY(-2px);
+}
+
+.discovery-track-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #181818;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.discovery-track-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scale(1.35);
+  transform-origin: center;
+  transition: transform 0.25s ease;
+}
+
+.discovery-track-card:hover .discovery-track-art img {
+  transform: scale(1.42);
+}
+
+.discovery-track-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent, #1fd7f2);
+  color: var(--accent-foreground, #0e1726);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.discovery-track-card:hover .discovery-track-play {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.discovery-track-play:hover {
+  transform: scale(1.08) !important;
+}
+
+.discovery-track-fallback-icon {
+  position: absolute;
+  color: #383838;
+}
+
+.discovery-track-info {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-align: left;
+}
+
+.discovery-track-info strong,
+.discovery-track-card strong {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovery-track-info small,
+.discovery-track-card small {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-size: 12px;
+  color: #a0a0a0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Time of Day Context & Greeting Section */
+.discovery-greeting-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.discovery-greeting-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.discovery-time-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(31, 215, 242, 0.12);
+  border: 1px solid rgba(31, 215, 242, 0.28);
+  color: var(--accent, #1fd7f2);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.discovery-spotlight-text {
+  font-size: 13px;
+  color: var(--text-muted, #8ba3b8);
+}
+
+/* Quick Filter Pills (Astryx cyan elevation style) */
+.discovery-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  margin-bottom: 24px;
+  scrollbar-width: none;
+}
+
+.discovery-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.discovery-filter-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(31, 215, 242, 0.12));
+  background: var(--surface, #112338);
+  color: var(--text, #e9f5f9);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.discovery-filter-pill:hover {
+  background: var(--surface-2, #173751);
+  border-color: rgba(31, 215, 242, 0.3);
+}
+
+.discovery-filter-pill.active {
+  background: var(--accent, #1fd7f2);
+  color: var(--accent-foreground, #0e1726);
+  border-color: var(--accent, #1fd7f2);
+  font-weight: 750;
+  box-shadow: 0 2px 10px rgba(31, 215, 242, 0.25);
+}
+
+/* Auth Teaser Banner for Logged-Out Users */
+.discovery-auth-teaser {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  margin-bottom: 28px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(31, 215, 242, 0.12) 0%, rgba(23, 55, 81, 0.4) 100%);
+  border: 1px solid rgba(31, 215, 242, 0.25);
+}
+
+.discovery-auth-teaser-content {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.discovery-auth-teaser-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: rgba(31, 215, 242, 0.18);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.discovery-auth-teaser-text h3 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.discovery-auth-teaser-text p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.discovery-auth-teaser-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  transition: transform 0.15s ease, background 0.15s ease;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-sm);
+}
+
+.discovery-auth-teaser-btn:hover {
+  background: var(--accent-hover);
+  color: var(--accent-foreground);
+  transform: scale(1.03);
+}
+
+/* Shelf Header & Controls */
+.discovery-shelf-header-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.discovery-shelf-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.discovery-shelf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #b3b3b3;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.discovery-shelf-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.discovery-shelf-nav-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  padding: 0;
+}
+
+.discovery-personalized-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgba(31, 215, 242, 0.18);
+  color: var(--accent, #1fd7f2);
+  font-size: 11px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+/* Shelf Horizontal Carousel */
+.discovery-shelf-carousel {
+  display: flex;
+  gap: clamp(12px, 1.8vw, 20px);
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  margin: 0;
+  padding: 4px 0 8px;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.discovery-shelf-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.discovery-shelf-carousel li {
+  flex: 0 0 clamp(160px, 17.5vw, 200px);
+  width: clamp(160px, 17.5vw, 200px);
+  max-width: clamp(160px, 17.5vw, 200px);
+  scroll-snap-align: start;
+  min-width: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .discovery-auth-teaser {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .discovery-auth-teaser-btn {
+    width: 100%;
+  }
+  .discovery-shelf-header-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .discovery-shelf-controls {
+    align-self: flex-end;
+  }
+}
+

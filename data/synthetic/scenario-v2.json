@@ -1,0 +1,22 @@
+{
+  "generatorVersion": "synthetic-v2",
+  "seed": 42,
+  "users": 2000,
+  "playbacksPerUser": 4,
+  "observationStart": "2026-09-01T00:00:00Z",
+  "observationDays": 60,
+  "w1ReturnProbabilities": [0.39, 0.41, 0.43, 0.45],
+  "cancelRate": 0.05,
+  "startErrorRate": 0.04,
+  "playbackErrorRate": 0.03,
+  "baseTtfaMedianMs": 1200,
+  "baseTtfaLogScale": 0.35,
+  "jamendoTtfaShiftMs": 500,
+  "localTtfaShiftMs": 0,
+  "controlCompletionRate": 0.52,
+  "treatmentCompletionUplift": 0.08,
+  "baseEarlySkipRate": 0.1,
+  "earlySkipProbabilityPerSecondTtfa": 0.025,
+  "duplicateEventShare": 0.02,
+  "independentRandomTagEffect": 0
+}

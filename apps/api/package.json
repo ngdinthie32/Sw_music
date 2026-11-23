@@ -1,0 +1,17 @@
+{
+  "name": "@swmusic/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --import tsx --watch src/server.ts",
+    "start": "node --env-file-if-exists=../../.env --import tsx src/start.ts"
+  },
+  "dependencies": {
+    "@fastify/cors": "11.4.1",
+    "@fastify/rate-limit": "11.2.2",
+    "@swmusic/contracts": "*",
+    "fastify": "5.12.8",
+    "pg": "8.23.1"
+  }
+}

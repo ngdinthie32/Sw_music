@@ -1,0 +1,131 @@
+.account-dialog:modal {
+  width: min(92%, 440px);
+  max-width: none;
+  max-height: calc(100dvh - max(24px, var(--safe-top)) - max(24px, var(--safe-bottom)));
+  border-radius: var(--radius-lg);
+}
+
+.account-dialog-card {
+  position: relative;
+  display: grid;
+  gap: 19px;
+  padding: clamp(18px, 5vw, 30px);
+  border: 1px solid var(--line-strong);
+  border-radius: inherit;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.account-dialog-card h2 {
+  margin: 0;
+  padding-inline-end: 36px;
+  font-size: clamp(21px, 5.4vw, 28px);
+  line-height: 1.2;
+}
+
+.account-icon-button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.account-icon-button:hover:not(:disabled) { color: var(--text); background: var(--panel-hover); }
+.account-dialog-close { position: absolute; top: 9px; inset-inline-end: 9px; }
+
+.account-mode {
+  display: flex;
+  gap: 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-mode button {
+  justify-content: start;
+  min-height: 44px;
+  padding-inline: 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.account-mode button:hover:not(:disabled) { color: var(--text); background: transparent; }
+.account-mode button[aria-pressed='true'] { color: var(--text); border-bottom-color: var(--accent); }
+
+.account-form { display: grid; gap: 13px; min-width: 0; }
+.account-field { display: grid; gap: 5px; min-width: 0; font-weight: 640; }
+.account-field :is(span, label) { font-size: 13px; }
+
+.account-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 450;
+}
+
+.account-field input:focus-visible {
+  border-color: var(--accent-hover);
+  outline: 2px solid var(--accent-muted);
+  outline-offset: 2px;
+}
+
+.account-field small, .account-email dt { color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.account-password-field { position: relative; min-width: 0; }
+.account-password-field input { padding-inline-end: 52px; }
+.account-password-field .account-icon-button { position: absolute; top: 1px; inset-inline-end: 1px; }
+
+.account-feedback { margin: 1px 0; color: var(--success); overflow-wrap: anywhere; font-size: 13px; }
+.account-feedback.error { color: var(--error); }
+
+.account-primary, .account-secondary {
+  min-height: 44px;
+  padding: 8px 15px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+.account-primary { background: var(--accent); color: var(--accent-foreground); }
+.account-primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--accent-foreground); }
+.account-secondary { border-color: var(--line-strong); background: transparent; color: var(--text); }
+.account-secondary:hover:not(:disabled) { background: var(--panel-hover); color: var(--text); }
+
+.account-page { max-width: 850px; container-type: inline-size; }
+.account-page-header { margin-block-end: 9px; }
+.account-page-header h1 { margin: 0; font-size: clamp(30px, 4.2vw, 56px); line-height: 1.1; }
+
+.account-section {
+  display: grid;
+  grid-template-columns: minmax(135px, .6fr) minmax(220px, 1.4fr);
+  gap: 13px 24px;
+  padding-block: 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.account-section:last-child { border-bottom: 0; }
+.account-section h2 { margin: 0; font-size: 19px; line-height: 1.25; }
+.account-section .account-form { max-width: 440px; }
+.account-section :is(.account-primary, .account-secondary) { justify-self: start; }
+.account-email { display: grid; gap: 3px; margin: 0; }
+.account-email dd { margin: 0; overflow-wrap: anywhere; }
+
+@container (max-width: 540px) {
+  .account-section { grid-template-columns: minmax(0, 1fr); padding-block: 19px; }
+}

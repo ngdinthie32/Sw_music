@@ -1,0 +1,183 @@
+// apps/web/src/player/dailyMixEngine.ts
+import type { Track } from '@swmusic/contracts';
+import {
+  SPOTIFY_VPOP_HITS,
+  PHUNG_KHANH_LINH_SHELF,
+  VPOP_HOT_TREND_SHELF,
+  INDIE_VIET_SHELF,
+  GLOBAL_HOT_TREND_SHELF,
+  THE_WEEKND_SHELF,
+  DOJA_CAT_SHELF,
+  KPOP_HITS_SHELF,
+  POP_DANCE_ENERGY_SHELF
+} from '../data/curatedTracks';
+import { youtubeTrackSelection, youtubeWatchUrl } from './trackSources';
+
+export interface DailyMix {
+  id: string;
+  title: string;
+  mixNumber: number;
+  subtitle: string;
+  recommendationReason?: string;
+  gradient: string;
+  accentColor: string;
+  coverImage?: string;
+  tracks: Track[];
+  date: string;
+}
+
+export interface DailyMixOptions {
+  excludeTrackIds?: string[];
+  selectedMood?: string;
+}
+
+const dayMs = 24 * 60 * 60 * 1000;
+const vietnamOffsetMs = 7 * 60 * 60 * 1000;
+const mixSize = 8;
+
+// All listeners get the same edition of a mix at midnight in Vietnam (UTC+7).
+export function getTodayDateString(d: Date = new Date()): string {
+  return new Date(d.getTime() + vietnamOffsetMs).toISOString().slice(0, 10);
+}
+
+export function millisecondsUntilVietnamDayChanges(d: Date = new Date()): number {
+  const vietnamTime = d.getTime() + vietnamOffsetMs;
+  return (Math.floor(vietnamTime / dayMs) + 1) * dayMs - vietnamTime;
+}
+
+/**
+ * Simple 32-bit integer hash from string
+ */
+function hashString(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash << 5) - hash + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash);
+}
+
+/**
+ * Seeded pseudorandom number generator (Mulberry32)
+ */
+function createSeededRandom(seed: number) {
+  return function () {
+    let t = (seed += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Deterministically shuffles an array using a seed
+ */
+function seededShuffle<T>(array: T[], seed: number): T[] {
+  const result = [...array];
+  const rng = createSeededRandom(seed);
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+const mixThemes = [
+  {
+    subtitle: 'V-Pop nhẹ nhàng & sâu lắng',
+    recommendationReason: 'Những bản ballad êm dịu từ Hoàng Dũng, Phùng Khánh Linh, Vũ',
+    gradient: 'linear-gradient(135deg, #e11d48 0%, #be123c 50%, #4c0519 100%)',
+    accentColor: '#f43f5e',
+    mood: 'vpop',
+    pool: [...SPOTIFY_VPOP_HITS.tracks, ...PHUNG_KHANH_LINH_SHELF.tracks],
+  },
+  {
+    subtitle: 'V-Pop & nhịp điệu Gen Z',
+    recommendationReason: 'Giai điệu bắt tai và năng lượng từ Sơn Tùng M-TP, Wren Evans, MONO',
+    gradient: 'linear-gradient(135deg, #0284c7 0%, #0369a1 50%, #082f49 100%)',
+    accentColor: '#38bdf8',
+    mood: 'genz',
+    pool: [...VPOP_HOT_TREND_SHELF.tracks],
+  },
+  {
+    subtitle: 'Pop quốc tế & Top Hits',
+    recommendationReason: 'Bảng xếp hạng US-UK sôi động từ The Weeknd, Bruno Mars, Lady Gaga',
+    gradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 50%, #2e1065 100%)',
+    accentColor: '#a78bfa',
+    mood: 'international',
+    pool: [...GLOBAL_HOT_TREND_SHELF.tracks, ...THE_WEEKND_SHELF.tracks, ...DOJA_CAT_SHELF.tracks, ...POP_DANCE_ENERGY_SHELF.tracks],
+  },
+  {
+    subtitle: 'K-Pop & Asian Wave',
+    recommendationReason: 'Giai điệu K-Pop hiện đại kết hợp Indie Việt mộc mạc từ BLACKPINK, Chillies, Vũ',
+    gradient: 'linear-gradient(135deg, #059669 0%, #047857 50%, #022c22 100%)',
+    accentColor: '#34d399',
+    mood: 'asian',
+    pool: [...KPOP_HITS_SHELF.tracks, ...INDIE_VIET_SHELF.tracks],
+  },
+];
+
+function youtubeCandidates(catalog: Track[]): Track[] {
+  const candidates = new Map<string, Track>();
+  for (const track of catalog) {
+    if (track.provider !== 'youtube') continue;
+    const video = youtubeTrackSelection(track);
+    if (!video || candidates.has(video.id)) continue;
+    const watchUrl = youtubeWatchUrl(video.id);
+    if (!watchUrl) continue;
+    candidates.set(video.id, {
+      ...track,
+      youtube_id: video.id,
+      source_url: watchUrl,
+      stream_url: undefined,
+      streamable: false,
+      analytics_allowed: false,
+    });
+  }
+  return [...candidates.values()];
+}
+
+/** Builds daily editions from SW Music's editorial YouTube catalog. */
+export function generateDailyMixes(
+  dateStr: string = getTodayDateString(),
+  salt: number | string = 0,
+  options?: DailyMixOptions
+): DailyMix[] {
+  const variation = typeof salt === 'number' ? (Number.isSafeInteger(salt) ? Math.max(0, salt) : 0) : hashString(salt);
+  const dayNumber = Math.floor((Date.parse(`${dateStr}T00:00:00Z`) || 0) / dayMs);
+  const excludeSet = new Set(options?.excludeTrackIds ?? []);
+
+  const filteredThemes = options?.selectedMood && options.selectedMood !== 'all'
+    ? mixThemes.filter((t) => t.mood === options.selectedMood)
+    : mixThemes;
+
+  return filteredThemes.map(({pool, ...theme}, index) => {
+    const mixNumber = index + 1;
+    let candidates = youtubeCandidates(pool);
+
+    // If exclusions are provided, prioritize fresh tracks over recent ones
+    if (excludeSet.size > 0) {
+      const fresh = candidates.filter((t) => !excludeSet.has(t.id) && !(t.youtube_id && excludeSet.has(t.youtube_id)));
+      const repeated = candidates.filter((t) => excludeSet.has(t.id) || (t.youtube_id && excludeSet.has(t.youtube_id)));
+      candidates = fresh.length >= mixSize ? fresh : [...fresh, ...repeated];
+    }
+
+    const rotation = seededShuffle(candidates, hashString(`daily_mix_${mixNumber}`));
+    const position = rotation.length ? ((dayNumber % rotation.length + variation % rotation.length) % rotation.length + rotation.length) % rotation.length : 0;
+    const first = rotation[position];
+    // Keep the following opener out of this edition when the catalog is larger than the mix.
+    const next = rotation.length > mixSize ? rotation[(position + 1) % rotation.length] : undefined;
+    const rest = candidates.filter((track) => track !== first && track !== next);
+    const tracks = first ? [first, ...seededShuffle(rest, hashString(`${dateStr}_${variation}_${mixNumber}`))].slice(0, mixSize) : [];
+
+    return {
+      ...theme,
+      id: `daily_mix_${mixNumber}`,
+      title: `Daily Mix ${mixNumber}`,
+      mixNumber,
+      coverImage: tracks.find((track) => track.artwork_url)?.artwork_url ?? undefined,
+      tracks,
+      date: dateStr,
+    };
+  });
+}

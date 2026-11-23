@@ -1,0 +1,52 @@
+Original recordings by Kevin MacLeod (incompetech.com)
+License: Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+The original MP3 audio and tags are unchanged. The files are named by ISRC.
+
+USUAN2500001 — Cretaceous Dawn
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2500001
+SHA-256: a3f7bc1b0e0947d9b2a00c4faaeec55c73458b13b97d7fcb5d20e830da6e9226
+
+USUAN2500002 — Sauropod Spotting
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2500002
+SHA-256: d62bc20e3e9f97386ff7611d32f0e91936aaf2a218782cbca25e70caaf31b1b6
+
+USUAN2300009 — Galactic Rap
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300009
+SHA-256: dbf1de02e2a109c551eb9df55c79c7c6118fb297411a02eb07abca654b571863
+
+USUAN2300003 — Morning
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300003
+SHA-256: 25a18be2e8b47ee75c336d9e27ac709bf71f0409806d696ab49ea2bddc113d80
+
+USUAN2500003 — Dentaneosuchus Hunt
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2500003
+SHA-256: 9db6b36ce1f47769a4f3b5c36c4a06981dea0e7a8fa9d44d7d30ddf180760ace
+
+USUAN2300004 — Southern Gothic
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2300004
+SHA-256: 533074b8fabe8d5b4ab1c1588535eacf29e3f7e4a49fe9056162a8ce85324a16
+
+USUAN2200002 — Boogie Party
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2200002
+SHA-256: 738c7cf5b142bca6f249f731d1f7c5a5025d17b7a05ba649319b0c512c229643
+
+USUAN2100030 — Space Jazz
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN2100030
+SHA-256: 51924be4565a2f101f4daa45998aa4c3577dab05ba5d1067ffb7bc57583ad503
+
+USUAN1900030 — Study And Relax
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900030
+SHA-256: 9cba2a3c2d1c9d364220db1691f618a0f25b8d9cf6f2a857fe389ef614fd18a4
+
+USUAN1500076 — Pixelland
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500076
+SHA-256: 889fd6f06fd077689d512d4169a0efc4a61b717af73ac64ecca361eb5a4c4b7d
+
+USUAN1500068 — The Show Must Be Go
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1500068
+SHA-256: 2c9d78a555ea3f897a1529c819da442a9ea479b29704a3e5b8ed4a3ee3245cc5
+
+USUAN1300012 — Local Forecast - Elevator
+Source: https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300012
+SHA-256: 8c46b44e65324bc339fbbc3e770611d671f6c74a40f3ec8dd50332c082b25cc9

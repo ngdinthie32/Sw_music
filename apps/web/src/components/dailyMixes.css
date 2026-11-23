@@ -1,0 +1,173 @@
+.daily-mixes-section {
+  max-width: 78rem;
+}
+
+.daily-mixes-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 16px;
+}
+
+.daily-mixes-header .discovery-section-title { margin: 0 0 5px; }
+.daily-mixes-header p { margin: 0; color: var(--text-muted); font-size: 13px; }
+
+.daily-mixes-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.daily-mixes-refresh:hover { background: var(--panel-hover); }
+.daily-mixes-refresh > svg { color: var(--accent-hover); }
+
+.daily-mixes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: clamp(12px, 1.8vw, 20px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.daily-mix-card {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+}
+
+.daily-mix-artwork {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  color: #e9f5f9;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 5px;
+}
+
+.daily-mix-artwork img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.35);
+  transform-origin: center;
+}
+
+.daily-mix-artwork img[hidden] { display: none; }
+
+.daily-mix-artwork::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(140deg, #ffffff12, transparent 30%, #0e172680);
+  pointer-events: none;
+}
+
+.daily-mix-play {
+  position: absolute;
+  inset-inline-end: 9px;
+  inset-block-end: 9px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding-inline-start: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.daily-mix-card:hover .daily-mix-play { background: var(--accent-hover); }
+.daily-mix-title { font-size: clamp(14px, 1.35vw, 17px); font-weight: 730; }
+.daily-mix-theme { color: var(--text); font-size: 13px; }
+.daily-mix-preview { color: var(--text-muted); font-size: 12px; }
+.daily-mix-card :is(.daily-mix-title, .daily-mix-theme, .daily-mix-reason, .daily-mix-preview) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.daily-mix-reason {
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.daily-mix-mood-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-bottom: 14px;
+  scrollbar-width: none;
+}
+
+.daily-mix-mood-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.daily-mix-mood-pill {
+  padding: 4px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(31, 215, 242, 0.15);
+  background: rgba(23, 55, 81, 0.4);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.daily-mix-mood-pill:hover {
+  background: var(--surface-2);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.daily-mix-mood-pill.active {
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-color: var(--accent);
+  font-weight: 750;
+  box-shadow: var(--shadow-sm);
+}
+
+.daily-mixes-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .daily-mixes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

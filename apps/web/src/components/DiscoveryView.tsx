@@ -1,0 +1,449 @@
+// apps/web/src/components/DiscoveryView.tsx
+import { useMemo, useRef, useState } from 'react';
+import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
+import {
+  ArrowUpRight,
+  AudioLines,
+  ChevronLeft,
+  ChevronRight,
+  Disc3,
+  Library,
+  Play,
+  RotateCcw,
+  Shuffle,
+  UserCheck
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import type { AccountUser } from '../account/client';
+import { DailyMixesSection } from './DailyMixesSection';
+import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
+import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
+import {
+  DISCOVERY_FILTERS,
+  filterAndOrderShelves,
+  getDayOfWeekSpotlight,
+  getTimeOfDayRule,
+  type DiscoveryFilter
+} from '../player/dynamicShelfRules';
+import { computePersonalizedRecommendations } from '../player/personalRecommender';
+import {
+  cleanMusicTitle,
+  youtubeTrackSelection,
+  type YouTubeSelection,
+  type YouTubeVideo
+} from '../player/trackSources';
+import './discovery.css';
+
+export interface DiscoveryViewProps {
+  tracks?: Track[];
+  user?: AccountUser | null;
+  favorites?: Track[];
+  recentPlayed?: Track[];
+  onPlayAudio?: (track: Track) => void;
+  onPlayRadio?: () => void;
+  onPlayYouTube?: (selection: YouTubeSelection) => void;
+}
+
+const SHELF_REFRESH_TOPICS: Record<string, string[]> = {
+  global_hot_trend: ['top hits billboard hot 100 pop', 'us uk chart toppers new', 'global viral billboard songs', 'pop billboard hits 2026'],
+  vpop_hot_trend: ['nhạc trẻ vpop thịnh hành mới nhất', 'gen z vpop hot tiktok trending', 'vpop hot hits 2026', 'sơn tùng wren evans mono'],
+  vpop_ballad_favorites: ['vpop ballad nhẹ nhàng sâu lắng', 'nhạc ballad việt acoustic', 'hoàng dũng vũ ballad cảm xúc', 'tình ca việt sâu lắng'],
+  indie_viet_chill: ['indie việt chill acoustic mộc mạc', 'chillies vũ indie việt', 'nhạc việt acoustic thư giãn', 'indie ballad việt nam'],
+  kpop_asian_hits: ['kpop hot trending comeback', 'kpop asian wave new hits', 'blackpink newjeans aespa hits', 'kpop global top songs'],
+  pop_dance_energy: ['pop dance edm party hits', 'electronic dance music hits', 'energy club hits dance', 'bass house remix party'],
+  the_weeknd_hits: ['the weeknd popular hits', 'the weeknd live tour', 'the weeknd after hours dawn fm', 'the weeknd starboy'],
+  phung_khanh_linh_vpop: ['phùng khánh linh bài hát hay nhất', 'phùng khánh linh cờ người tour', 'phùng khánh linh citopia', 'phùng khánh linh yestoday'],
+};
+
+export function DiscoveryView({
+  tracks = [],
+  user = null,
+  favorites = [],
+  recentPlayed = [],
+  onPlayAudio,
+  onPlayRadio,
+  onPlayYouTube
+}: DiscoveryViewProps) {
+  const [filter, setFilter] = useState<DiscoveryFilter>('all');
+  const [shelfSeeds, setShelfSeeds] = useState<Record<string, number>>({});
+  const [expandedShelves, setExpandedShelves] = useState<Record<string, boolean>>({});
+  const [shelfFreshTracks, setShelfFreshTracks] = useState<Record<string, Track[]>>({});
+  const seenShelfTrackIdsRef = useRef<Set<string>>(new Set());
+
+  const timeRule = useMemo(() => getTimeOfDayRule(), []);
+  const daySpotlight = useMemo(() => getDayOfWeekSpotlight(), []);
+
+  // Compute personalized recommendations for logged-in accounts
+  const personalized = useMemo(() => {
+    return computePersonalizedRecommendations({
+      user,
+      favorites,
+      recentPlayed,
+      catalog: ALL_CURATED_SHELVES,
+      seed: shelfSeeds['user_personalized_mix'] ?? 0
+    });
+  }, [user, favorites, recentPlayed, shelfSeeds]);
+
+  // Dynamic curated shelves based on rules, context, and active filter
+  const curatedShelves = useMemo(() => {
+    return filterAndOrderShelves({
+      shelves: ALL_CURATED_SHELVES,
+      filter,
+      timeRule,
+      shelfSeeds
+    });
+  }, [filter, timeRule, shelfSeeds]);
+
+  // Combined shelves to display
+  const displayShelves = useMemo(() => {
+    const list: CuratedShelfData[] = [];
+
+    // When logged in and filter matches 'all' or 'for_you', display personalized shelves first
+    if (personalized.hasProfile && (filter === 'all' || filter === 'for_you')) {
+      if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
+        list.push(personalized.madeForYouShelf);
+      }
+      if (personalized.artistSpotlightShelf && personalized.artistSpotlightShelf.tracks.length > 0) {
+        list.push(personalized.artistSpotlightShelf);
+      }
+      if (personalized.recentShelf && personalized.recentShelf.tracks.length > 0) {
+        list.push(personalized.recentShelf);
+      }
+    }
+
+    if (filter !== 'for_you') {
+      list.push(...curatedShelves);
+    }
+
+    // Apply 100% fresh tracks when user clicks "Đổi gợi ý"
+    return list.map((shelf) => {
+      const fresh = shelfFreshTracks[shelf.id];
+      if (fresh && fresh.length > 0) {
+        return {
+          ...shelf,
+          tracks: fresh
+        };
+      }
+      return shelf;
+    });
+  }, [personalized, filter, curatedShelves, shelfFreshTracks]);
+
+  async function rerollShelf(shelfId: string) {
+    const nextSeed = (shelfSeeds[shelfId] ?? 0) + 1;
+    setShelfSeeds((prev) => ({
+      ...prev,
+      [shelfId]: nextSeed
+    }));
+
+    const topics = SHELF_REFRESH_TOPICS[shelfId] || ['nhạc hot thịnh hành trending'];
+    const topic = topics[nextSeed % topics.length];
+
+    try {
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(topic)}&fallback=true`);
+      if (res.ok) {
+        const data = await res.json() as { items?: any[] };
+        if (Array.isArray(data.items) && data.items.length > 0) {
+          const seen = seenShelfTrackIdsRef.current;
+          const candidates = data.items.filter((item) =>
+            isMusicTrackCandidate({
+              title: item.title || '',
+              channel: item.artist || '',
+              durationSec: (item.duration_ms || 210000) / 1000
+            })
+          );
+          const sourceList = candidates.length >= 4 ? candidates : data.items;
+          const mapped: Track[] = sourceList.map((item) => ({
+            id: item.id || `yt-${item.youtube_id}`,
+            title: cleanMusicTitle(item.title),
+            artist: item.artist || 'YouTube',
+            youtube_id: item.youtube_id,
+            provider: 'youtube' as const,
+            streamable: true,
+            duration_ms: item.duration_ms || 210000,
+            artwork_url: item.artwork_url || `https://i.ytimg.com/vi/${item.youtube_id}/hqdefault.jpg`,
+            source_url: item.source_url || `https://www.youtube.com/watch?v=${item.youtube_id}`,
+          }));
+          const fresh = mapped.filter((t) => t.youtube_id && !seen.has(t.youtube_id));
+          const selected = fresh.length >= 4 ? fresh : mapped;
+          if (seen.size > 80) seen.clear();
+          for (const t of selected) {
+            if (t.youtube_id) seen.add(t.youtube_id);
+          }
+          setShelfFreshTracks((prev) => ({
+            ...prev,
+            [shelfId]: selected
+          }));
+          return;
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
+    // Dynamic catalog fallback: draw fresh songs from curated albums matching the shelf theme
+    const albumTracks = CURATED_ALBUMS.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+    const shuffled = [...albumTracks].sort(() => Math.random() - 0.5).slice(0, 10);
+    if (shuffled.length > 0) {
+      setShelfFreshTracks((prev) => ({
+        ...prev,
+        [shelfId]: shuffled
+      }));
+    }
+  }
+
+  function toggleExpand(shelfId: string) {
+    setExpandedShelves((prev) => ({
+      ...prev,
+      [shelfId]: !prev[shelfId]
+    }));
+  }
+
+  function scrollCarousel(shelfId: string, direction: 'left' | 'right') {
+    const el = document.getElementById(`carousel-${shelfId}`);
+    if (el) {
+      const scrollAmount = Math.max(280, el.clientWidth * 0.75);
+      el.scrollBy({
+        left: direction === 'left' ? -scrollAmount : scrollAmount,
+        behavior: 'smooth'
+      });
+    }
+  }
+
+  const greetingHeading = personalized.hasProfile
+    ? `${timeRule.greeting.replace(/[^\p{L}\p{N}\s]/gu, '').trim()}, ${personalized.userGreetingName}!`
+    : timeRule.greeting;
+
+  return (
+    <div className="discover audio-discovery">
+      {/* Contextual Time-of-day Header */}
+      <header className="discovery-header discovery-greeting-section">
+        <h1>{greetingHeading}</h1>
+      </header>
+
+      {/* Hero Banner */}
+      <section className="discovery-radio" aria-labelledby="discovery-radio-heading">
+        <div className="discovery-radio-copy">
+          <h2 id="discovery-radio-heading">Nghe nhạc liên tục</h2>
+          <p>Phát ngẫu nhiên từ thư viện của bạn{tracks.length > 0 ? ` hoặc ${tracks.length} bản nhạc mở khi thư viện trống.` : '.'}</p>
+          <div className="discovery-radio-actions">
+            <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
+              <Play size={18} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
+            </button>
+            <Link to="/library" className="discovery-radio-library">
+              <Library size={18} aria-hidden="true" /> Nhập tệp nhạc
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Daily Mixes */}
+      {onPlayYouTube && (
+        <DailyMixesSection
+          onPlayYouTube={onPlayYouTube}
+          recentTrackIds={recentPlayed.map((t) => t.id)}
+        />
+      )}
+
+      {/* Quick Category Filter Pills */}
+      <nav className="discovery-filter-bar" aria-label="Bộ lọc thể loại và tâm trạng">
+        {DISCOVERY_FILTERS.map((f) => {
+          const isActive = filter === f.id;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              className={`discovery-filter-pill ${isActive ? 'active' : ''}`}
+              aria-pressed={isActive}
+              onClick={() => setFilter(f.id)}
+            >
+              {f.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Auth Banner for Logged-Out Users */}
+      {!user && (filter === 'all' || filter === 'for_you') && (
+        <section className="discovery-auth-teaser" aria-label="Đăng nhập tài khoản">
+          <div className="discovery-auth-teaser-content">
+            <div className="discovery-auth-teaser-text">
+              <h3>Đăng nhập để lưu bài hát yêu thích</h3>
+              <p>Đồng bộ danh sách phát và lịch sử nghe nhạc trên mọi thiết bị.</p>
+            </div>
+          </div>
+          <Link to="/account" className="discovery-auth-teaser-btn">
+            Đăng nhập ngay
+          </Link>
+        </section>
+      )}
+
+      {/* Curated & Personalized Music Shelves (Spotify style with Carousel + Expand) */}
+      {onPlayYouTube && (
+        <div className="discovery-shelves">
+          {displayShelves.map((shelf) => {
+            const shelfQueue = shelf.tracks
+              .map(youtubeTrackSelection)
+              .filter((v): v is YouTubeVideo => v !== null);
+
+            const isExpanded = Boolean(expandedShelves[shelf.id]);
+            const isPersonalized =
+              shelf.id === 'user_personalized_mix' ||
+              shelf.id.startsWith('spotlight_') ||
+              shelf.id === 'recently_played_shelf';
+
+            return (
+              <section key={shelf.id} className="discovery-shelf" aria-labelledby={`shelf-${shelf.id}`}>
+                <div className="discovery-shelf-header discovery-shelf-header-row">
+                  <div>
+                    {isPersonalized && (
+                      <span className="discovery-personalized-badge">
+                        Cá nhân hóa
+                      </span>
+                    )}
+                    <h2 id={`shelf-${shelf.id}`}>{shelf.title}</h2>
+                    {shelf.subtitle && <p className="discovery-shelf-subtitle">{shelf.subtitle}</p>}
+                  </div>
+
+                  <div className="discovery-shelf-controls">
+                    <button
+                      type="button"
+                      className="discovery-shelf-btn"
+                      title="Đổi gợi ý danh sách này"
+                      aria-label={`Đổi gợi ý cho ${shelf.title}`}
+                      onClick={() => rerollShelf(shelf.id)}
+                    >
+                      <Shuffle size={13} aria-hidden="true" /> Đổi gợi ý
+                    </button>
+
+                    {!isExpanded && shelf.tracks.length > 5 && (
+                      <>
+                        <button
+                          type="button"
+                          className="discovery-shelf-btn discovery-shelf-nav-btn"
+                          aria-label={`Cuộn sang trái ${shelf.title}`}
+                          onClick={() => scrollCarousel(shelf.id, directionLeft)}
+                        >
+                          <ChevronLeft size={16} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="discovery-shelf-btn discovery-shelf-nav-btn"
+                          aria-label={`Cuộn sang phải ${shelf.title}`}
+                          onClick={() => scrollCarousel(shelf.id, directionRight)}
+                        >
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+
+                    {shelf.tracks.length > 6 && (
+                      <button
+                        type="button"
+                        className="discovery-shelf-btn"
+                        onClick={() => toggleExpand(shelf.id)}
+                        aria-expanded={isExpanded}
+                      >
+                        {isExpanded ? 'Thu gọn' : `Xem tất cả (${shelf.tracks.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <ul
+                  id={`carousel-${shelf.id}`}
+                  className={isExpanded ? 'discovery-shelf-grid' : 'discovery-shelf-carousel'}
+                >
+                  {shelf.tracks.map((track) => {
+                    const video = youtubeTrackSelection(track);
+                    return (
+                      <li key={track.id}>
+                        <button
+                          type="button"
+                          className="discovery-track-card"
+                          aria-label={`Phát ${track.title} của ${track.artist}`}
+                          onClick={() => {
+                            if (video) {
+                              onPlayYouTube({
+                                ...video,
+                                queue: shelfQueue,
+                                queueName: shelf.title
+                              });
+                            } else if (onPlayAudio) {
+                              onPlayAudio(track);
+                            }
+                          }}
+                        >
+                          <span className="discovery-track-art" aria-hidden="true">
+                            {track.artwork_url ? (
+                              <img
+                                src={track.artwork_url}
+                                alt=""
+                                loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none';
+                                }}
+                              />
+                            ) : null}
+                            <Disc3 size={42} strokeWidth={1.3} className="discovery-track-fallback-icon" />
+                            <span className="discovery-track-play">
+                              <Play size={18} fill="currentColor" />
+                            </span>
+                          </span>
+                          <div className="discovery-track-info">
+                            <strong title={track.title}>{cleanMusicTitle(track.title)}</strong>
+                            <small title={track.artist}>{track.artist}</small>
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {tracks.length > 0 && (
+        <section aria-labelledby="discovery-audio-heading" style={{ marginTop: '36px' }}>
+          <h2 id="discovery-audio-heading" className="feed-title">Nhạc mở</h2>
+          <p className="discovery-audio-license">
+            {tracks.length} bản nhạc phát trực tiếp · CC BY 4.0
+            <a
+              href="https://creativecommons.org/licenses/by/4.0/"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Xem giấy phép CC BY 4.0, mở tab mới"
+            >
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </a>
+          </p>
+          <ul className="discovery-audio-grid">
+            {tracks.map((track) => (
+              <li key={track.id}>
+                <button
+                  type="button"
+                  className="discovery-audio-card"
+                  aria-label={`Phát ${track.title} của ${track.artist}`}
+                  onClick={() => onPlayAudio?.(track)}
+                >
+                  <span className="discovery-audio-art" aria-hidden="true">
+                    <Disc3 size={48} strokeWidth={1.3} />
+                    <span className="discovery-audio-play">
+                      <Play size={16} fill="currentColor" />
+                    </span>
+                  </span>
+                  <strong>{track.title}</strong>
+                  <small>{track.artist}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+const directionLeft = 'left' as const;
+const directionRight = 'right' as const;
