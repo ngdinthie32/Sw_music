@@ -362,7 +362,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     concentration_tier: 'Tập trung cao',
     tracks: [
       albTrk('ctctl', 1, 'Chúng Ta Của Tương Lai', 'Sơn Tùng M-TP', 250000, 'zoEtcR5EW08', 620000),
-      albTrk('ctctl', 2, 'Chúng Ta Của Tương Lai (Instrumental)', 'Sơn Tùng M-TP', 250000, 'h8kL01wE9jU', 180000)
+      albTrk('ctctl', 2, 'Chúng Ta Của Tương Lai (Instrumental)', 'Sơn Tùng M-TP', 250000, 'lldGddG7H8I', 180000)
     ]
   },
 
@@ -516,7 +516,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 63.2,
     concentration_tier: 'Tập trung cao',
     tracks: [
-      albTrk('qkcs', 1, 'Bao Nhiêu', 'Chillies', 230000, 'e7kL01wE4oI', 150000),
+      albTrk('qkcs', 1, 'Bao Nhiêu', 'Chillies', 230000, 'QZHJi2NKcag', 150000),
       albTrk('qkcs', 2, 'Em Đừng Khóc', 'Chillies', 248000, 'm4kL93wT8eI', 160000),
       albTrk('qkcs', 3, 'Giá Như', 'Chillies', 238000, 'u4kL10wT6jU', 165000),
       albTrk('qkcs', 4, 'Ms. May', 'Chillies ft. Magazine', 242000, 'y7kL02wE6oY', 145000),
@@ -548,7 +548,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 62.1,
     concentration_tier: 'Tập trung cao',
     tracks: [
-      albTrk('greyd', 1, 'tỉnh thức sau giấc ngủ đông', 'GREY D', 235000, 'b8kL01wE3oU', 140000),
+      albTrk('greyd', 1, 'tỉnh thức sau giấc ngủ đông', 'GREY D', 235000, '3Foh5paZVV8', 140000),
       albTrk('greyd', 2, 'dự báo thời tiết hôm nay mưa', 'GREY D', 243000, 'wvcSGGdnnII', 160000),
       albTrk('greyd', 3, 'vaicaunoicokhiennguoithaydoi', 'GREY D ft. tlinh', 228000, '2iidlwQ-NfU', 180000)
     ]
@@ -713,7 +713,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 50.0,
     concentration_tier: 'Tập trung trung bình',
     tracks: [
-      albTrk('futurenostalgia', 1, 'Future Nostalgia', 'Dua Lipa', 184000, 'e6kL01wE3oI', 390000),
+      albTrk('futurenostalgia', 1, 'Future Nostalgia', 'Dua Lipa', 184000, 'rIESTKw8oy0', 390000),
       albTrk('futurenostalgia', 2, "Don't Start Now", 'Dua Lipa', 183000, 'oygrmJFKYZY', 520000),
       albTrk('futurenostalgia', 3, 'Cool', 'Dua Lipa', 209000, 'u5kL10wT5jU', 310000),
       albTrk('futurenostalgia', 4, 'Physical', 'Dua Lipa', 193000, 'r8kL92eT7iY', 480000),

@@ -3,6 +3,25 @@
   margin-inline: auto;
 }
 
+.discovery-greeting-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.discovery-greeting-section h1 {
+  margin: 0;
+  text-align: left;
+  font-size: clamp(24px, 3.5vw, 36px);
+  font-weight: 760;
+  letter-spacing: -0.03em;
+}
+.discovery-track-art img:not([style*="display: none"]) ~ .discovery-track-fallback-icon {
+  display: none;
+}
+
 .discovery-radio {
   display: block;
   padding: clamp(24px, 3.5vw, 38px);

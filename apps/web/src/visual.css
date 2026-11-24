@@ -30,7 +30,7 @@ button { transition-property: background-color, border-color, color, transform; 
   grid-template-columns: minmax(0, 1fr) minmax(200px, 460px) auto;
   align-items: center;
   gap: 16px;
-  background: #121212;
+  background: var(--surface);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   box-sizing: border-box;
 }
@@ -83,7 +83,7 @@ button { transition-property: background-color, border-color, color, transform; 
   border: 0;
   border-inline-end: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 0;
-  background: #121212;
+  background: var(--surface);
   box-sizing: border-box;
   gap: 18px;
 }
@@ -103,7 +103,7 @@ button { transition-property: background-color, border-color, color, transform; 
   max-width: none;
   margin: 0;
   padding: var(--content-top) max(var(--content-gutter), var(--safe-right)) max(28px, var(--content-top)) max(var(--content-gutter), var(--safe-left));
-  background: #121212;
+  background: var(--surface);
   border: 0;
   border-radius: 0;
   overflow: auto;

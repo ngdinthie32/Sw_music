@@ -33,22 +33,20 @@ button, input, select, textarea {
 
 button {
   cursor: pointer;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--panel);
-  color: var(--text);
-  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  font: inherit;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  box-shadow: var(--border-highlight);
-  transition: all var(--motion-quick) var(--motion-ease);
-}
-
-button:hover:not(:disabled) {
-  background: var(--panel-hover);
-  border-color: var(--line-strong);
+  transition: background-color var(--motion-quick) var(--motion-ease),
+              color var(--motion-quick) var(--motion-ease),
+              border-color var(--motion-quick) var(--motion-ease),
+              transform var(--motion-quick) var(--motion-ease),
+              opacity var(--motion-quick) var(--motion-ease);
 }
 
 button:active:not(:disabled) {
@@ -63,6 +61,61 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* 4 Standard Button Classes */
+.btn-primary {
+  min-height: 40px;
+  padding: 8px 18px;
+  border-radius: var(--radius-full);
+  background: var(--cta-bg);
+  color: var(--bg-base);
+  font-weight: 600;
+  gap: 8px;
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+.btn-secondary {
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: var(--radius-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-weight: 500;
+  gap: 8px;
+}
+.btn-secondary:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--line-strong);
+}
+
+.btn-ghost {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  gap: 6px;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.btn-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+}
+.btn-icon:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 a {

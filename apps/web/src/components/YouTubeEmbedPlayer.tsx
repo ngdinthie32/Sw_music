@@ -567,7 +567,8 @@ export function YouTubeEmbedPlayer({
               previous: () => {
                 if (Date.now() < transitionLockUntil) return;
                 const curSel = selectionRef.current;
-                const slot = target.getPlaylistIndex() - 1;
+                const curSlot = singleVideo ? 0 : target.getPlaylistIndex();
+                const slot = curSlot - 1;
                 if (slot < 0) return;
                 beginTransition();
                 lastTransitionReason = 'user_action';

@@ -67,8 +67,8 @@ export function insertNextQueue(queue: PlaybackQueue, track: QueueTrack, context
   return {...queue, entries};
 }
 
-export function appendToEndQueue(queue: PlaybackQueue, track: QueueTrack, context: PlaybackContext): PlaybackQueue {
-  const entries = [...queue.entries, {id: crypto.randomUUID(), track, context, manual: true}];
+export function appendToEndQueue(queue: PlaybackQueue, track: QueueTrack, context: PlaybackContext, manual = true): PlaybackQueue {
+  const entries = [...queue.entries, {id: crypto.randomUUID(), track, context, manual}];
   return {...queue, entries};
 }
 

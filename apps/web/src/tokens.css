@@ -1,40 +1,43 @@
-/* SW Music UI tokens - Astryx Harmonized Design System */
+/* SW Music UI tokens - Carbon Dark Design System */
 :root {
   color-scheme: dark;
-  --bg: #0e1726;
-  --bg-base: #0e1726;
-  --surface: #112338;
-  --surface-2: #173751;
-  --surface-recessed: #0a111c;
-  --surface-floating: #173751;
-  --surface-floating-edge: rgba(31, 215, 242, 0.25);
-  --surface-glass: rgba(17, 35, 56, 0.85);
+  --bg: #09090b;
+  --bg-base: #09090b;
+  --surface: #111114;
+  --surface-2: #18181c;
+  --surface-hover: #222228;
+  --surface-recessed: #09090b;
+  --surface-floating: #18181c;
+  --surface-floating-edge: rgba(255, 255, 255, 0.08);
+  --surface-glass: rgba(17, 17, 20, 0.85);
 
-  --text: #e9f5f9;
-  --text-primary: #e9f5f9;
-  --text-muted: #8ba3b8;
-  --text-secondary: #8ba3b8;
+  --text: #fafafa;
+  --text-primary: #fafafa;
+  --text-muted: #a1a1aa;
+  --text-secondary: #a1a1aa;
 
-  --accent: #1fd7f2;
-  --accent-foreground: #0e1726;
-  --accent-hover: #4ae4f8;
-  --accent-active: #0fc6df;
-  --accent-muted: rgba(31, 215, 242, 0.15);
-  --accent-glow: rgba(31, 215, 242, 0.35);
+  --accent: #22d3ee;
+  --accent-foreground: #09090b;
+  --accent-hover: #67e8f9;
+  --accent-active: #06b6d4;
+  --accent-muted: rgba(34, 211, 238, 0.12);
+  --accent-glow: rgba(34, 211, 238, 0.3);
 
-  --danger: #ff6b6b;
-  --error: #ff6b6b;
-  --error-bg: rgba(255, 107, 107, 0.15);
-  --warning: #ffc179;
-  --warning-bg: rgba(255, 193, 121, 0.15);
-  --success: #1fd7f2;
+  --danger: #f87171;
+  --error: #f87171;
+  --error-bg: rgba(248, 113, 113, 0.12);
+  --warning: #fbbf24;
+  --warning-bg: rgba(251, 191, 36, 0.12);
+  --success: #34d399;
   --muted: var(--text-muted);
 
-  --line: rgba(31, 215, 242, 0.12);
-  --line-strong: rgba(31, 215, 242, 0.28);
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.14);
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --cta-bg: #fafafa;
 
   --panel: var(--surface);
-  --panel-hover: var(--surface-2);
+  --panel-hover: var(--surface-hover);
   --panel-elevated: var(--surface-2);
 
   --radius-xs: 4px;
@@ -49,14 +52,14 @@
   --radius-md: var(--radius-m);
   --radius-lg: var(--radius-l);
 
-  /* Elevation & 3D Soft Realism */
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 10px 32px rgba(0, 0, 0, 0.6), 0 0 1px rgba(31, 215, 242, 0.2);
-  --shadow-cover: 0 12px 28px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(31, 215, 242, 0.15);
-  --shadow-accent: 0 4px 16px rgba(31, 215, 242, 0.4);
+  /* Elevation & Shadow */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.7);
+  --shadow-cover: 0 8px 24px rgba(0, 0, 0, 0.6);
+  --shadow-accent: 0 4px 16px rgba(34, 211, 238, 0.25);
 
-  --border-highlight: inset 0 1px 0 rgba(233, 245, 249, 0.08);
+  --border-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   --control-rim: 1px solid var(--line);
   --control-raised: var(--shadow-md);
   --control-pressed: var(--shadow-sm);
@@ -65,7 +68,7 @@
   --blur-glass: blur(16px);
   --blur-subtle: blur(8px);
 
-  /* Astryx CSS Variable Bridge */
+  /* Semantic Theme Variable Bridge */
   --color-background-body: var(--bg);
   --color-background-surface: var(--surface);
   --color-background-card: var(--surface-2);
@@ -76,7 +79,7 @@
   --color-text-secondary: var(--text-muted);
   --color-border: var(--line);
   --color-border-emphasized: var(--line-strong);
-  --color-overlay: rgba(14, 23, 38, 0.85);
+  --color-overlay: rgba(9, 9, 11, 0.85);
 
   --sidebar-width: 240px;
   --topbar-height: 64px;

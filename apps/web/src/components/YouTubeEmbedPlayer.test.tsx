@@ -394,3 +394,39 @@ it('preserves React-managed queue and does not let iframe poll overwrite synced 
   expect(lastQueue.length).toBe(3);
   expect(lastQueue[2].id).toBe('I-Y4kN5LXy8');
 });
+
+it('guards previous() at index 0 and does not pass negative index or call playVideoAt(-1)', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 0, getPlayerState: () => 1,
+    getDuration: () => 120, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const controlsRef = { current: null as any };
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={true}
+    onPlayback={vi.fn()}
+    controls={controlsRef}
+    audioOnly={true}
+  />));
+
+  await act(async () => ready?.({ target: player }));
+
+  act(() => {
+    controlsRef.current?.previous();
+  });
+
+  // Must not call playVideoAt with -1
+  expect(player.playVideoAt).not.toHaveBeenCalledWith(-1);
+});

@@ -228,24 +228,18 @@ export function DiscoveryView({
     <div className="discover audio-discovery">
       {/* Contextual Time-of-day Header */}
       <header className="discovery-header discovery-greeting-section">
-        <h1>{greetingHeading}</h1>
-      </header>
-
-      {/* Hero Banner */}
-      <section className="discovery-radio" aria-labelledby="discovery-radio-heading">
-        <div className="discovery-radio-copy">
-          <h2 id="discovery-radio-heading">Nghe nhạc liên tục</h2>
-          <p>Phát ngẫu nhiên từ thư viện của bạn{tracks.length > 0 ? ` hoặc ${tracks.length} bản nhạc mở khi thư viện trống.` : '.'}</p>
-          <div className="discovery-radio-actions">
-            <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
-              <Play size={18} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
-            </button>
-            <Link to="/library" className="discovery-radio-library">
-              <Library size={18} aria-hidden="true" /> Nhập tệp nhạc
-            </Link>
-          </div>
+        <div className="discovery-greeting-left">
+          <h1>{greetingHeading}</h1>
         </div>
-      </section>
+        <div className="discovery-radio-actions">
+          <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
+            <Play size={18} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
+          </button>
+          <Link to="/library" className="discovery-radio-library">
+            <Library size={18} aria-hidden="true" /> Nhập tệp nhạc
+          </Link>
+        </div>
+      </header>
 
       {/* Daily Mixes */}
       {onPlayYouTube && (
@@ -374,7 +368,8 @@ export function DiscoveryView({
                           aria-label={`Phát ${track.title} của ${track.artist}`}
                           onClick={() => {
                             if (video) {
-                              const queueFromClicked = shelfQueue.slice(idx);
+                              const startIdx = shelfQueue.findIndex((v) => v.id === video.id);
+                              const queueFromClicked = startIdx >= 0 ? shelfQueue.slice(startIdx) : shelfQueue;
                               onPlayYouTube({
                                 ...video,
                                 queue: queueFromClicked,
@@ -394,6 +389,9 @@ export function DiscoveryView({
                                 onLoad={(e) => {
                                   if (e.currentTarget.naturalWidth <= 120 && e.currentTarget.naturalHeight <= 90) {
                                     e.currentTarget.style.display = 'none';
+                                  } else {
+                                    const fallback = e.currentTarget.parentElement?.querySelector('.discovery-track-fallback-icon') as HTMLElement | null;
+                                    if (fallback) fallback.style.display = 'none';
                                   }
                                 }}
                                 onError={(e) => {

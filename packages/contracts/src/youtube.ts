@@ -20,6 +20,10 @@ export const OFFICIAL_YOUTUBE_ID_MAP: Readonly<Record<string, string>> = {
   'hMwJggT9WSY': 'fyMgBQioTLo', // Nếu Lúc Đó (tlinh ft. 2pillz) - official MV
   'cgCA-jP5QSY': 'Yw9Ra2UiVLw', // Chìm Sâu (RPT MCK ft. Trung Trần) - official lyrics video
   'gyBVKtowcXA': 'DcCISK3sCYg', // Có Em (Madihu ft. Low G) - official MV
+  'e7kL01wE4oI': 'QZHJi2NKcag', // Bao Nhiêu (Chillies) - official lyric video (fixes 101/150 embed blocked)
+  'e6kL01wE3oI': 'rIESTKw8oy0', // Future Nostalgia (Dua Lipa) - official audio
+  'b8kL01wE3oU': '3Foh5paZVV8', // tỉnh thức sau giấc ngủ đông (GREY D) - official performance
+  'h8kL01wE9jU': 'lldGddG7H8I', // Chúng Ta Của Tương Lai (Instrumental) (Sơn Tùng M-TP)
 };
 
 export function resolveOfficialYouTubeId(id: string): string {

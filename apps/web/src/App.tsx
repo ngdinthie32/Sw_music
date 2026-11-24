@@ -321,6 +321,10 @@ export default function App() {
     () => buildComprehensiveRadioPool(localTracks, allCuratedSongs),
     [localTracks, allCuratedSongs]
   );
+  const nativePool = useMemo(
+    () => [...licensedAudio, ...localTracks].filter(isInAppTrack),
+    [localTracks]
+  );
   const audioById = useMemo(
     () => new Map([...licensedAudio, ...localTracks].filter(isInAppTrack).map((track) => [track.id, track])),
     [localTracks]
@@ -526,29 +530,29 @@ export default function App() {
       return extendAudioRadioQueue(queue, licensedAudio, licensedAudioContext);
     }
     if (sourceContext === audioRadioContext.context_id) {
-      return extendAudioRadioQueue(queue, radioPool, audioRadioContext);
+      return extendAudioRadioQueue(queue, nativePool, audioRadioContext);
     }
-    return extendAudioRadioQueue(queue, radioPool);
-  }, [localTracks.length, radioPool]);
+    return extendAudioRadioQueue(queue, nativePool);
+  }, [localTracks.length, nativePool]);
 
   const fillQueue = useCallback((queue: TransportQueue) => {
     if (!continuous || repeat !== 'off') return queue;
     const nativeQueue = refillNativeQueue(queue);
     if (nativeQueue) return nativeQueue;
     const upcoming = upcomingEntries(queue);
-    if (upcoming.length < 3 && radioPool.length > 0) {
+    if (upcoming.length < 3 && nativePool.length > 0) {
       const existingIds = new Set(queue.entries.map((e) => e.track.id));
-      const candidates = radioPool.filter((song) => !existingIds.has(song.id));
-      const poolToUse = candidates.length >= 4 ? candidates : radioPool;
+      const candidates = nativePool.filter((song) => !existingIds.has(song.id));
+      const poolToUse = candidates.length >= 4 ? candidates : nativePool;
       const shuffled = [...poolToUse].sort(() => Math.random() - 0.5).slice(0, 4);
       let nextQ = queue;
       for (const track of shuffled) {
-        nextQ = appendToEndQueue(nextQ, track, audioRadioContext);
+        nextQ = appendToEndQueue(nextQ, track, audioRadioContext, false);
       }
       return nextQ;
     }
     return queue;
-  }, [continuous, radioPool, refillNativeQueue, repeat]);
+  }, [continuous, nativePool, refillNativeQueue, repeat]);
 
   const toggleShuffle = () => updateQueue((queue) => setQueueShuffle(queue, queue.shuffleOrder === undefined));
 
@@ -849,7 +853,7 @@ export default function App() {
         const ratio = dur > 0 ? curTime / dur : 0;
         const sigType = ratio >= 0.8
           ? 'completed'
-          : (curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
+          : (dur <= 0 || curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
         saveInteractionSignal(user?.id, {
           trackId: youtubePlayback.video.id,
           artist: youtubePlayback.video.artist || 'YouTube',
@@ -870,7 +874,7 @@ export default function App() {
         const ratio = dur > 0 ? curTime / dur : 0;
         const sigType = ratio >= 0.8
           ? 'completed'
-          : (curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
+          : (dur <= 0 || curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
         saveInteractionSignal(user?.id, {
           trackId: youtubePlayback.video.id,
           artist: youtubePlayback.video.artist || 'YouTube',

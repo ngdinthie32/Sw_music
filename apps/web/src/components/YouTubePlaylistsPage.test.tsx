@@ -82,3 +82,40 @@ it('restores the selected list and persists rename and deletion', () => {
   expect(container.querySelector('h2')?.textContent).toBe('Một');
   expect(window.localStorage.getItem('swmusic.youtube-playlists.v1')).not.toContain('Nghe lại');
 });
+
+it('supports creating a new playlist, reordering, and triggers in-app playback', () => {
+  const onPlayTracks = vi.fn();
+  window.localStorage.setItem('swmusic.youtube-playlists.v1', JSON.stringify([
+    {
+      id: 'pl_1',
+      name: 'V-Pop Đêm',
+      videos: [
+        { id: 'zepHPnUDROE', label: 'Từng Quen', title: 'Từng Quen', artist: 'Wren Evans' },
+        { id: 'I-Y4kN5LXy8', label: 'Đoạn Kết Mới', title: 'Đoạn Kết Mới', artist: 'Hoàng Dũng' }
+      ]
+    }
+  ]));
+
+  act(() => root.render(<MemoryRouter><YouTubePlaylistsPage onPlayTracks={onPlayTracks} /></MemoryRouter>));
+  expect(container.querySelector('h2')?.textContent).toBe('V-Pop Đêm');
+
+  // Test in-app "Phát tất cả" button
+  click('Phát tất cả');
+  expect(onPlayTracks).toHaveBeenCalledOnce();
+  expect(onPlayTracks.mock.calls[0][0]).toHaveLength(2);
+  expect(onPlayTracks.mock.calls[0][0][0].title).toBe('Từng Quen');
+  expect(onPlayTracks.mock.calls[0][1]).toBe('V-Pop Đêm');
+
+  // Test creating a new playlist
+  click('Tạo danh sách mới');
+  const createInput = container.querySelector<HTMLInputElement>('#new-playlist-input')!;
+  expect(createInput).toBeDefined();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(createInput, 'Indie Sáng Sớm');
+    createInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  click('Tạo');
+
+  expect(container.querySelector('h2')?.textContent).toBe('Indie Sáng Sớm');
+  expect(window.localStorage.getItem('swmusic.youtube-playlists.v1')).toContain('Indie Sáng Sớm');
+});

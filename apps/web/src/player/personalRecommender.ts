@@ -283,11 +283,19 @@ export function computePersonalizedRecommendations({
       score += 2.5;
     }
 
-    // Interaction signal boosts/penalties: check both track.id and track.youtube_id
-    const bonus = (completedTrackBonus.get(track.id) ?? 0)
-      || (track.youtube_id ? (completedTrackBonus.get(track.youtube_id) ?? 0) : 0);
-    const penalty = (earlySkipPenalties.get(track.id) ?? 0)
-      || (track.youtube_id ? (earlySkipPenalties.get(track.youtube_id) ?? 0) : 0);
+    // Interaction signal boosts/penalties: check both track.id, track.youtube_id and yt- prefix
+    const getSignalVal = (map: Map<string, number>) => {
+      let val = map.get(track.id) ?? 0;
+      if (track.youtube_id) {
+        val = Math.max(val, map.get(track.youtube_id) ?? 0, map.get(`yt-${track.youtube_id}`) ?? 0);
+      }
+      if (track.id.startsWith('yt-')) {
+        val = Math.max(val, map.get(track.id.slice(3)) ?? 0);
+      }
+      return val;
+    };
+    const bonus = getSignalVal(completedTrackBonus);
+    const penalty = getSignalVal(earlySkipPenalties);
 
     score += bonus;
     score -= penalty;
@@ -372,7 +380,9 @@ export function computePersonalizedRecommendations({
 
   // Cold-start balanced mix across diverse genres if no listening history/profile exists
   if (topArtists.length === 0) {
-    const categories = ['vpop', 'genz', 'international', 'asian', 'indie'];
+    const categories: ('vpop' | 'chill' | 'energy' | 'international' | 'kpop')[] = [
+      'vpop', 'chill', 'energy', 'international', 'kpop'
+    ];
     const genreBalanced: Track[] = [];
     const usedIds = new Set<string>();
 
@@ -380,7 +390,7 @@ export function computePersonalizedRecommendations({
       for (const cat of categories) {
         const shelf = catalog.find((s) => s.category === cat) || catalog[0];
         if (shelf) {
-          const avail = shelf.tracks.filter((t) => !usedIds.has(t.id) && !excludedSet.has(t.id));
+          const avail = shelf.tracks.filter((t) => !usedIds.has(t.id) && !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id)));
           const offset = (seed + round) % Math.max(1, avail.length);
           const picked = avail[offset] || avail[0];
           if (picked && !usedIds.has(picked.id)) {
@@ -414,12 +424,19 @@ export function computePersonalizedRecommendations({
       return art === primaryNorm || LOWERCASE_CLUSTERS.get(primaryNorm)?.includes(art);
     });
 
-    if (artistRelated.length >= 4) {
+    const filteredRelated = artistRelated.filter(
+      (t) => !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id))
+    );
+    const pool = filteredRelated.length >= 4 ? filteredRelated : artistRelated;
+    const offset = seed > 0 ? (seed % Math.max(1, pool.length)) : 0;
+    const rotated = offset > 0 ? [...pool.slice(offset), ...pool.slice(0, offset)] : pool;
+
+    if (rotated.length >= 4) {
       artistSpotlightShelf = {
         id: `spotlight_${primaryArtist.toLowerCase().replace(/\s+/g, '_')}`,
         title: `Gợi ý từ ${primaryArtist}`,
         subtitle: `Những ca khúc chọn lọc từ ${primaryArtist} và các nghệ sĩ tương đồng`,
-        tracks: artistRelated.slice(0, 10)
+        tracks: rotated.slice(0, 10)
       };
     }
   }
