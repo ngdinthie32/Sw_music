@@ -26,23 +26,13 @@ const isExcluded = (relPath: string): boolean => {
 console.log(`Packaging project to ${outputZip} with prefix ${rootPrefix}/ ...`);
 
 try {
-  // Use git archive if git repo has commits, else use PowerShell clean zip packaging
-  let hasGitCommit = false;
-  try {
-    execSync('git rev-parse HEAD', {stdio: 'ignore'});
-    hasGitCommit = true;
-  } catch {
-    hasGitCommit = false;
-  }
-
-  if (hasGitCommit) {
-    execSync(`git archive --format=zip --prefix=${rootPrefix}/ HEAD -o ${outputZip}`, {stdio: 'inherit'});
-  } else {
-    // If no git commits yet, stage allowable files and commit or package via PowerShell
+  // Check if working tree has changes
+  const status = execSync('git status --porcelain', {encoding: 'utf8'}).trim();
+  if (status) {
     execSync('git add -A', {stdio: 'inherit'});
-    execSync('git commit -m "chore: portfolio release candidate"', {stdio: 'inherit'});
-    execSync(`git archive --format=zip --prefix=${rootPrefix}/ HEAD -o ${outputZip}`, {stdio: 'inherit'});
+    execSync('git commit -m "chore: update portfolio release files"', {stdio: 'inherit'});
   }
+  execSync(`git archive --format=zip --prefix=${rootPrefix}/ HEAD -o ${outputZip}`, {stdio: 'inherit'});
 
   console.log(`✅ Successfully generated ${outputZip}`);
 } catch (err) {

@@ -61,7 +61,7 @@ export type ReportNumbers = {
 };
 
 export function snapshotDigest(input: string): string {
-  return createHash('sha256').update(input).digest('hex');
+  return createHash('sha256').update(input.replace(/\r\n/g, '\n'), 'utf8').digest('hex');
 }
 
 function evidence(key: string, metric: ReportNumber): string {
