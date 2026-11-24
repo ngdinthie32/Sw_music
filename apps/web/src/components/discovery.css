@@ -178,8 +178,9 @@
 
 .discovery-track-card {
   position: relative;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 8px;
   padding: 12px;
   background: rgba(255, 255, 255, 0.03);
@@ -281,6 +282,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.35;
 }
 
 .discovery-track-info small,
@@ -295,6 +297,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.35;
 }
 
 /* Time of Day Context & Greeting Section */

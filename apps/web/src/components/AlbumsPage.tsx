@@ -52,7 +52,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
         if (!res.ok) return;
         const data = await res.json() as { data_origin?: string; albums?: AlbumDetailData[] };
         if (!active || !data.albums) return;
-        const responseOrigin = data.data_origin || 'synthetic_fixture';
+        const responseOrigin = data.data_origin || '';
 
         setAlbums((prev) => {
           const existingIds = new Set(prev.map((a) => a.release_id || (a as any).release_group_id));
@@ -120,6 +120,11 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
   const filteredAlbums = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return albumCatalog.filter((album) => {
+      // Exclude synthetic fixture albums from public music listening categories unless on 'data' category
+      if (activeCategory !== 'data' && (album as any).data_origin === 'synthetic_fixture') {
+        return false;
+      }
+
       // Category filter reading album.category with fallback
       if (activeCategory === 'vpop') {
         const isVpop = album.category === 'vpop' || ['Phùng Khánh Linh', 'Wren Evans', 'Hoàng Dũng', 'Sơn Tùng', 'HIEUTHUHAI', 'MONO', 'GREY D'].some((art) =>

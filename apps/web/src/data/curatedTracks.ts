@@ -90,9 +90,9 @@ export const VPOP_HOT_TREND_SHELF: CuratedShelfData = {
   moodTags: ['energy', 'genz', 'trend', 'vietnam'],
   tracks: [
     ytTrack('pkl_anh_la_thang_toi', 'sxQCA_k_PcM', 'Anh Là Thằng Tồi', 'Phùng Khánh Linh', 'Giữa Một Vạn Người', 214000),
-    ytTrack('vpop_neu_luc_do', 'hMwJggT9WSY', 'Nếu Lúc Đó', 'tlinh ft. 2pillz', 'Ái', 260000),
-    ytTrack('vpop_chim_sau', 'cgCA-jP5QSY', 'Chìm Sâu', 'RPT MCK ft. Trung Trần', '99%', 165000),
-    ytTrack('vpop_co_em', 'gyBVKtowcXA', 'Có Em', 'Madihu ft. Low G', 'Có Em', 220000),
+    ytTrack('vpop_neu_luc_do', 'fyMgBQioTLo', 'Nếu Lúc Đó', 'tlinh ft. 2pillz', 'Ái', 260000),
+    ytTrack('vpop_chim_sau', 'Yw9Ra2UiVLw', 'Chìm Sâu', 'RPT MCK ft. Trung Trần', '99%', 165000),
+    ytTrack('vpop_co_em', 'DcCISK3sCYg', 'Có Em', 'Madihu ft. Low G', 'Có Em', 220000),
     ytTrack('vpop_chung_ta_cua_tuong_lai', 'zoEtcR5EW08', 'Chúng Ta Của Tương Lai', 'Sơn Tùng M-TP', 'Chúng Ta Của Tương Lai', 250000),
     ytTrack('vpop_tung_quen', 'zepHPnUDROE', 'Từng Quen', 'Wren Evans', 'LoiChoi: The Cassette', 176000),
     ytTrack('vpop_noi_nay_co_anh', 'FN7ALfpGxiI', 'Nơi Này Có Anh', 'Sơn Tùng M-TP', 'm-tp M-TP', 260000),

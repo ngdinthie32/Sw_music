@@ -72,6 +72,7 @@ export function DiscoveryView({
 
   const timeRule = useMemo(() => getTimeOfDayRule(), []);
   const daySpotlight = useMemo(() => getDayOfWeekSpotlight(), []);
+  const recentTrackIds = useMemo(() => recentPlayed.map((t) => t.id), [recentPlayed]);
 
   // Compute personalized recommendations for logged-in accounts
   const personalized = useMemo(() => {
@@ -134,6 +135,16 @@ export function DiscoveryView({
       ...prev,
       [shelfId]: nextSeed
     }));
+
+    // For personalized shelves, regenerate purely from user profile & recommender without YouTube pollution
+    if (shelfId === 'user_personalized_mix' || shelfId.startsWith('spotlight_') || shelfId === 'recently_played_shelf') {
+      setShelfFreshTracks((prev) => {
+        const next = { ...prev };
+        delete next[shelfId];
+        return next;
+      });
+      return;
+    }
 
     const topics = SHELF_REFRESH_TOPICS[shelfId] || ['nhạc hot thịnh hành trending'];
     const topic = topics[nextSeed % topics.length];
@@ -240,7 +251,7 @@ export function DiscoveryView({
       {onPlayYouTube && (
         <DailyMixesSection
           onPlayYouTube={onPlayYouTube}
-          recentTrackIds={recentPlayed.map((t) => t.id)}
+          recentTrackIds={recentTrackIds}
         />
       )}
 
@@ -353,7 +364,7 @@ export function DiscoveryView({
                   id={`carousel-${shelf.id}`}
                   className={isExpanded ? 'discovery-shelf-grid' : 'discovery-shelf-carousel'}
                 >
-                  {shelf.tracks.map((track) => {
+                  {shelf.tracks.map((track, idx) => {
                     const video = youtubeTrackSelection(track);
                     return (
                       <li key={track.id}>
@@ -363,9 +374,10 @@ export function DiscoveryView({
                           aria-label={`Phát ${track.title} của ${track.artist}`}
                           onClick={() => {
                             if (video) {
+                              const queueFromClicked = shelfQueue.slice(idx);
                               onPlayYouTube({
                                 ...video,
-                                queue: shelfQueue,
+                                queue: queueFromClicked,
                                 queueName: shelf.title
                               });
                             } else if (onPlayAudio) {
@@ -379,6 +391,11 @@ export function DiscoveryView({
                                 src={track.artwork_url}
                                 alt=""
                                 loading="lazy"
+                                onLoad={(e) => {
+                                  if (e.currentTarget.naturalWidth <= 120 && e.currentTarget.naturalHeight <= 90) {
+                                    e.currentTarget.style.display = 'none';
+                                  }
+                                }}
                                 onError={(e) => {
                                   e.currentTarget.style.display = 'none';
                                 }}
@@ -419,7 +436,7 @@ export function DiscoveryView({
             </a>
           </p>
           <ul className="discovery-audio-grid">
-            {tracks.map((track) => (
+            {tracks.map((track, index) => (
               <li key={track.id}>
                 <button
                   type="button"

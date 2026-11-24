@@ -69,7 +69,7 @@ describe('Catalog and Queue Synchronization', () => {
     expect(text).toContain('mùa hè 1994 (summer 1994)');
     expect(text).toContain('đằng sau sân khấu (mystic moonlight)');
     expect(text).toContain('sài gòn ôm lấy em (sentimental saigon)');
-    expect(text).toContain('em tạm dị vắng khi anh thức giấc (day dreamer)');
+    expect(text).toContain('em tạm di vắng khi anh thức giấc (day dreamer)');
 
     // Verify all 10 have valid external links
     const links = host.querySelectorAll<HTMLAnchorElement>('.album-track-info > a');

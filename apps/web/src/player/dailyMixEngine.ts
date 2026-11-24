@@ -84,6 +84,9 @@ function seededShuffle<T>(array: T[], seed: number): T[] {
 
 const mixThemes = [
   {
+    id: 'daily_mix_vpop',
+    mixNumber: 1,
+    title: 'Daily Mix 1',
     subtitle: 'V-Pop nhẹ nhàng & sâu lắng',
     recommendationReason: 'Những bản ballad êm dịu từ Hoàng Dũng, Phùng Khánh Linh, Vũ',
     gradient: 'linear-gradient(135deg, #e11d48 0%, #be123c 50%, #4c0519 100%)',
@@ -92,6 +95,9 @@ const mixThemes = [
     pool: [...SPOTIFY_VPOP_HITS.tracks, ...PHUNG_KHANH_LINH_SHELF.tracks],
   },
   {
+    id: 'daily_mix_genz',
+    mixNumber: 2,
+    title: 'Daily Mix 2',
     subtitle: 'V-Pop & nhịp điệu Gen Z',
     recommendationReason: 'Giai điệu bắt tai và năng lượng từ Sơn Tùng M-TP, Wren Evans, MONO',
     gradient: 'linear-gradient(135deg, #0284c7 0%, #0369a1 50%, #082f49 100%)',
@@ -100,6 +106,9 @@ const mixThemes = [
     pool: [...VPOP_HOT_TREND_SHELF.tracks],
   },
   {
+    id: 'daily_mix_international',
+    mixNumber: 3,
+    title: 'Daily Mix 3',
     subtitle: 'Pop quốc tế & Top Hits',
     recommendationReason: 'Bảng xếp hạng US-UK sôi động từ The Weeknd, Bruno Mars, Lady Gaga',
     gradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 50%, #2e1065 100%)',
@@ -108,6 +117,9 @@ const mixThemes = [
     pool: [...GLOBAL_HOT_TREND_SHELF.tracks, ...THE_WEEKND_SHELF.tracks, ...DOJA_CAT_SHELF.tracks, ...POP_DANCE_ENERGY_SHELF.tracks],
   },
   {
+    id: 'daily_mix_asian',
+    mixNumber: 4,
+    title: 'Daily Mix 4',
     subtitle: 'K-Pop & Asian Wave',
     recommendationReason: 'Giai điệu K-Pop hiện đại kết hợp Indie Việt mộc mạc từ BLACKPINK, Chillies, Vũ',
     gradient: 'linear-gradient(135deg, #059669 0%, #047857 50%, #022c22 100%)',
@@ -151,8 +163,8 @@ export function generateDailyMixes(
     ? mixThemes.filter((t) => t.mood === options.selectedMood)
     : mixThemes;
 
-  return filteredThemes.map(({pool, ...theme}, index) => {
-    const mixNumber = index + 1;
+  return filteredThemes.map(({pool, ...theme}) => {
+    const mixNumber = theme.mixNumber;
     let candidates = youtubeCandidates(pool);
 
     // If exclusions are provided, prioritize fresh tracks over recent ones
@@ -162,18 +174,18 @@ export function generateDailyMixes(
       candidates = fresh.length >= mixSize ? fresh : [...fresh, ...repeated];
     }
 
-    const rotation = seededShuffle(candidates, hashString(`daily_mix_${mixNumber}`));
+    const rotation = seededShuffle(candidates, hashString(theme.id));
     const position = rotation.length ? ((dayNumber % rotation.length + variation % rotation.length) % rotation.length + rotation.length) % rotation.length : 0;
     const first = rotation[position];
     // Keep the following opener out of this edition when the catalog is larger than the mix.
     const next = rotation.length > mixSize ? rotation[(position + 1) % rotation.length] : undefined;
     const rest = candidates.filter((track) => track !== first && track !== next);
-    const tracks = first ? [first, ...seededShuffle(rest, hashString(`${dateStr}_${variation}_${mixNumber}`))].slice(0, mixSize) : [];
+    const tracks = first ? [first, ...seededShuffle(rest, hashString(`${dateStr}_${variation}_${theme.id}`))].slice(0, mixSize) : [];
 
     return {
       ...theme,
-      id: `daily_mix_${mixNumber}`,
-      title: `Daily Mix ${mixNumber}`,
+      id: theme.id,
+      title: theme.title,
       mixNumber,
       coverImage: tracks.find((track) => track.artwork_url)?.artwork_url ?? undefined,
       tracks,

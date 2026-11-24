@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Disc3, Loader2, Play, Shuffle } from 'lucide-react';
 import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
 import { generateDailyMixes, getTodayDateString, millisecondsUntilVietnamDayChanges } from '../player/dailyMixEngine';
@@ -71,7 +71,7 @@ const DAILY_MOODS = [
   { id: 'asian', label: 'K-Pop & Asian' },
 ] as const;
 
-export function DailyMixesSection({
+export const DailyMixesSection = memo(function DailyMixesSection({
   onPlayYouTube,
   recentTrackIds = []
 }: {
@@ -82,7 +82,10 @@ export function DailyMixesSection({
   const [selectedMood, setSelectedMood] = useState<string>('all');
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [freshTracksByMix, setFreshTracksByMix] = useState<Record<string, Track[]>>({});
+  const [excludeSnapshot, setExcludeSnapshot] = useState<string[]>(() => recentTrackIds ?? []);
   const seenIdsRef = useRef<Set<string>>(new Set());
+  const abortRef = useRef<AbortController | null>(null);
+  const rerollSeqRef = useRef(0);
 
   useEffect(() => {
     let timer: number;
@@ -97,12 +100,13 @@ export function DailyMixesSection({
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refreshDay);
+      abortRef.current?.abort();
     };
   }, []);
 
   const baseMixes = useMemo(
-    () => generateDailyMixes(day, variant, { selectedMood, excludeTrackIds: recentTrackIds }),
-    [day, variant, selectedMood, recentTrackIds]
+    () => generateDailyMixes(day, variant, { selectedMood, excludeTrackIds: excludeSnapshot }),
+    [day, variant, selectedMood, excludeSnapshot]
   );
 
   useEffect(() => {
@@ -114,9 +118,8 @@ export function DailyMixesSection({
   }, [baseMixes]);
 
   const mixes = useMemo(() => {
-    return baseMixes.map((mix, index) => {
-      const mixKey = mix.id || `daily_mix_${index + 1}`;
-      const freshForMix = freshTracksByMix[mixKey];
+    return baseMixes.map((mix) => {
+      const freshForMix = freshTracksByMix[mix.id];
       if (freshForMix && freshForMix.length >= 4) {
         return {
           ...mix,
@@ -134,11 +137,18 @@ export function DailyMixesSection({
     const nextVariant = (current.variant % 1_000_000) + 1;
     const next = { day: today, variant: nextVariant };
     setMix(next);
+    setExcludeSnapshot(recentTrackIds ?? []);
     try {
       localStorage.setItem(storageKey, JSON.stringify(next));
     } catch {
       // Keep the new selection for this tab even when storage is unavailable.
     }
+
+    // Cancel any in-flight reroll request
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const currentSeq = ++rerollSeqRef.current;
 
     // Dynamically fetch 100% fresh tracks from YouTube for all Daily Mixes
     setIsRefreshing(true);
@@ -180,28 +190,30 @@ export function DailyMixesSection({
       };
 
       const [res1, res2, res3, res4] = await Promise.allSettled([
-        fetch(`/api/youtube/search?q=${encodeURIComponent(vpopTopic)}&fallback=true`).then((r) => r.json()),
-        fetch(`/api/youtube/search?q=${encodeURIComponent(genzTopic)}&fallback=true`).then((r) => r.json()),
-        fetch(`/api/youtube/search?q=${encodeURIComponent(intlTopic)}&fallback=true`).then((r) => r.json()),
-        fetch(`/api/youtube/search?q=${encodeURIComponent(asianTopic)}&fallback=true`).then((r) => r.json()),
+        fetch(`/api/youtube/search?q=${encodeURIComponent(vpopTopic)}&fallback=true`, { signal: controller.signal }).then((r) => r.json()),
+        fetch(`/api/youtube/search?q=${encodeURIComponent(genzTopic)}&fallback=true`, { signal: controller.signal }).then((r) => r.json()),
+        fetch(`/api/youtube/search?q=${encodeURIComponent(intlTopic)}&fallback=true`, { signal: controller.signal }).then((r) => r.json()),
+        fetch(`/api/youtube/search?q=${encodeURIComponent(asianTopic)}&fallback=true`, { signal: controller.signal }).then((r) => r.json()),
       ]);
+
+      if (rerollSeqRef.current !== currentSeq) return;
 
       const newMixTracks: Record<string, Track[]> = {};
       if (res1.status === 'fulfilled') {
         const items = parseItems(res1.value);
-        if (items.length > 0) newMixTracks['daily_mix_1'] = items;
+        if (items.length > 0) newMixTracks['daily_mix_vpop'] = items;
       }
       if (res2.status === 'fulfilled') {
         const items = parseItems(res2.value);
-        if (items.length > 0) newMixTracks['daily_mix_2'] = items;
+        if (items.length > 0) newMixTracks['daily_mix_genz'] = items;
       }
       if (res3.status === 'fulfilled') {
         const items = parseItems(res3.value);
-        if (items.length > 0) newMixTracks['daily_mix_3'] = items;
+        if (items.length > 0) newMixTracks['daily_mix_international'] = items;
       }
       if (res4.status === 'fulfilled') {
         const items = parseItems(res4.value);
-        if (items.length > 0) newMixTracks['daily_mix_4'] = items;
+        if (items.length > 0) newMixTracks['daily_mix_asian'] = items;
       }
 
       const vpopAlbums = CURATED_ALBUMS.filter((a) => a.category === 'vpop' || a.category === 'indie');
@@ -215,18 +227,20 @@ export function DailyMixesSection({
           .slice(0, 8);
       };
 
-      if (!newMixTracks['daily_mix_1']?.length) newMixTracks['daily_mix_1'] = makeFallbackTracks(vpopAlbums);
-      if (!newMixTracks['daily_mix_2']?.length) newMixTracks['daily_mix_2'] = makeFallbackTracks(vpopAlbums);
-      if (!newMixTracks['daily_mix_3']?.length) newMixTracks['daily_mix_3'] = makeFallbackTracks(intlAlbums);
-      if (!newMixTracks['daily_mix_4']?.length) newMixTracks['daily_mix_4'] = makeFallbackTracks(kpopAlbums);
+      if (!newMixTracks['daily_mix_vpop']?.length) newMixTracks['daily_mix_vpop'] = makeFallbackTracks(vpopAlbums);
+      if (!newMixTracks['daily_mix_genz']?.length) newMixTracks['daily_mix_genz'] = makeFallbackTracks(vpopAlbums);
+      if (!newMixTracks['daily_mix_international']?.length) newMixTracks['daily_mix_international'] = makeFallbackTracks(intlAlbums);
+      if (!newMixTracks['daily_mix_asian']?.length) newMixTracks['daily_mix_asian'] = makeFallbackTracks(kpopAlbums);
 
-      if (Object.keys(newMixTracks).length > 0) {
+      if (rerollSeqRef.current === currentSeq && Object.keys(newMixTracks).length > 0) {
         setFreshTracksByMix(newMixTracks);
       }
     } catch {
       // Graceful fallback to seeded mix generation
     } finally {
-      setIsRefreshing(false);
+      if (rerollSeqRef.current === currentSeq) {
+        setIsRefreshing(false);
+      }
     }
   }
 
@@ -313,4 +327,4 @@ export function DailyMixesSection({
       </ul>
     </section>
   );
-}
+});

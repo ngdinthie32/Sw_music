@@ -68,4 +68,17 @@ describe('dailyMixEngine', () => {
       expect(initialIds.sort()).not.toEqual(latestIds.sort());
     });
   });
+
+  it('keeps id: daily_mix_international and contains zero V-Pop tracks when filtered by mood: international', () => {
+    const internationalMixes = generateDailyMixes('2026-11-16', 0, { selectedMood: 'international' });
+    expect(internationalMixes).toHaveLength(1);
+    expect(internationalMixes[0].id).toBe('daily_mix_international');
+    expect(internationalMixes[0].title).toBe('Daily Mix 3');
+
+    // Verify all tracks in the mix belong to international artists (The Weeknd, Doja Cat, Bruno Mars, Lady Gaga, etc.)
+    const vpopArtists = ['Hoàng Dũng', 'Phùng Khánh Linh', 'Vũ.', 'Sơn Tùng M-TP', 'Wren Evans', 'MONO'];
+    for (const track of internationalMixes[0].tracks) {
+      expect(vpopArtists.some((va) => track.artist.includes(va))).toBe(false);
+    }
+  });
 });

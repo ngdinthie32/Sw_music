@@ -17,6 +17,9 @@ export const OFFICIAL_YOUTUBE_ID_MAP: Readonly<Record<string, string>> = {
   'YT1PnluF_qQ': 'hoiJK8s8OXU', // Yếu Đuối (Hoàng Dũng) - mapped to official embed-enabled Musique de Salon performance
   'rSqOhVonfiY': 'hoiJK8s8OXU', // Yếu Đuối (Hoàng Dũng) - mapped from Hội Đồng Hội (embed disabled 150) to Musique de Salon (embed enabled)
   'd44UTUSTYKU': 'sG9JhIRuTkA', // Tháng Năm (Soobin Hoàng Sơn) - was THE PLAYAH medley
+  'hMwJggT9WSY': 'fyMgBQioTLo', // Nếu Lúc Đó (tlinh ft. 2pillz) - official MV
+  'cgCA-jP5QSY': 'Yw9Ra2UiVLw', // Chìm Sâu (RPT MCK ft. Trung Trần) - official lyrics video
+  'gyBVKtowcXA': 'DcCISK3sCYg', // Có Em (Madihu ft. Low G) - official MV
 };
 
 export function resolveOfficialYouTubeId(id: string): string {

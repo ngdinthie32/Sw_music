@@ -73,8 +73,9 @@ export function cleanMusicTitle(rawTitle: string): string {
   if (!rawTitle) return '';
   return rawTitle
     .replace(/\s*[\(\[](?:Official\s*(?:Music\s*)?(?:Video|Audio|Lyric\s*Video|MV|Visualizer)|MV|Lyric\s*Video|Lyrics|Audio|Audio\s*Official|Video\s*Official|HD|4K|1080p|Remix|Live|Prod\.[^()[\]]+)[\)\]]/gi, '')
-    .replace(/\s*\|\s*(?:Official\s*(?:Music\s*)?(?:Video|Audio|MV)|MV|Lyric\s*Video|Lyrics|Audio|Top\s*\d+|Billboard).*$/gi, '')
+    .replace(/\s*\|\s*(?:Official\s*(?:Music\s*)?(?:Video|Audio|MV)|MV|Lyric\s*Video|Lyrics|Audio|Top\s*\d+|Billboard.*|PulsePlanetCharts.*|Republic\s*Records.*).*$/gi, '')
     .replace(/\s*-\s*(?:Official\s*(?:Music\s*)?(?:Video|Audio|MV)|MV).*$/gi, '')
+    .replace(/\s*\(\d{1,2}\/\d{1,2}\/\d{2,4}\)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

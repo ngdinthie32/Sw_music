@@ -80,7 +80,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     artist_name: 'Phùng Khánh Linh',
     release_type: 'album',
     release_date: '2022-11-11',
-    cover_url: 'https://i.ytimg.com/vi/lGutm8BT84Q/hqdefault.jpg',
+    cover_url: 'https://upload.wikimedia.org/wikipedia/vi/5/59/Citopia.webp',
     dominant_color_hex: '#ec4899',
     category: 'vpop',
     total_tracks: 10,
@@ -101,7 +101,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('citopia', 7, 'mùa hè 1994 (summer 1994)', 'Phùng Khánh Linh', 206000, 'ft8ZsbftBjE', 14800),
       albTrk('citopia', 8, 'đằng sau sân khấu (mystic moonlight)', 'Phùng Khánh Linh', 195000, 'IIKJeZLd_NY', 13500),
       albTrk('citopia', 9, 'sài gòn ôm lấy em (sentimental saigon)', 'Phùng Khánh Linh', 219000, 'AD-oznycRLc', 17800),
-      albTrk('citopia', 10, 'em tạm dị vắng khi anh thức giấc (day dreamer)', 'Phùng Khánh Linh', 273000, 'iaWH4eDtRxU', 19200)
+      albTrk('citopia', 10, 'em tạm di vắng khi anh thức giấc (day dreamer)', 'Phùng Khánh Linh', 273000, 'iaWH4eDtRxU', 19200)
     ]
   },
 
@@ -112,7 +112,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     artist_name: 'The Weeknd',
     release_type: 'album',
     release_date: '2020-03-20',
-    cover_url: 'https://i.ytimg.com/vi/4NRXx6U8ABQ/hqdefault.jpg',
+    cover_url: 'https://upload.wikimedia.org/wikipedia/en/c/c1/The_Weeknd_-_After_Hours.png',
     dominant_color_hex: '#dc2626',
     category: 'international',
     total_tracks: 14,
@@ -274,7 +274,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     artist_name: 'Phùng Khánh Linh',
     release_type: 'album',
     release_date: '2020-11-13',
-    cover_url: 'https://i.ytimg.com/vi/f8ch9CR3JWA/hqdefault.jpg',
+    cover_url: 'https://upload.wikimedia.org/wikipedia/vi/a/a6/Ph%C3%B9ng_Kh%C3%A1nh_Linh_-_Yesteryear.png',
     dominant_color_hex: '#6366f1',
     category: 'vpop',
     total_tracks: 13,
@@ -309,7 +309,7 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
     artist_name: 'Sơn Tùng M-TP',
     release_type: 'album',
     release_date: '2017-04-01',
-    cover_url: 'https://i.ytimg.com/vi/kYSYv5u_88g/hqdefault.jpg',
+    cover_url: 'https://upload.wikimedia.org/wikipedia/en/6/6d/Son_Tung_M-TP_%E2%80%93_M-tp_M-TP_album_cover.png',
     dominant_color_hex: '#e11d48',
     category: 'vpop',
     total_tracks: 18,

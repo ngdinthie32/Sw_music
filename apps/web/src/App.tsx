@@ -46,7 +46,8 @@ import { useTelemetryConsent } from './analytics/useTelemetryConsent';
 import { normalizeMusicQuery } from './data/openCatalog';
 import { ALL_HOT_TRACKS, ALL_CURATED_SHELVES } from './data/curatedTracks';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from './data/curatedAlbums';
-import { youtubeTrackSelection, parseYouTubeSelection, resolveOfficialYouTubeId, cleanMusicTitle, type YouTubeSelection, type YouTubeVideo } from './player/trackSources';
+import { youtubeTrackSelection, parseYouTubeSelection, resolveOfficialYouTubeId, cleanMusicTitle, isInAppTrack, type YouTubeSelection, type YouTubeVideo } from './player/trackSources';
+import { saveInteractionSignal, clearInteractionSignals } from './player/personalRecommender';
 import { useAccountState } from './account/useAccountState';
 
 const recentSearchKey = 'swmusic.recent-searches';
@@ -75,7 +76,22 @@ function loadSavedQueue(): TransportQueue {
 const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL?.trim();
 const supportLink = supportEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail) ? `mailto:${supportEmail}` : undefined;
 
-const youtubeAutoplayPool = ALL_HOT_TRACKS.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => Boolean(v));
+const fullAutoplayPool: YouTubeVideo[] = (() => {
+  const shelfVideos = ALL_CURATED_SHELVES.flatMap((s) => s.tracks)
+    .map(youtubeTrackSelection)
+    .filter((v): v is YouTubeVideo => Boolean(v));
+  const hotVideos = ALL_HOT_TRACKS.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => Boolean(v));
+  const seen = new Set<string>();
+  const list: YouTubeVideo[] = [];
+  for (const v of [...hotVideos, ...shelfVideos]) {
+    if (!seen.has(v.id)) {
+      seen.add(v.id);
+      list.push(v);
+    }
+  }
+  return list;
+})();
+const youtubeAutoplayPool = fullAutoplayPool;
 const licensedAudio = audioRadioPool([]);
 const trackIdentity = (track: Track) => `${normalizeMusicQuery(track.title)}|${normalizeMusicQuery(track.artist)}`;
 
@@ -136,10 +152,12 @@ export default function App() {
   // YouTube audio-only playback state
   const [youtubeSelection, setYoutubeSelection] = useState<YouTubeSelection | null>(null);
   const [youtubePlayback, setYoutubePlayback] = useState<YouTubePlayback | null>(null);
+  const [youtubeNonce, setYoutubeNonce] = useState(0);
   const youtubeControls = useRef<YouTubeControls | null>(null);
 
   const openYouTube = useCallback((selection: YouTubeSelection) => {
     player.pause();
+    setYoutubeNonce((n) => n + 1);
     setYoutubePlayback({
       video: selection,
       playing: false,
@@ -303,7 +321,10 @@ export default function App() {
     () => buildComprehensiveRadioPool(localTracks, allCuratedSongs),
     [localTracks, allCuratedSongs]
   );
-  const audioById = useMemo(() => new Map([...licensedAudio, ...radioPool].map((track) => [track.id, track])), [radioPool]);
+  const audioById = useMemo(
+    () => new Map([...licensedAudio, ...localTracks].filter(isInAppTrack).map((track) => [track.id, track])),
+    [localTracks]
+  );
   const localByIdentity = useMemo(() => new Map(radioPool.filter((track) => track.localFile)
     .map((track) => [trackIdentity(track), track])), [radioPool]);
   const resolveAudio = useCallback((track: Track) => audioById.get(track.id)
@@ -573,6 +594,46 @@ export default function App() {
   }, [resolveAudio, showToast, updateQueue]);
 
   const playRadio = useCallback(() => {
+    const nativeLocalPool = localTracks.filter(isInAppTrack);
+    if (nativeLocalPool.length > 0) {
+      const currentQueue = queueRef.current;
+      const queue = startAudioRadioQueue(currentQueue, nativeLocalPool, player.getSnapshot().track?.id);
+      const first = queue.entries[currentIndex(queue)];
+      if (first) {
+        setContinuous(true);
+        setRepeat('off');
+        updateQueue(() => setQueueShuffle(queue, currentQueue.shuffleOrder !== undefined));
+        const audio = resolveAudio(first.track);
+        if (audio) {
+          if (youtubeSelection) closeYouTube();
+          void player.load(audio, first.context);
+          return;
+        }
+      }
+    }
+
+    const candidates = fullAutoplayPool.length > 0
+      ? fullAutoplayPool
+      : radioPool.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => Boolean(v));
+
+    if (candidates.length > 0) {
+      player.pause();
+      const shuffled = [...candidates];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      const firstVideo = shuffled[0];
+      setContinuous(true);
+      setRepeat('off');
+      openYouTube({
+        ...firstVideo,
+        queue: shuffled,
+        queueName: 'Radio ngẫu nhiên'
+      });
+      return;
+    }
+
     if (!radioPool.length) return;
     const currentQueue = queueRef.current;
     const queue = startAudioRadioQueue(currentQueue, radioPool, player.getSnapshot().track?.id);
@@ -584,27 +645,11 @@ export default function App() {
     updateQueue(() => setQueueShuffle(queue, currentQueue.shuffleOrder !== undefined));
 
     const audio = resolveAudio(first.track);
-    if (!audio) {
-      const video = youtubeTrackSelection(first.track);
-      if (video) {
-        player.pause();
-        const upcomingVideos = queue.entries
-          .slice(currentIndex(queue) + 1)
-          .map((e) => youtubeTrackSelection(e.track))
-          .filter((v): v is YouTubeVideo => Boolean(v));
-        openYouTube({ ...video, queue: [video, ...upcomingVideos], queueName: 'Radio ngẫu nhiên' });
-        return;
-      }
-    }
-
-    if (youtubeSelection) {
-      youtubeControls.current?.pause();
-      closeYouTube();
-    }
     if (audio) {
+      if (youtubeSelection) closeYouTube();
       void player.load(audio, first.context);
     }
-  }, [closeYouTube, openYouTube, player, radioPool, resolveAudio, updateQueue, youtubeSelection]);
+  }, [closeYouTube, localTracks, openYouTube, player, radioPool, resolveAudio, updateQueue, youtubeSelection]);
 
   const toggleContinuous = () => {
     const enable = !continuous || repeat !== 'off';
@@ -671,10 +716,30 @@ export default function App() {
   }, [closeYouTube, fillQueue, openYouTube, resolveAudio, updateQueue, youtubeSelection]);
 
   const advance = useCallback((naturalEnd: boolean) => {
+    // Record client-only interaction signal before moving to next track
+    const currentEntry = queueRef.current.entries.find((e) => e.id === queueRef.current.currentId);
+    if (currentEntry) {
+      const snap = player.getSnapshot();
+      const posMs = snap.position * 1000;
+      const durMs = currentEntry.track.duration_ms || (snap.duration * 1000) || 180000;
+      const ratio = durMs > 0 ? posMs / durMs : 0;
+      let sigType: 'completed' | 'partial' | 'early_skip' = 'partial';
+      if (naturalEnd || ratio >= 0.8) {
+        sigType = 'completed';
+      } else if (posMs < Math.min(15000, 0.2 * durMs)) {
+        sigType = 'early_skip';
+      }
+      saveInteractionSignal(user?.id, {
+        trackId: currentEntry.track.id,
+        artist: currentEntry.track.artist,
+        type: sigType
+      });
+    }
+
     if (queueRef.current.currentId && !upcomingEntries(queueRef.current).length) updateQueue(fillQueue);
     const target = nextQueueEntry(queueRef.current, repeat, naturalEnd);
     if (target) playQueuedTrack(target.id, naturalEnd ? 'track_switched' : 'user_next');
-  }, [fillQueue, playQueuedTrack, repeat, updateQueue]);
+  }, [fillQueue, playQueuedTrack, repeat, updateQueue, user?.id]);
 
   const next = useCallback(() => advance(false), [advance]);
   const onEnded = useCallback(() => advance(true), [advance]);
@@ -682,6 +747,15 @@ export default function App() {
   const handleYouTubeEnded = useCallback(() => {
     const curIdx = youtubePlayback?.index ?? 0;
     const totalCount = youtubePlayback?.count ?? (youtubeSelection?.queue?.length ?? 0);
+    const currentVideo = youtubePlayback?.video;
+    if (currentVideo) {
+      saveInteractionSignal(user?.id, {
+        trackId: currentVideo.id,
+        artist: currentVideo.artist || 'YouTube',
+        type: 'completed'
+      });
+    }
+
     if (curIdx + 1 < totalCount) {
       youtubeControls.current?.next();
       return;
@@ -768,24 +842,46 @@ export default function App() {
   }, [playQueuedTrack, repeat]);
 
   const handleNext = useCallback(() => {
-    if (upcomingEntries(queueRef.current).length > 0) {
-      advance(false);
-    } else if (youtubeSelection && youtubeControls.current) {
+    if (youtubeSelection && youtubeControls.current) {
+      if (youtubePlayback?.video) {
+        const curTime = youtubePlayback.position ?? 0;
+        const dur = youtubePlayback.duration ?? 0;
+        const ratio = dur > 0 ? curTime / dur : 0;
+        const sigType = ratio >= 0.8
+          ? 'completed'
+          : (curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
+        saveInteractionSignal(user?.id, {
+          trackId: youtubePlayback.video.id,
+          artist: youtubePlayback.video.artist || 'YouTube',
+          type: sigType
+        });
+      }
       youtubeControls.current.next();
     } else {
       advance(false);
     }
-  }, [advance, youtubeSelection]);
+  }, [advance, user?.id, youtubePlayback?.duration, youtubePlayback?.position, youtubePlayback?.video, youtubeSelection]);
 
   const handlePrev = useCallback(() => {
-    if (currentIndex(queueRef.current) > 0) {
-      prev();
-    } else if (youtubeSelection && youtubeControls.current) {
+    if (youtubeSelection && youtubeControls.current) {
+      if (youtubePlayback?.video) {
+        const curTime = youtubePlayback.position ?? 0;
+        const dur = youtubePlayback.duration ?? 0;
+        const ratio = dur > 0 ? curTime / dur : 0;
+        const sigType = ratio >= 0.8
+          ? 'completed'
+          : (curTime < Math.min(15, dur * 0.2) ? 'early_skip' : 'partial');
+        saveInteractionSignal(user?.id, {
+          trackId: youtubePlayback.video.id,
+          artist: youtubePlayback.video.artist || 'YouTube',
+          type: sigType
+        });
+      }
       youtubeControls.current.previous();
     } else {
       prev();
     }
-  }, [prev, youtubeSelection]);
+  }, [prev, user?.id, youtubePlayback?.duration, youtubePlayback?.position, youtubePlayback?.video, youtubeSelection]);
 
   const togglePlayback = useCallback(() => {
     if (youtubeSelection) {
@@ -799,10 +895,13 @@ export default function App() {
         return;
       }
       void player.toggle();
-    } else if (upcomingEntries(queueRef.current).length > 0) {
-      next();
     } else {
-      playRadio();
+      const upcoming = upcomingEntries(queueRef.current);
+      if (upcoming.some((e) => e.manual)) {
+        next();
+      } else {
+        playRadio();
+      }
     }
   }, [youtubeSelection, player, localLibraryLoading, showToast, next, playRadio]);
 
@@ -1031,7 +1130,7 @@ export default function App() {
         openYouTube({ ...videoQueue[0], queue: videoQueue });
       }
     } else {
-      playTrack(first, { context_type: 'album_detail', context_id: album.release_id }, 'track_switched', tracks);
+      playTrack(first, { context_type: 'album_detail', context_id: album.release_id, rank: 1 }, 'track_switched', tracks);
     }
     showToast(`Bắt đầu phát album “${album.release_title}”.`);
   }, [openYouTube, showToast, youtubeTrackSelection]);
@@ -1041,7 +1140,10 @@ export default function App() {
     if (isYt) {
       const video = youtubeTrackSelection(track);
       if (video) {
-        const queue = (tracks ?? [track]).map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
+        const allTracks = tracks ?? [track];
+        const clickedIdx = allTracks.findIndex((t) => t.id === track.id || t.youtube_id === track.youtube_id);
+        const remainingTracks = clickedIdx >= 0 ? allTracks.slice(clickedIdx) : allTracks;
+        const queue = remainingTracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
         openYouTube({ ...video, queue: queue.length ? queue : [video] });
       }
     } else {
@@ -1134,10 +1236,12 @@ export default function App() {
 
   const hasQueueUpcoming = Boolean(nextQueueEntry(queueState, repeat));
   const hasQueuePrevious = Boolean(previousQueueEntry(queueState, repeat));
-  const hasNext = hasQueueUpcoming || (youtubeSelection
-    ? (youtubePlayback ? youtubePlayback.index + 1 < youtubePlayback.count || Boolean(youtubePlayback.canContinue) : true)
-    : (continuous && repeat === 'off' && queueIndex >= 0 && radioPool.length > 0));
-  const hasPrevious = hasQueuePrevious || (youtubeSelection ? (youtubePlayback ? youtubePlayback.index > 0 : false) : false);
+  const hasNext = youtubeSelection
+    ? (youtubePlayback ? (youtubePlayback.index + 1 < youtubePlayback.count || Boolean(youtubePlayback.canContinue)) : true)
+    : (hasQueueUpcoming || (continuous && repeat === 'off' && queueIndex >= 0 && radioPool.length > 0));
+  const hasPrevious = youtubeSelection
+    ? (youtubePlayback ? youtubePlayback.index > 0 : false)
+    : hasQueuePrevious;
   const currentLiked = favorites.some((track) => track.id === currentTrack?.id);
   const favoriteCurrent = currentTrack && !('localFile' in currentTrack && Boolean((currentTrack as { localFile?: unknown }).localFile))
     ? () => toggleFavorite(currentTrack)
@@ -1256,44 +1360,6 @@ export default function App() {
       }
     };
 
-    const handleQueue = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      const video = youtubeTrackSelection(track);
-      if (video) {
-        if (youtubeSelection) {
-          setYoutubeSelection((prev) => prev ? {
-            ...prev,
-            queue: [...(prev.queue ?? []), video]
-          } : prev);
-          setYoutubePlayback((prev) => prev ? {
-            ...prev,
-            queue: [...(prev.queue ?? []), video],
-            count: (prev.count || 1) + 1
-          } : prev);
-          showToast(`Đã thêm “${video.title}” vào hàng đợi.`);
-          return;
-        }
-
-        const audio = resolveAudio(track);
-        if (audio && (playerState.playing || playerState.track)) {
-          appendToQueue(audio);
-          return;
-        }
-
-        if (playerState.playing || playerState.track) {
-          updateQueue((current) => appendToEndQueue(current, track, { context_type: 'queue' }));
-          showToast(`Đã thêm “${video.title}” vào hàng đợi.`);
-          return;
-        }
-
-        setYoutubeSelection({
-          ...video,
-          queue: [video, ...youtubeAutoplayPool.filter((v) => v.id !== video.id)]
-        });
-        showToast(`Đã thêm “${video.title}” vào hàng đợi.`);
-      }
-    };
-
     return (
       <article className={`track-row ${isPlaying ? 'is-playing' : ''}`} key={track.id}>
         <div className="track-index-col">
@@ -1338,6 +1404,17 @@ export default function App() {
             aria-label={`Phát ${track.title} tiếp theo`}
             onClick={(e) => {
               e.stopPropagation();
+              const video = youtubeTrackSelection(track);
+              if (video && youtubeSelection) {
+                const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
+                const curIdx = youtubePlayback?.index ?? 0;
+                const newQueue = [...curQueue.slice(0, curIdx + 1), video, ...curQueue.slice(curIdx + 1)];
+                setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
+                setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
+                youtubeControls.current?.syncQueue?.(newQueue);
+                showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
+                return;
+              }
               playNextInQueue(track);
             }}
           >
@@ -1350,6 +1427,16 @@ export default function App() {
             aria-label={`Thêm ${track.title} vào cuối hàng đợi`}
             onClick={(e) => {
               e.stopPropagation();
+              const video = youtubeTrackSelection(track);
+              if (video && youtubeSelection) {
+                const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
+                const newQueue = [...curQueue, video];
+                setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
+                setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
+                youtubeControls.current?.syncQueue?.(newQueue);
+                showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
+                return;
+              }
               appendToEndOfQueue(track);
             }}
           >
@@ -1592,8 +1679,16 @@ export default function App() {
 
           <Route path="/account" element={user ? (
             <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
-              onDeleteTelemetry={telemetry.erase}
-              onLogout={async () => { await account.logout(); showToast('Đã đăng xuất.'); }}>
+              onDeleteTelemetry={async () => {
+                await telemetry.erase();
+                clearInteractionSignals(user.id);
+                clearInteractionSignals('guest');
+              }}
+              onLogout={async () => {
+                clearInteractionSignals(user.id);
+                await account.logout();
+                showToast('Đã đăng xuất.');
+              }}>
               <DemoFavoritesImport onImport={account.importFavorites} />
             </AccountPage>
           ) : (
@@ -1713,6 +1808,7 @@ export default function App() {
 
       {youtubeSelection && (
         <YouTubeEmbedPlayer
+          key={`${youtubeSelection.id}:${youtubeNonce}`}
           audioOnly={true}
           selection={youtubeSelection}
           onClose={closeYouTube}
@@ -1744,7 +1840,7 @@ export default function App() {
                 artwork_url: targetTrack.artwork_url,
                 duration_ms: targetTrack.duration_ms
               };
-              const remainingQueue = currentQueue.slice(targetIdx);
+              const remainingQueue = currentQueue.slice(targetIdx + 1);
               openYouTube({
                 ...targetVideo,
                 queue: [targetVideo, ...remainingQueue],

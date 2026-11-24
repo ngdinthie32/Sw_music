@@ -314,3 +314,83 @@ it('exposes playback errors with proper codes and video URLs to onPlayback callb
   expect(lastUpdate.error).toContain('không cho phát nhúng');
   expect(lastUpdate.blockedUrl).toBe('https://www.youtube.com/watch?v=zepHPnUDROE');
 });
+
+it('does not send -1 or call playVideoAt(-1) when previous() is called at index = 0', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 0, getPlayerState: () => 1,
+    getDuration: () => 120, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const controlsRef = { current: null as any };
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={true}
+    onPlayback={vi.fn()}
+    controls={controlsRef}
+    audioOnly={true}
+  />));
+
+  await act(async () => ready?.({ target: player }));
+  expect(controlsRef.current).toBeDefined();
+
+  // At index 0, previous() should safely no-op and never call playVideoAt(-1)
+  act(() => controlsRef.current.previous());
+  expect(player.playVideoAt).not.toHaveBeenCalledWith(-1);
+});
+
+it('preserves React-managed queue and does not let iframe poll overwrite synced queue', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 0, getPlayerState: () => 1,
+    getDuration: () => 120, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const playbackUpdates: any[] = [];
+  const controlsRef = { current: null as any };
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={true}
+    onPlayback={(state) => playbackUpdates.push(state)}
+    controls={controlsRef}
+    audioOnly={true}
+  />));
+
+  await act(async () => ready?.({ target: player }));
+
+  // Simulate updating queue from React via syncQueue (e.g. user added track 3)
+  const updatedQueue = [
+    ...videos,
+    { id: 'I-Y4kN5LXy8', title: 'Bài 3 mới thêm', artist: 'Nghệ sĩ mới' }
+  ];
+
+  act(() => {
+    controlsRef.current?.syncQueue?.(updatedQueue);
+  });
+
+  // Verify that live queue emitted to onPlayback has 3 items
+  const lastQueue = playbackUpdates.filter((u) => Array.isArray(u.queue)).pop()?.queue;
+  expect(lastQueue).toBeDefined();
+  expect(lastQueue.length).toBe(3);
+  expect(lastQueue[2].id).toBe('I-Y4kN5LXy8');
+});
