@@ -392,6 +392,8 @@ export function YouTubeEmbedPlayer({
         const matchesExact = returned?.length === pendingIds.length && returned.every((id, i) => id === pendingIds?.[i]);
         if (matchesExact || (returned && returned.length > 0 && returned.length >= pendingIds.length)) {
           window.clearTimeout(pendingTimer);
+          loadedIds = (returned && returned.length > 0 ? returned : pendingIds).slice();
+          setIds(loadedIds);
           pendingIds = undefined;
         } else {
           return false;
