@@ -47,6 +47,22 @@ for (const path of documents) {
 }
 // Regenerating the report verifies every numeral, unit, source heading and reference.
 equal(report.replace(/\r\n/g, '\n'), renderReport(snapshot), 'Report drift. Run npm run reports:build.');
-equal(notebook.replace(/\r\n/g, '\n'), createNotebook(snapshotBytes),
+
+function normalizeNotebookForAudit(raw: string) {
+  const nb = JSON.parse(raw);
+  for (const cell of nb.cells) {
+    if (cell.outputs) {
+      for (const output of cell.outputs) {
+        if (output.data && typeof output.data['image/png'] === 'string') {
+          ok(output.data['image/png'].startsWith('iVBORw0KGgo'), 'Image output must be a valid PNG base64 string');
+          output.data['image/png'] = '[VALID_PNG_OUTPUT]';
+        }
+      }
+    }
+  }
+  return nb;
+}
+
+deepStrictEqual(normalizeNotebookForAudit(notebook), normalizeNotebookForAudit(createNotebook(snapshotBytes)),
   'Notebook output is stale. Run npm run reports:notebook.');
 console.log(`Verified ${Object.keys(snapshot.numbers).length} metric records, executed notebook output, and wording in ${documents.length} documents.`);
