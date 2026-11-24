@@ -95,7 +95,7 @@ const youtubeAutoplayPool = fullAutoplayPool;
 const licensedAudio = audioRadioPool([]);
 const trackIdentity = (track: Track) => `${normalizeMusicQuery(track.title)}|${normalizeMusicQuery(track.artist)}`;
 
-function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
+export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
   const cleanId = resolveOfficialYouTubeId(video.id);
   return {
     id: cleanId,
@@ -584,18 +584,61 @@ export default function App() {
   }, [resolveAudio, showToast, updateQueue]);
 
   const playNextInQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+    if (!isInAppTrack(track)) {
+      const video = youtubeTrackSelection(track);
+      if (video) {
+        if (youtubeSelection) {
+          const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
+          const curIdx = youtubePlayback?.index ?? 0;
+          const newQueue = [...curQueue.slice(0, curIdx + 1), video, ...curQueue.slice(curIdx + 1)];
+          setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
+          setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
+          youtubeControls.current?.syncQueue?.(newQueue);
+          showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
+        } else {
+          openYouTube(video);
+          showToast(`Đang chuyển sang phát “${track.title}” trên YouTube.`);
+        }
+        return;
+      }
+    }
+    if (youtubeSelection) {
+      showToast(`Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube. Nhấn Phát để chuyển sang bài này.`);
+      return;
+    }
     const audio = resolveAudio(track);
     const targetTrack = audio ?? track;
     updateQueue((current) => insertNextQueue(current, targetTrack, context));
     showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
-  }, [resolveAudio, showToast, updateQueue]);
+  }, [openYouTube, resolveAudio, showToast, updateQueue, youtubePlayback?.index, youtubePlayback?.queue, youtubeSelection]);
 
   const appendToEndOfQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+    if (!isInAppTrack(track)) {
+      const video = youtubeTrackSelection(track);
+      if (video) {
+        if (youtubeSelection) {
+          const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
+          const newQueue = [...curQueue, video];
+          setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
+          setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
+          youtubeControls.current?.syncQueue?.(newQueue);
+          showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
+        } else {
+          openYouTube(video);
+          showToast(`Đang chuyển sang phát “${track.title}” trên YouTube.`);
+        }
+        return;
+      }
+    }
+    if (youtubeSelection) {
+      showToast(`Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube. Nhấn Phát để chuyển sang bài này.`);
+      return;
+    }
     const audio = resolveAudio(track);
     const targetTrack = audio ?? track;
     updateQueue((current) => appendToEndQueue(current, targetTrack, context));
     showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
-  }, [resolveAudio, showToast, updateQueue]);
+  }, [openYouTube, resolveAudio, showToast, updateQueue, youtubePlayback?.queue, youtubeSelection]);
 
   const playRadio = useCallback(() => {
     const nativeLocalPool = localTracks.filter(isInAppTrack);
@@ -749,8 +792,6 @@ export default function App() {
   const onEnded = useCallback(() => advance(true), [advance]);
 
   const handleYouTubeEnded = useCallback(() => {
-    const curIdx = youtubePlayback?.index ?? 0;
-    const totalCount = youtubePlayback?.count ?? (youtubeSelection?.queue?.length ?? 0);
     const currentVideo = youtubePlayback?.video;
     if (currentVideo) {
       saveInteractionSignal(user?.id, {
@@ -760,85 +801,18 @@ export default function App() {
       });
     }
 
-    if (curIdx + 1 < totalCount) {
+    const curIdx = youtubePlayback?.index ?? 0;
+    const totalCount = youtubePlayback?.count ?? (youtubeSelection?.queue?.length ?? 0);
+
+    if (curIdx + 1 < totalCount || continuous) {
       youtubeControls.current?.next();
-      return;
-    }
-    if (continuous) {
-      const currentVideo = youtubePlayback?.video;
-      const artist = currentVideo?.artist?.replace(/\s+official$/i, '').trim() || '';
-      const query = artist ? `${artist} bài hát hay nhất` : 'nhạc thịnh hành vpop us uk';
-
-      void fetch(`/api/youtube/search?q=${encodeURIComponent(query)}&fallback=true`)
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: any) => {
-          if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
-            const currentQueueIds = new Set((youtubePlayback?.queue ?? youtubeSelection?.queue ?? []).map((v: any) => v.id));
-            const newVideos = data.items
-              .map(youtubeTrackSelection)
-              .filter((v: any): v is YouTubeVideo => Boolean(v && !currentQueueIds.has(v.id)))
-              .slice(0, 6);
-
-            if (newVideos.length > 0) {
-              setYoutubeSelection((prev) => prev ? {
-                ...prev,
-                queue: [...(prev.queue ?? []), ...newVideos]
-              } : prev);
-              setYoutubePlayback((prev) => prev ? {
-                ...prev,
-                queue: [...(prev.queue ?? []), ...newVideos],
-                count: (prev.count || 0) + newVideos.length
-              } : prev);
-              youtubeControls.current?.next();
-              return;
-            }
-          }
-          // Fallback to radioPool if YouTube search yields no items
-          const freshVideos = radioPool
-            .map(youtubeTrackSelection)
-            .filter((v): v is YouTubeVideo => Boolean(v))
-            .sort(() => Math.random() - 0.5)
-            .slice(0, 6);
-          if (freshVideos.length > 0) {
-            setYoutubeSelection((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), ...freshVideos]
-            } : prev);
-            setYoutubePlayback((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), ...freshVideos],
-              count: (prev.count || 0) + freshVideos.length
-            } : prev);
-            youtubeControls.current?.next();
-            return;
-          }
-        })
-        .catch(() => {
-          const freshVideos = radioPool
-            .map(youtubeTrackSelection)
-            .filter((v): v is YouTubeVideo => Boolean(v))
-            .sort(() => Math.random() - 0.5)
-            .slice(0, 6);
-          if (freshVideos.length > 0) {
-            setYoutubeSelection((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), ...freshVideos]
-            } : prev);
-            setYoutubePlayback((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), ...freshVideos],
-              count: (prev.count || 0) + freshVideos.length
-            } : prev);
-            youtubeControls.current?.next();
-          }
-        });
       return;
     }
     if (upcomingEntries(queueRef.current).length > 0) {
       closeYouTube();
       advance(true);
     }
-  }, [advance, closeYouTube, continuous, radioPool, youtubePlayback?.count, youtubePlayback?.index, youtubePlayback?.queue, youtubePlayback?.video, youtubeSelection?.queue]);
+  }, [advance, closeYouTube, continuous, user?.id, youtubePlayback?.count, youtubePlayback?.index, youtubePlayback?.video, youtubeSelection?.queue?.length]);
 
   const prev = useCallback(() => {
     const target = previousQueueEntry(queueRef.current, repeat);
@@ -1173,14 +1147,12 @@ export default function App() {
       const q = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
       const currentIdx = youtubePlayback?.index ?? 0;
       const upcomingVideos = q.slice(currentIdx + 1);
-      if (upcomingVideos.length > 0) {
-        return upcomingVideos.map((video, idx) => ({
-          id: `yt-queue-${video.id}-${idx}`,
-          track: toYouTubeTrack(video),
-          context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
-          manual: false
-        }));
-      }
+      return upcomingVideos.map((video, idx) => ({
+        id: `yt-queue-${video.id}-${idx}`,
+        track: toYouTubeTrack(video),
+        context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
+        manual: false
+      }));
     }
     return upcomingQueue;
   }, [youtubeSelection, youtubePlayback?.queue, youtubePlayback?.index, upcomingQueue]);
@@ -1196,6 +1168,7 @@ export default function App() {
         const nextQueue = currentQueue.filter((_, i) => i !== targetIdx);
         setYoutubeSelection((prev) => prev ? { ...prev, queue: nextQueue } : prev);
         setYoutubePlayback((prev) => prev ? { ...prev, queue: nextQueue, count: Math.max(1, prev.count - 1) } : prev);
+        youtubeControls.current?.syncQueue?.(nextQueue);
         return;
       }
     }
@@ -1217,6 +1190,7 @@ export default function App() {
           nextQueue.splice(newIdx, 0, moved);
           setYoutubeSelection((prev) => prev ? { ...prev, queue: nextQueue } : prev);
           setYoutubePlayback((prev) => prev ? { ...prev, queue: nextQueue } : prev);
+          youtubeControls.current?.syncQueue?.(nextQueue);
           return;
         }
       }
@@ -1232,6 +1206,7 @@ export default function App() {
       const trimmed = currentQueue.slice(0, curIdx + 1);
       setYoutubeSelection((prev) => prev ? { ...prev, queue: trimmed } : prev);
       setYoutubePlayback((prev) => prev ? { ...prev, queue: trimmed, count: trimmed.length, canContinue: false } : prev);
+      youtubeControls.current?.syncQueue?.(trimmed);
     }
     updateQueue((current) => ({...current, entries: current.entries.slice(0, currentIndex(current) + 1)}));
     setContinuous(false);

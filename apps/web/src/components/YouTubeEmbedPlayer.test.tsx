@@ -232,13 +232,23 @@ it('respects a request to stay and avoids skipping if YouTube has already change
   expect(container.querySelector('.youtube-embed-fallback button')).toBeNull();
 });
 
-it('prevents rapid multiple next clicks via transition lock and emits queue updates', async () => {
-  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'];
+it('advances sequentially on rapid multiple next clicks without transition lock and calls loadVideoById', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8', 'J-123456789'];
   let slot = 0;
   const player = {
-    playVideo: vi.fn(), playVideoAt: vi.fn((idx: number) => { slot = idx; }), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
-    getPlaylist: () => queue, getPlaylistIndex: () => slot, getPlayerState: () => 1,
-    getDuration: () => 180, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+    playVideo: vi.fn(),
+    playVideoAt: vi.fn((idx: number) => { slot = idx; }),
+    loadVideoById: vi.fn((_id: string) => {}),
+    cuePlaylist: vi.fn(),
+    pauseVideo: vi.fn(),
+    destroy: vi.fn(),
+    getPlaylist: () => queue,
+    getPlaylistIndex: () => slot,
+    getPlayerState: () => 1,
+    getDuration: () => 180,
+    getCurrentTime: () => 10,
+    getVolume: () => 100,
+    isMuted: () => false
   };
   let ready: ((event: {target: typeof player}) => void) | undefined;
   vi.stubGlobal('YT', {Player: class {
@@ -262,21 +272,23 @@ it('prevents rapid multiple next clicks via transition lock and emits queue upda
 
   await act(async () => ready?.({ target: player }));
 
-  // Controls should be assigned
   expect(controlsRef.current).toBeDefined();
 
-  // Call next once
-  act(() => controlsRef.current.next());
-  expect(player.playVideoAt).toHaveBeenCalledWith(1);
+  // Bấm controls.next() 3 lần liên tiếp trong < 100ms
+  act(() => {
+    controlsRef.current.next();
+    controlsRef.current.next();
+    controlsRef.current.next();
+  });
 
-  // Rapid duplicate next click should be ignored because transition is locked
-  act(() => controlsRef.current.next());
-  expect(player.playVideoAt).toHaveBeenCalledTimes(1);
+  // Nhảy đúng tới bài thứ 3 (index 3 trong mảng 0..3)
+  expect(player.loadVideoById).toHaveBeenCalledTimes(3);
+  expect(player.loadVideoById).toHaveBeenLastCalledWith('J-123456789');
 
   // Check that onPlayback was called with live queue
   const queueUpdate = playbackUpdates.find((u) => Array.isArray(u.queue));
   expect(queueUpdate).toBeDefined();
-  expect(queueUpdate.queue.length).toBe(3);
+  expect(queueUpdate.queue.length).toBe(4);
 });
 
 it('exposes playback errors with proper codes and video URLs to onPlayback callback', async () => {

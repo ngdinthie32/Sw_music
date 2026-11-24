@@ -164,6 +164,8 @@ export function YouTubeEmbedPlayer({
   const [useSeed, setUseSeed] = useState(false);
   const [ids, setIds] = useState<string[]>([]);
   const [index, setIndex] = useState(0);
+  const currentSlotRef = useRef(0);
+  const playSeqRef = useRef(0);
   const [pageOverride, setPageOverride] = useState<{ index: number; page: number }>();
   const [resolved, setResolved] = useState<Record<string, YouTubeVideo | null>>({});
   const [continuedSongs, setContinuedSongs] = useState<YouTubeVideo[]>([]);
@@ -181,7 +183,9 @@ export function YouTubeEmbedPlayer({
     const queueIds = selection.queue?.map((item) => item.id) ?? (selection.id ? [selection.id] : []);
     setIds(queueIds);
     const startIdx = queueIds.findIndex((id) => id === selection.id);
-    setIndex(startIdx >= 0 ? startIdx : 0);
+    const initialSlot = startIdx >= 0 ? startIdx : 0;
+    setIndex(initialSlot);
+    currentSlotRef.current = initialSlot;
     setNotice('');
     setEmbedBlock(null);
     setContinuedSongs([]);
@@ -284,7 +288,13 @@ export function YouTubeEmbedPlayer({
     let ready = false;
     let playableArea = audioOnly ? true : false;
     let attemptStart = true;
-    let loadedIds: string[] = [];
+    let loadedIds: string[] = selection.queue?.length
+      ? selection.queue.map((item) => item.id)
+      : (selection.id ? [selection.id] : []);
+    const initialSlot = selection.queue?.length && selection.id
+      ? Math.max(0, selection.queue.findIndex((item) => item.id === selection.id || resolveOfficialYouTubeId(item.id) === safeStartId))
+      : 0;
+    currentSlotRef.current = initialSlot;
     let singleVideo = false;
     let aligned = false;
     let poll: number | undefined;
@@ -316,7 +326,7 @@ export function YouTubeEmbedPlayer({
       transitionLockUntil = 0;
     };
 
-    const mediaSlot = (target: Player) => singleVideo ? 0 : Math.max(0, target.getPlaylistIndex() || 0);
+    const mediaSlot = (target: Player) => singleVideo ? 0 : Math.max(0, target.getPlaylistIndex?.() || 0);
     const canContinue = () => canEnableContinuous && continuousRef.current
       && Boolean(autoplayPool?.some(({ id }) => !unavailableIds.has(id)));
 
@@ -409,7 +419,9 @@ export function YouTubeEmbedPlayer({
         setIds(loadedIds);
       }
       if (listed && alignStart(target, loadedIds)) return false;
-      const slot = mediaSlot(target);
+      const reportedSlot = mediaSlot(target);
+      const slot = (listed || lastTransitionReason !== 'user_action') ? reportedSlot : currentSlotRef.current;
+      currentSlotRef.current = slot;
       const playing = target.getPlayerState() === 1;
       if (blocked && (blocked.slot !== slot || blocked.videoId !== (loadedIds[slot] ?? curSel.id))) clearBlock();
       setIndex(slot);
@@ -426,6 +438,28 @@ export function YouTubeEmbedPlayer({
         queue: queueVideos,
       });
       return true;
+    };
+
+    const playTargetSlot = (target: Player, slot: number) => {
+      cancelSkip();
+      if (!playableArea) {
+        frame.scrollIntoView({ block: 'nearest' });
+        finishTransition();
+        return;
+      }
+      if (slot < 0 || slot >= loadedIds.length) {
+        finishTransition();
+        return;
+      }
+      const rawId = loadedIds[slot];
+      const videoId = resolveOfficialYouTubeId(rawId);
+      if (typeof target.loadVideoById === 'function') {
+        target.loadVideoById(videoId);
+      } else if (typeof target.playVideoAt === 'function') {
+        target.playVideoAt(slot);
+      } else if (typeof target.playVideo === 'function') {
+        target.playVideo();
+      }
     };
 
     const showEmbedBlock = (target: Player) => {
@@ -458,7 +492,7 @@ export function YouTubeEmbedPlayer({
 
       skipTimer = window.setTimeout(() => {
         if (stopped || blocked !== failure) return;
-        if (!playableArea || document.visibilityState === 'hidden' || mediaSlot(target) !== slot
+        if (!playableArea || document.visibilityState === 'hidden'
           || target.getPlayerState() === 1 || loadedIds[slot] !== videoId) {
           cancelSkip();
           return;
@@ -466,8 +500,12 @@ export function YouTubeEmbedPlayer({
         consecutiveSkips += 1;
         lastTransitionReason = 'auto_recover';
         cancelSkip();
-        if (hasNextInBatch) target.playVideoAt(slot + 1);
-        else refillQueue(target);
+        if (hasNextInBatch) {
+          const nextSlot = slot + 1;
+          currentSlotRef.current = nextSlot;
+          setIndex(nextSlot);
+          playTargetSlot(target, nextSlot);
+        } else refillQueue(target);
       }, skipDelayMs);
     };
 
@@ -514,23 +552,7 @@ export function YouTubeEmbedPlayer({
               const validIdx = targetIdx >= 0 ? targetIdx : 0;
               target.cuePlaylist(queue, validIdx);
             }
-            const playSlot = (slot: number) => {
-              cancelSkip();
-              if (!playableArea) {
-                frame.scrollIntoView({ block: 'nearest' });
-                finishTransition();
-                return;
-              }
-              if (slot < 0 || slot >= loadedIds.length) {
-                finishTransition();
-                return;
-              }
-              if (singleVideo) {
-                target.playVideo();
-                return;
-              }
-              target.playVideoAt(slot);
-            };
+            const playSlot = (slot: number) => playTargetSlot(target, slot);
             controls.current = {
               toggle: () => {
                 cancelSkip();
@@ -541,50 +563,47 @@ export function YouTubeEmbedPlayer({
                 else frame.scrollIntoView({ block: 'center' });
               },
               next: () => {
-                if (pendingIds || Date.now() < transitionLockUntil) return;
                 const curSel = selectionRef.current;
-                beginTransition();
                 lastTransitionReason = 'user_action';
                 consecutiveSkips = 0;
                 cancelSkip();
                 clearBlock();
-                const slot = mediaSlot(target) + 1;
-                setIndex(slot);
-                const nextId = loadedIds[slot];
-                const nextVideo = nextId ? (displayVideosRef.current[nextId] ?? curSel.queue?.[slot]) : undefined;
-                onPlayback({
-                  ...(nextVideo ? { video: nextVideo } : {}),
-                  index: slot,
-                  error: null, errorCode: null, blockedUrl: null, loading: true
-                });
-                if (slot < loadedIds.length) playSlot(slot);
-                else {
+                const nextSlot = currentSlotRef.current + 1;
+                if (nextSlot < loadedIds.length) {
+                  currentSlotRef.current = nextSlot;
+                  setIndex(nextSlot);
+                  const nextId = loadedIds[nextSlot];
+                  const nextVideo = nextId ? (displayVideosRef.current[nextId] ?? curSel.queue?.[nextSlot]) : undefined;
+                  onPlayback({
+                    ...(nextVideo ? { video: nextVideo } : {}),
+                    index: nextSlot,
+                    error: null, errorCode: null, blockedUrl: null, loading: true
+                  });
+                  playSlot(nextSlot);
+                } else {
                   cancelSkip();
                   if (canContinue()) refillQueue(target);
                   else finishTransition();
                 }
               },
               previous: () => {
-                if (Date.now() < transitionLockUntil) return;
                 const curSel = selectionRef.current;
-                const curSlot = singleVideo ? 0 : target.getPlaylistIndex();
-                const slot = curSlot - 1;
-                if (slot < 0) return;
-                beginTransition();
+                const prevSlot = currentSlotRef.current - 1;
+                if (prevSlot < 0) return;
                 lastTransitionReason = 'user_action';
                 consecutiveSkips = 0;
                 cancelSkip();
                 clearBlock();
-                setIndex(slot);
-                const prevId = loadedIds[slot];
-                const prevVideo = prevId ? (displayVideosRef.current[prevId] ?? curSel.queue?.[slot]) : undefined;
+                currentSlotRef.current = prevSlot;
+                setIndex(prevSlot);
+                const prevId = loadedIds[prevSlot];
+                const prevVideo = prevId ? (displayVideosRef.current[prevId] ?? curSel.queue?.[prevSlot]) : undefined;
                 onPlayback({
                   ...(prevVideo ? { video: prevVideo } : {}),
-                  index: slot,
+                  index: prevSlot,
                   error: null, errorCode: null, blockedUrl: null, loading: true
                 });
-                if (!singleVideo) playSlot(slot);
-                else finishTransition();
+                playSlot(prevSlot);
               },
               seek: (seconds) => { cancelSkip(); target.seekTo(seconds, true); },
               volume: (value) => {
@@ -597,7 +616,9 @@ export function YouTubeEmbedPlayer({
               },
               pause: () => { cancelSkip(); target.pauseVideo(); },
               playAt: (slot: number) => {
+                if (slot < 0 || slot >= loadedIds.length) return;
                 const curSel = selectionRef.current;
+                currentSlotRef.current = slot;
                 setIndex(slot);
                 lastTransitionReason = 'user_action';
                 consecutiveSkips = 0;
@@ -610,17 +631,17 @@ export function YouTubeEmbedPlayer({
                   index: slot,
                   error: null, errorCode: null, blockedUrl: null, loading: true
                 });
-                if (targetId && (singleVideo || loadedIds.length <= 1)) {
-                  target.loadVideoById?.(targetId);
-                } else {
-                  playSlot(slot);
-                }
+                playSlot(slot);
               },
               cancelSkip,
               syncQueue: (videos: YouTubeVideo[]) => {
                 const newIds = videos.map((v) => v.id);
                 loadedIds = newIds;
                 setIds(newIds);
+                if (currentSlotRef.current >= newIds.length) {
+                  currentSlotRef.current = Math.max(0, newIds.length - 1);
+                  setIndex(currentSlotRef.current);
+                }
                 onPlayback({
                   queue: videos,
                   count: videos.length
@@ -658,6 +679,7 @@ export function YouTubeEmbedPlayer({
             if (data === 1) {
               finishTransition();
               lastPlayingSlot = mediaSlot(target);
+              lastTransitionReason = 'initial';
               consecutiveSkips = 0;
               clearBlock();
               onPlayback({ error: null, errorCode: null, blockedUrl: null, loading: false });

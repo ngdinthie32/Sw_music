@@ -4,6 +4,7 @@ import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
 import { generateDailyMixes, getTodayDateString, millisecondsUntilVietnamDayChanges } from '../player/dailyMixEngine';
 import { cleanMusicTitle, youtubeTrackSelection, type YouTubeSelection } from '../player/trackSources';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
+import { ALL_CURATED_SHELVES } from '../data/curatedTracks';
 import './dailyMixes.css';
 
 const storageKey = 'swmusic.daily-mix.v3';
@@ -50,6 +51,20 @@ const MOOD_SEARCH_TOPICS: Record<string, string[]> = {
     'k-indie korean chill r&b soul',
   ],
 };
+
+const JUNK_TITLE_REGEX = /tuyển\s*tập|liên\s*khúc|\b\d+\s*bài|top\s*\d+|cover|guitar\s*cover|nhạc\s*không\s*lời|karaoke|beat\s*chuẩn|mashup\s*\d+/i;
+
+function isValidSingleSong(item: any): boolean {
+  const title = (item.title || '').trim();
+  const durationSec = (item.duration_ms || 210000) / 1000;
+  if (durationSec < 90 || durationSec > 420) return false;
+  if (JUNK_TITLE_REGEX.test(title)) return false;
+  return isMusicTrackCandidate({
+    title,
+    channel: item.artist || '',
+    durationSec
+  });
+}
 
 function readMix(day: string) {
   try {
@@ -161,15 +176,9 @@ export const DailyMixesSection = memo(function DailyMixesSection({
       const parseItems = (data: any): Track[] => {
         if (!data?.ok || !Array.isArray(data.items)) return [];
         const seen = seenIdsRef.current;
-        const candidates = data.items.filter((item: any) =>
-          isMusicTrackCandidate({
-            title: item.title || '',
-            channel: item.artist || '',
-            durationSec: (item.duration_ms || 210000) / 1000
-          })
-        );
-        const sourceList = candidates.length >= 4 ? candidates : data.items;
-        const mapped: Track[] = sourceList.map((item: any) => ({
+        const candidates = data.items.filter(isValidSingleSong);
+        if (candidates.length < 4) return [];
+        const mapped: Track[] = candidates.map((item: any) => ({
           id: item.id || `yt-${item.youtube_id}`,
           title: cleanMusicTitle(item.title),
           artist: item.artist || 'YouTube',
@@ -220,17 +229,23 @@ export const DailyMixesSection = memo(function DailyMixesSection({
       const intlAlbums = CURATED_ALBUMS.filter((a) => a.category === 'international');
       const kpopAlbums = CURATED_ALBUMS.filter((a) => a.category === 'kpop');
 
-      const makeFallbackTracks = (albums: typeof CURATED_ALBUMS) => {
-        return albums
-          .flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url))
+      const vpopShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.category === 'vpop').flatMap((s) => s.tracks);
+      const intlShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.category === 'international').flatMap((s) => s.tracks);
+      const kpopShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.id.includes('kpop') || s.id.includes('asian')).flatMap((s) => s.tracks);
+
+      const makeFallbackTracks = (albums: typeof CURATED_ALBUMS, extraTracks: Track[] = []) => {
+        const fromAlbums = albums.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+        const combined = [...fromAlbums, ...extraTracks];
+        return combined
+          .filter(isValidSingleSong)
           .sort(() => Math.random() - 0.5)
           .slice(0, 8);
       };
 
-      if (!newMixTracks['daily_mix_vpop']?.length) newMixTracks['daily_mix_vpop'] = makeFallbackTracks(vpopAlbums);
-      if (!newMixTracks['daily_mix_genz']?.length) newMixTracks['daily_mix_genz'] = makeFallbackTracks(vpopAlbums);
-      if (!newMixTracks['daily_mix_international']?.length) newMixTracks['daily_mix_international'] = makeFallbackTracks(intlAlbums);
-      if (!newMixTracks['daily_mix_asian']?.length) newMixTracks['daily_mix_asian'] = makeFallbackTracks(kpopAlbums);
+      if (!newMixTracks['daily_mix_vpop']?.length) newMixTracks['daily_mix_vpop'] = makeFallbackTracks(vpopAlbums, vpopShelfTracks);
+      if (!newMixTracks['daily_mix_genz']?.length) newMixTracks['daily_mix_genz'] = makeFallbackTracks(vpopAlbums, vpopShelfTracks);
+      if (!newMixTracks['daily_mix_international']?.length) newMixTracks['daily_mix_international'] = makeFallbackTracks(intlAlbums, intlShelfTracks);
+      if (!newMixTracks['daily_mix_asian']?.length) newMixTracks['daily_mix_asian'] = makeFallbackTracks(kpopAlbums, kpopShelfTracks);
 
       if (rerollSeqRef.current === currentSeq && Object.keys(newMixTracks).length > 0) {
         setFreshTracksByMix(newMixTracks);

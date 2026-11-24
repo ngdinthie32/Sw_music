@@ -44,16 +44,48 @@ export interface DiscoveryViewProps {
   onPlayYouTube?: (selection: YouTubeSelection) => void;
 }
 
-const SHELF_REFRESH_TOPICS: Record<string, string[]> = {
-  global_hot_trend: ['top hits billboard hot 100 pop', 'us uk chart toppers new', 'global viral billboard songs', 'pop billboard hits 2026'],
-  vpop_hot_trend: ['nhạc trẻ vpop thịnh hành mới nhất', 'gen z vpop hot tiktok trending', 'vpop hot hits 2026', 'sơn tùng wren evans mono'],
-  vpop_ballad_favorites: ['vpop ballad nhẹ nhàng sâu lắng', 'nhạc ballad việt acoustic', 'hoàng dũng vũ ballad cảm xúc', 'tình ca việt sâu lắng'],
-  indie_viet_chill: ['indie việt chill acoustic mộc mạc', 'chillies vũ indie việt', 'nhạc việt acoustic thư giãn', 'indie ballad việt nam'],
-  kpop_asian_hits: ['kpop hot trending comeback', 'kpop asian wave new hits', 'blackpink newjeans aespa hits', 'kpop global top songs'],
-  pop_dance_energy: ['pop dance edm party hits', 'electronic dance music hits', 'energy club hits dance', 'bass house remix party'],
-  the_weeknd_hits: ['the weeknd popular hits', 'the weeknd live tour', 'the weeknd after hours dawn fm', 'the weeknd starboy'],
-  phung_khanh_linh_vpop: ['phùng khánh linh bài hát hay nhất', 'phùng khánh linh cờ người tour', 'phùng khánh linh citopia', 'phùng khánh linh yestoday'],
+const SHELF_CATEGORY_KEYWORDS: Record<string, string[]> = {
+  global_hot_trend: ['international', 'pop'],
+  vpop_hot_trend: ['vpop', 'genz'],
+  vpop_ballad_favorites: ['vpop', 'ballad'],
+  indie_viet_chill: ['indie', 'vpop'],
+  kpop_asian_hits: ['kpop', 'asian'],
+  pop_dance_energy: ['energy', 'international', 'pop'],
+  the_weeknd_hits: ['international', 'r&b'],
+  phung_khanh_linh_vpop: ['vpop', 'pop'],
 };
+
+const JUNK_TITLE_REGEX = /tuyển\s*tập|liên\s*khúc|\b\d+\s*bài|top\s*\d+|cover|guitar\s*cover|nhạc\s*không\s*lời|karaoke|beat\s*chuẩn|mashup\s*\d+/i;
+
+function isCleanSingleTrack(t: Track): boolean {
+  if (!t.title) return false;
+  if (JUNK_TITLE_REGEX.test(t.title)) return false;
+  if (t.duration_ms && (t.duration_ms < 90_000 || t.duration_ms > 420_000)) return false;
+  return isMusicTrackCandidate({
+    title: t.title,
+    channel: t.artist || '',
+    durationSec: t.duration_ms ? t.duration_ms / 1000 : 210
+  });
+}
+
+function getCuratedCandidatesForShelf(shelfId: string): Track[] {
+  const shelf = ALL_CURATED_SHELVES.find((s) => s.id === shelfId);
+  const keywords = SHELF_CATEGORY_KEYWORDS[shelfId] || ['vpop'];
+  const albumTracks = CURATED_ALBUMS
+    .filter((a) => keywords.some((k) => (a.category?.toLowerCase() || '').includes(k)))
+    .flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+  const otherShelfTracks = ALL_CURATED_SHELVES
+    .filter((s) => s.id !== shelfId && keywords.some((k) => s.id.includes(k) || (s.category && (s.category as string).includes(k))))
+    .flatMap((s) => s.tracks);
+  const allCandidates = [...(shelf?.tracks ?? []), ...albumTracks, ...otherShelfTracks];
+  const unique = new Map<string, Track>();
+  for (const t of allCandidates) {
+    if (t.id && !unique.has(t.id) && isCleanSingleTrack(t)) {
+      unique.set(t.id, t);
+    }
+  }
+  return [...unique.values()];
+}
 
 export function DiscoveryView({
   tracks = [],
@@ -129,7 +161,7 @@ export function DiscoveryView({
     });
   }, [personalized, filter, curatedShelves, shelfFreshTracks]);
 
-  async function rerollShelf(shelfId: string) {
+  function rerollShelf(shelfId: string) {
     const nextSeed = (shelfSeeds[shelfId] ?? 0) + 1;
     setShelfSeeds((prev) => ({
       ...prev,
@@ -146,60 +178,20 @@ export function DiscoveryView({
       return;
     }
 
-    const topics = SHELF_REFRESH_TOPICS[shelfId] || ['nhạc hot thịnh hành trending'];
-    const topic = topics[nextSeed % topics.length];
+    const currentShelf = displayShelves.find((s) => s.id === shelfId);
+    const currentIds = new Set(currentShelf?.tracks.map((t) => t.id) ?? []);
+    const candidates = getCuratedCandidatesForShelf(shelfId);
+    const fresh = candidates.filter((t) => !currentIds.has(t.id));
+    const pool = fresh.length >= 6 ? fresh : candidates;
 
-    try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(topic)}&fallback=true`);
-      if (res.ok) {
-        const data = await res.json() as { items?: any[] };
-        if (Array.isArray(data.items) && data.items.length > 0) {
-          const seen = seenShelfTrackIdsRef.current;
-          const candidates = data.items.filter((item) =>
-            isMusicTrackCandidate({
-              title: item.title || '',
-              channel: item.artist || '',
-              durationSec: (item.duration_ms || 210000) / 1000
-            })
-          );
-          const sourceList = candidates.length >= 4 ? candidates : data.items;
-          const mapped: Track[] = sourceList.map((item) => ({
-            id: item.id || `yt-${item.youtube_id}`,
-            title: cleanMusicTitle(item.title),
-            artist: item.artist || 'YouTube',
-            youtube_id: item.youtube_id,
-            provider: 'youtube' as const,
-            streamable: true,
-            duration_ms: item.duration_ms || 210000,
-            artwork_url: item.artwork_url || `https://i.ytimg.com/vi/${item.youtube_id}/hqdefault.jpg`,
-            source_url: item.source_url || `https://www.youtube.com/watch?v=${item.youtube_id}`,
-          }));
-          const fresh = mapped.filter((t) => t.youtube_id && !seen.has(t.youtube_id));
-          const selected = fresh.length >= 4 ? fresh : mapped;
-          if (seen.size > 80) seen.clear();
-          for (const t of selected) {
-            if (t.youtube_id) seen.add(t.youtube_id);
-          }
-          setShelfFreshTracks((prev) => ({
-            ...prev,
-            [shelfId]: selected
-          }));
-          return;
-        }
-      }
-    } catch {
-      // Fallback below
-    }
+    const offset = (nextSeed * 6) % Math.max(1, pool.length);
+    const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
+    const selected = rotated.slice(0, 10);
 
-    // Dynamic catalog fallback: draw fresh songs from curated albums matching the shelf theme
-    const albumTracks = CURATED_ALBUMS.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
-    const shuffled = [...albumTracks].sort(() => Math.random() - 0.5).slice(0, 10);
-    if (shuffled.length > 0) {
-      setShelfFreshTracks((prev) => ({
-        ...prev,
-        [shelfId]: shuffled
-      }));
-    }
+    setShelfFreshTracks((prev) => ({
+      ...prev,
+      [shelfId]: selected
+    }));
   }
 
   function toggleExpand(shelfId: string) {
