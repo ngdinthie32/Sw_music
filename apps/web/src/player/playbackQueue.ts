@@ -4,7 +4,7 @@ import {isInAppTrack, youtubeTrackLink, OFFICIAL_YOUTUBE_ID_MAP, resolveOfficial
 
 export type QueueTrack = Track & Partial<Pick<LocalTrack, 'localFile' | 'lyricLines' | 'analyticsTrackId'>>;
 export type QueueEntry = {id: string; track: QueueTrack; context: PlaybackContext; manual: boolean};
-export type PlaybackQueue = {entries: QueueEntry[]; currentId?: string};
+export type PlaybackQueue = {entries: QueueEntry[]; currentId?: string; shuffleOrder?: readonly string[]};
 
 export const LEGACY_YOUTUBE_ID_MAP = OFFICIAL_YOUTUBE_ID_MAP;
 
@@ -49,6 +49,19 @@ export function selectQueue(queue: PlaybackQueue, track: QueueTrack, context: Pl
   }));
   const currentId = entries[index].id;
   entries.splice(index + 1, 0, ...upcomingEntries(queue).filter((entry) => entry.manual));
+  if (queue.shuffleOrder !== undefined) {
+    const automatic = entries.slice(index + 1).filter((entry) => !entry.manual);
+    const shuffleOrder = automatic.map(({id}) => id);
+    for (let i = automatic.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [automatic[i], automatic[j]] = [automatic[j], automatic[i]];
+    }
+    let autoIdx = 0;
+    for (let i = index + 1; i < entries.length; i++) {
+      if (!entries[i].manual) entries[i] = automatic[autoIdx++];
+    }
+    return {entries, currentId, shuffleOrder};
+  }
   return {entries, currentId};
 }
 
@@ -90,5 +103,10 @@ export function deleteFromQueue(queue: PlaybackQueue, trackId: string): Playback
   const current = queue.entries[currentIndex(queue)];
   const entries = (current?.track.id === trackId ? upcomingEntries(queue) : queue.entries)
     .filter((entry) => entry.track.id !== trackId);
-  return {entries, currentId: current?.track.id === trackId ? undefined : queue.currentId};
+  const currentId = current?.track.id === trackId ? undefined : queue.currentId;
+  if (queue.shuffleOrder !== undefined) {
+    const remainingIds = new Set(entries.map((entry) => entry.id));
+    return {entries, currentId, shuffleOrder: queue.shuffleOrder.filter((id) => remainingIds.has(id))};
+  }
+  return {entries, currentId};
 }

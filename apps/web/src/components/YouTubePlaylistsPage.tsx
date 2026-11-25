@@ -1,118 +1,38 @@
 // apps/web/src/components/YouTubePlaylistsPage.tsx
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, ListMusic, Play, Plus, Trash2 } from 'lucide-react';
-import { Link } from 'react-router-dom';
 import type { Track } from '@swmusic/contracts';
 import { youtubeWatchUrl, type YouTubeVideo } from '../player/trackSources';
+import {
+  PERSONAL_PLAYLIST_SELECTION_KEY,
+  addTrackToPersonalPlaylist,
+  createPersonalPlaylist,
+  readPersonalPlaylists,
+  savePersonalPlaylists,
+  subscribePersonalPlaylists,
+  type PlaylistVideoItem,
+  type UserPlaylist,
+} from '../player/personalPlaylists';
 import './youtube-playlists.css';
 
-export interface PlaylistVideoItem {
-  id: string;
-  label?: string;
-  title?: string;
-  artist?: string;
-  artwork_url?: string;
-  provider?: string;
-  youtube_id?: string;
-  duration_ms?: number;
-}
+export type { PlaylistVideoItem, UserPlaylist };
 
-export interface UserPlaylist {
-  id: string;
-  name: string;
-  videos: PlaylistVideoItem[];
-}
-
-const storageKey = 'swmusic.youtube-playlists.v1';
-const selectionKey = 'swmusic.youtube-playlists.selection';
-
-export function readPlaylists(): UserPlaylist[] {
-  if (typeof window === 'undefined' || !window.localStorage) return [];
-  try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '[]');
-    if (!Array.isArray(stored)) return [];
-
-    return stored.flatMap((entry: unknown) => {
-      if (typeof entry !== 'object' || !entry) return [];
-      const { id, name, videos } = entry as Partial<UserPlaylist>;
-      if (typeof id !== 'string' || typeof name !== 'string' || !name.trim() || !Array.isArray(videos)) return [];
-
-      const seen = new Set<string>();
-      const validVideos = videos.flatMap((video): PlaylistVideoItem[] => {
-        if (typeof video?.id !== 'string' || !youtubeWatchUrl(video.id) || seen.has(video.id)) return [];
-        seen.add(video.id);
-        return [{
-          id: video.id,
-          label: typeof video.label === 'string' ? video.label : undefined,
-          title: typeof video.title === 'string' ? video.title : (typeof video.label === 'string' ? video.label : undefined),
-          artist: typeof video.artist === 'string' ? video.artist : undefined,
-          artwork_url: typeof video.artwork_url === 'string' ? video.artwork_url : `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`,
-          provider: typeof video.provider === 'string' ? video.provider : 'youtube',
-          youtube_id: typeof video.youtube_id === 'string' ? video.youtube_id : video.id,
-          duration_ms: typeof video.duration_ms === 'number' ? video.duration_ms : 210000
-        }];
-      });
-      return [{ id, name, videos: validVideos }];
-    });
-  } catch {
-    return [];
-  }
-}
-
-export function savePlaylists(playlists: UserPlaylist[]): boolean {
-  if (typeof window === 'undefined' || !window.localStorage) return false;
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(playlists));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+export const readPlaylists = readPersonalPlaylists;
+export const savePlaylists = savePersonalPlaylists;
+export const createUserPlaylist = createPersonalPlaylist;
 export function addTrackToUserPlaylist(playlistId: string, track: Track): boolean {
-  const current = readPlaylists();
-  const target = current.find((p) => p.id === playlistId);
-  if (!target) return false;
-  const ytId = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : track.id);
-  if (!ytId || target.videos.some((v) => v.id === ytId)) return false;
-
-  target.videos.push({
-    id: ytId,
-    label: track.title,
-    title: track.title,
-    artist: track.artist,
-    artwork_url: track.artwork_url || `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-    provider: track.provider || 'youtube',
-    youtube_id: ytId,
-    duration_ms: track.duration_ms || 210000
-  });
-
-  return savePlaylists(current);
+  return addTrackToPersonalPlaylist(playlistId, track).ok;
 }
 
-export function createUserPlaylist(name: string): UserPlaylist | null {
-  const trimmed = name.trim();
-  if (!trimmed) return null;
-  const current = readPlaylists();
-  const newPl: UserPlaylist = {
-    id: `pl_${Date.now()}`,
-    name: trimmed,
-    videos: []
-  };
-  current.push(newPl);
-  if (savePlaylists(current)) {
-    return newPl;
-  }
-  return null;
-}
+const selectionKey = PERSONAL_PLAYLIST_SELECTION_KEY;
 
 export interface YouTubePlaylistsPageProps {
-  onPlayTracks?: (tracks: Track[], playlistName: string, startIndex?: number) => void;
-  onPlayYouTubeVideo?: (video: YouTubeVideo, queue: YouTubeVideo[], queueName: string) => void;
+  onPlayTracks?: (tracks: Track[], playlistName: string, startIndex?: number, replaceQueue?: boolean) => void;
+  onPlayYouTubeVideo?: (video: YouTubeVideo, queue: YouTubeVideo[], queueName: string, replaceQueue?: boolean) => void;
 }
 
 export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTubePlaylistsPageProps = {}) {
-  const [playlists, setPlaylists] = useState<UserPlaylist[]>(readPlaylists);
+  const [playlists, setPlaylists] = useState<UserPlaylist[]>(readPersonalPlaylists);
   const [selectedId, setSelectedId] = useState(() => {
     try { return window.sessionStorage.getItem(selectionKey) ?? ''; } catch { return ''; }
   });
@@ -124,26 +44,18 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
   const [notice, setNotice] = useState('');
   const playlist = playlists.find(({ id }) => id === selectedId) ?? playlists[0];
 
-  useEffect(() => {
-    const refresh = (event: StorageEvent) => {
-      if (event.key === storageKey || event.key === null) setPlaylists(readPlaylists());
-    };
-    window.addEventListener('storage', refresh);
-    return () => window.removeEventListener('storage', refresh);
-  }, []);
+  useEffect(() => subscribePersonalPlaylists(setPlaylists), []);
 
   function save(update: (current: UserPlaylist[]) => UserPlaylist[]): boolean {
     setError('');
     setNotice('');
-    try {
-      const next = update(readPlaylists());
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
+    const next = update(readPersonalPlaylists());
+    if (savePersonalPlaylists(next)) {
       setPlaylists(next);
       return true;
-    } catch {
-      setError('Không lưu được danh sách phát trong trình duyệt này.');
-      return false;
     }
+    setError('Không lưu được danh sách phát trong trình duyệt này.');
+    return false;
   }
 
   function select(id: string) {
@@ -197,33 +109,54 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
   }
 
   function playlistToTracks(p: UserPlaylist): Track[] {
-    return p.videos.map((v) => ({
-      id: `yt-${v.id}`,
-      title: v.title || v.label || 'Bài hát',
-      artist: v.artist || 'YouTube',
-      album: p.name,
-      artwork_url: v.artwork_url || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
-      provider: 'youtube',
-      youtube_id: v.id,
-      source_url: `https://www.youtube.com/watch?v=${v.id}`,
-      streamable: true,
-      analytics_allowed: false,
-      duration_ms: v.duration_ms || 210000
-    }));
+    return p.videos.map((v) => {
+      if (v.provider && v.provider !== 'youtube' && v.stream_url) {
+        return {
+          id: v.id,
+          title: v.title || v.label || 'Bài hát',
+          artist: v.artist || 'SW Music',
+          album: p.name,
+          artwork_url: v.artwork_url ?? null,
+          provider: v.provider as Track['provider'],
+          source_url: v.source_url ?? '',
+          stream_url: v.stream_url,
+          streamable: true,
+          license_type: v.license_type,
+          license_url: v.license_url,
+          attribution_text: v.attribution_text,
+          analytics_allowed: v.analytics_allowed === true,
+          duration_ms: v.duration_ms || 210000,
+        };
+      }
+      return {
+        id: `yt-${v.id}`,
+        title: v.title || v.label || 'Bài hát',
+        artist: v.artist || 'YouTube',
+        album: p.name,
+        artwork_url: v.artwork_url || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+        provider: 'youtube',
+        youtube_id: v.id,
+        source_url: `https://www.youtube.com/watch?v=${v.id}`,
+        streamable: true,
+        analytics_allowed: false,
+        duration_ms: v.duration_ms || 210000,
+      };
+    });
   }
 
-  function playAll(startIndex = 0) {
+  function playAll(startIndex = 0, replaceQueue = true) {
     if (!playlist || playlist.videos.length === 0) return;
     const tracks = playlistToTracks(playlist);
     if (onPlayTracks) {
-      onPlayTracks(tracks, playlist.name, startIndex);
+      onPlayTracks(tracks, playlist.name, startIndex, replaceQueue);
     } else if (onPlayYouTubeVideo) {
       const videos: YouTubeVideo[] = playlist.videos.map((v) => ({
         id: v.id,
         title: v.title || v.label || 'Bài hát',
-        artist: v.artist || 'YouTube'
+        artist: v.artist || 'YouTube',
+        artwork_url: v.artwork_url,
       }));
-      onPlayYouTubeVideo(videos[startIndex] || videos[0], videos, playlist.name);
+      onPlayYouTubeVideo(videos[startIndex] || videos[0], videos, playlist.name, replaceQueue);
     }
   }
 
@@ -233,35 +166,51 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
         <div className="personal-playlists-header-row">
           <div>
             <h1 id="personal-playlists-title">Danh sách đã lưu</h1>
-            <p>Các liên kết đã lưu trước đây vẫn có thể mở tại nguồn. <Link to="/library">Mở Thư viện audio</Link></p>
+            <p>Tạo và phát các danh sách nhạc yêu thích trực tiếp trong SW Music.</p>
           </div>
-          <button
-            type="button"
-            className="btn-primary personal-playlists-new-btn"
-            onClick={() => { setIsCreating(true); setError(''); setNotice(''); }}
-          >
-            <Plus size={16} strokeWidth={2.2} />
-            <span>Tạo danh sách mới</span>
-          </button>
+          {playlists.length > 0 && (
+            <button
+              type="button"
+              className="btn-primary personal-playlists-new-btn"
+              onClick={() => { setIsCreating(true); setError(''); setNotice(''); }}
+            >
+              <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>Tạo danh sách mới</span>
+            </button>
+          )}
         </div>
 
         {isCreating && (
-          <form className="personal-playlist-create-form" onSubmit={handleCreatePlaylist}>
-            <input
-              id="new-playlist-input"
-              type="text"
-              placeholder="Tên danh sách mới..."
-              value={newPlaylistName}
-              maxLength={80}
-              autoFocus
-              onChange={(e) => setNewPlaylistName(e.currentTarget.value)}
-            />
-            <button type="submit" className="btn-primary">Tạo</button>
-            <button type="button" className="btn-ghost" onClick={() => { setIsCreating(false); setNewPlaylistName(''); }}>Hủy</button>
-          </form>
+          <CreatePlaylistDialog
+            value={newPlaylistName}
+            onChange={setNewPlaylistName}
+            onSubmit={handleCreatePlaylist}
+            onClose={() => { setIsCreating(false); setNewPlaylistName(''); }}
+          />
         )}
       </header>
 
+      {playlists.length === 0 ? (
+        <div className="personal-playlists-empty-wrap">
+          {error && <p role="alert" className="personal-playlists-error">{error}</p>}
+          {notice && <p role="status" className="personal-playlists-notice">{notice}</p>}
+          <div className="personal-playlists-empty">
+            <span className="personal-playlists-empty-icon" aria-hidden="true">
+              <ListMusic size={36} strokeWidth={1.6} />
+            </span>
+            <h2>Chưa có danh sách nhạc nào</h2>
+            <p>Tạo danh sách phát đầu tiên để lưu và nghe lại các bài hát yêu thích ngay trong ứng dụng.</p>
+            <button
+              type="button"
+              className="btn-primary personal-playlists-new-btn"
+              onClick={() => { setIsCreating(true); setError(''); setNotice(''); }}
+            >
+              <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>Tạo danh sách mới</span>
+            </button>
+          </div>
+        </div>
+      ) : (
       <div className="personal-playlists-layout">
         <aside className="personal-playlists-list" aria-label="Danh sách của bạn">
           <ul>
@@ -278,19 +227,19 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
         <div className="personal-playlists-detail">
           {error && <p role="alert" className="personal-playlists-error">{error}</p>}
           {notice && <p role="status" className="personal-playlists-notice">{notice}</p>}
-          {playlist ? (
+          {playlist && (
             <section aria-labelledby="personal-playlist-title">
               <header className="personal-playlist-heading">
                 <div>
                   <h2 id="personal-playlist-title">{playlist.name}</h2>
-                  <p>{playlist.videos.length} liên kết</p>
+                  <p>{playlist.videos.length} bài hát</p>
                 </div>
                 <div className="personal-playlist-header-actions">
                   {playlist.videos.length > 0 && (
                     <button
                       type="button"
                       className="btn-primary personal-playlist-play-btn"
-                      onClick={() => playAll(0)}
+                      onClick={() => playAll(0, true)}
                     >
                       <Play size={16} fill="currentColor" />
                       <span>Phát tất cả</span>
@@ -355,18 +304,20 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
                           type="button"
                           className="btn-icon personal-playlist-item-play"
                           aria-label={`Phát bài ${index + 1}`}
-                          onClick={() => playAll(index)}
+                          onClick={() => playAll(index, false)}
                         >
                           <Play size={16} fill="currentColor" />
                         </button>
-                        <a
-                          href={youtubeWatchUrl(video.id) ?? undefined}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={`Mở liên kết ${index + 1} trên YouTube, mở thẻ mới`}
-                        >
-                          <ArrowUpRight size={17} aria-hidden="true" />
-                        </a>
+                        {youtubeWatchUrl(video.id) && (
+                          <a
+                            href={youtubeWatchUrl(video.id) ?? undefined}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            aria-label={`Mở liên kết ${index + 1} trên YouTube, mở thẻ mới`}
+                          >
+                            <ArrowUpRight size={17} aria-hidden="true" />
+                          </a>
+                        )}
                         <button
                           type="button"
                           disabled={index === 0}
@@ -398,14 +349,70 @@ export function YouTubePlaylistsPage({ onPlayTracks, onPlayYouTubeVideo }: YouTu
                   ))}
                 </ol>
               ) : (
-                <p>Danh sách này chưa có liên kết.</p>
+                <p>Danh sách này chưa có bài hát nào.</p>
               )}
             </section>
-          ) : (
-            <p>Bạn chưa có danh sách liên kết đã lưu.</p>
           )}
         </div>
       </div>
+      )}
     </section>
+  );
+}
+
+function CreatePlaylistDialog({
+  value,
+  onChange,
+  onSubmit,
+  onClose,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onClose: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal?.();
+    return () => {
+      if (dialog.open) dialog.close?.();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="playlist-create-dialog"
+      aria-labelledby="create-playlist-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section className="playlist-create-card">
+        <h3 id="create-playlist-title">Tạo danh sách mới</h3>
+        <form className="personal-playlist-create-form" onSubmit={onSubmit}>
+          <input
+            id="new-playlist-input"
+            type="text"
+            placeholder="Tên danh sách mới..."
+            value={value}
+            maxLength={80}
+            autoFocus
+            onChange={(e) => onChange(e.currentTarget.value)}
+          />
+          <div className="personal-playlist-create-actions">
+            <button type="button" className="btn-ghost" onClick={onClose}>Hủy</button>
+            <button type="submit" className="btn-primary">Tạo</button>
+          </div>
+        </form>
+      </section>
+    </dialog>
   );
 }

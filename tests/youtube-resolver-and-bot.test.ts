@@ -26,7 +26,7 @@ describe('External YouTube metadata API', () => {
       return {ok: false} as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
 
     // Standard watch URL
     const res1 = await app.inject({
@@ -77,7 +77,7 @@ describe('External YouTube metadata API', () => {
 
   it('handles invalid or non-existent YouTube URLs gracefully', async () => {
     const mockFetcher = async () => ({ok: false} as unknown as Response);
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
 
     // Missing param
     const resEmpty = await app.inject({
@@ -156,7 +156,7 @@ describe('External YouTube metadata API', () => {
       return { ok: false } as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
     try {
       const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=Sơn%20Tùng' });
       expect(res.statusCode).toBe(200);
@@ -253,7 +253,7 @@ describe('External YouTube metadata API', () => {
       } as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
     try {
       const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=c%E1%BB%9D%20ng%C6%B0%E1%BB%9Di&fallback=true' });
       expect(res.statusCode).toBe(200);
@@ -398,5 +398,118 @@ describe('External YouTube tracks', () => {
     const queued = appendQueue(initialQueue, validTrack, context);
     expect(queued.entries).toHaveLength(1);
     expect(queued.entries[0].track.id).toBe(validTrack.id);
+  });
+
+  it('extracts up to 24 songs and music albums from playlistRenderer and lockupViewModel without double-encoded sp', async () => {
+    const originalKey = process.env.YOUTUBE_DATA_API_KEY;
+    delete process.env.YOUTUBE_DATA_API_KEY;
+    const requestedUrls: string[] = [];
+
+    const mockVideos = Array.from({ length: 26 }, (_, idx) => ({
+      videoRenderer: {
+        videoId: `Vid${String(idx).padStart(8, '0')}`,
+        title: { runs: [{ text: `Đã Đời Track ${idx + 1}` }] },
+        ownerText: { runs: [{ text: 'Artist Test Official' }] },
+        lengthText: { simpleText: '3:30' }
+      }
+    }));
+
+    const mockInitialData = {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      ...mockVideos,
+                      {
+                        playlistRenderer: {
+                          playlistId: 'OLAK5uy_DADOI123456',
+                          title: { simpleText: 'DADOI' },
+                          shortBylineText: { runs: [{ text: 'Artist Test - Topic' }] },
+                          videoCount: '10',
+                          thumbnails: [{ thumbnails: [{ url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg' }] }]
+                        }
+                      },
+                      {
+                        lockupViewModel: {
+                          contentId: 'PL_MusicAlbumLockup99',
+                          contentType: 'LOCKUP_CONTENT_TYPE_ALBUM',
+                          metadata: {
+                            lockupMetadataViewModel: {
+                              title: { content: 'YÊN EP' },
+                              metadata: {
+                                contentMetadataViewModel: {
+                                  metadataRows: [
+                                    { metadataParts: [{ text: { content: 'Album' } }, { text: { content: 'Hoàng Dũng' } }, { text: { content: '4 videos' } }] }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          contentImage: {
+                            collectionThumbnailViewModel: {
+                              primaryThumbnail: {
+                                thumbnailViewModel: {
+                                  image: { sources: [{ url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg' }] }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    };
+
+    const mockFetcher = async (url: string | URL | Request) => {
+      requestedUrls.push(url.toString());
+      return {
+        ok: true,
+        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`
+      } as unknown as Response;
+    };
+
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
+    try {
+      const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi&fallback=true' });
+      expect(res.statusCode).toBe(200);
+      expect(requestedUrls[0]).toContain('search_query=dadoi');
+      expect(requestedUrls[0]).not.toContain('EgIQAQ%253D%253D');
+
+      const data = res.json();
+      expect(data.ok).toBe(true);
+      expect(data.items.length).toBe(24);
+      expect(data.albums).toEqual([
+        {
+          id: 'OLAK5uy_DADOI123456',
+          title: 'DADOI',
+          artist: 'Artist Test',
+          artwork_url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg',
+          track_count: 10,
+          source_url: 'https://www.youtube.com/playlist?list=OLAK5uy_DADOI123456'
+        },
+        {
+          id: 'PL_MusicAlbumLockup99',
+          title: 'YÊN EP',
+          artist: 'Hoàng Dũng',
+          artwork_url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg',
+          track_count: 4,
+          source_url: 'https://www.youtube.com/playlist?list=PL_MusicAlbumLockup99'
+        }
+      ]);
+    } finally {
+      if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      else delete process.env.YOUTUBE_DATA_API_KEY;
+      await app.close();
+    }
   });
 });

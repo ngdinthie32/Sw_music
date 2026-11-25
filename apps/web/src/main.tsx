@@ -5,7 +5,6 @@ import App from './App';
 
 import './tokens.css';
 import './styles.css';
-import './visual.css';
 import './queue.css';
 import './search.css';
 

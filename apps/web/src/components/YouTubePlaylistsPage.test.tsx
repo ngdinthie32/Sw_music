@@ -119,3 +119,11 @@ it('supports creating a new playlist, reordering, and triggers in-app playback',
   expect(container.querySelector('h2')?.textContent).toBe('Indie Sáng Sớm');
   expect(window.localStorage.getItem('swmusic.youtube-playlists.v1')).toContain('Indie Sáng Sớm');
 });
+
+it('renders centered empty state without sidebar divider when there are no playlists', () => {
+  act(() => root.render(<MemoryRouter><YouTubePlaylistsPage /></MemoryRouter>));
+  expect(container.textContent).toContain('Tạo và phát các danh sách nhạc yêu thích trực tiếp trong SW Music.');
+  expect(container.querySelector('.personal-playlists-list')).toBeNull();
+  expect(container.querySelector('.personal-playlists-empty')).not.toBeNull();
+  expect(container.querySelector('.personal-playlists-empty .personal-playlists-new-btn')?.textContent).toContain('Tạo danh sách mới');
+});

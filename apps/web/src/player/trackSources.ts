@@ -7,11 +7,15 @@ import {
   type Track,
 } from '@swmusic/contracts';
 export { OFFICIAL_YOUTUBE_ID_MAP, resolveOfficialYouTubeId };
-export type YouTubeVideo = {id: string; title: string; artist?: string; customTitle?: boolean; artwork_url?: string | null; duration_ms?: number};
+export type YouTubeVideo = {id: string; title: string; artist?: string; customTitle?: boolean; artwork_url?: string | null; duration_ms?: number; manual?: boolean};
 export type YouTubeSelection = YouTubeVideo & {
   playlist?: {id: string; watchUrl: string; startIndex?: number};
   queue?: YouTubeVideo[];
   queueName?: string;
+  replaceQueue?: boolean;
+  playRequestId?: number;
+  deferAutoplay?: boolean;
+  collectionIds?: string[];
 };
 
 export function extractYouTubeId(value: string): string | null {

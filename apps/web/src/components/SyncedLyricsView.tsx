@@ -15,9 +15,10 @@ interface SyncedLyricsViewProps {
   track: (Track & {localFile?: File; lyricLines?: LyricLine[]}) | null;
   position: number;
   duration?: number;
+  onSeek?: (seconds: number) => void;
 }
 
-export function SyncedLyricsView({track, position, duration = 0}: SyncedLyricsViewProps) {
+export function SyncedLyricsView({track, position, duration = 0, onSeek}: SyncedLyricsViewProps) {
   const activeLineRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrollingRef = useRef(false);
@@ -105,6 +106,10 @@ export function SyncedLyricsView({track, position, duration = 0}: SyncedLyricsVi
 
   const handleSeek = (time: number) => {
     // Seeking does not implicitly resume playback or manual lyric following.
+    if (onSeek) {
+      onSeek(time);
+      return;
+    }
     player.seek(time);
   };
 

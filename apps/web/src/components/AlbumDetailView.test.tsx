@@ -85,8 +85,8 @@ afterEach(() => {
 });
 
 describe('AlbumDetailView', () => {
-  it('keeps legacy YouTube tracks as external source links', () => {
-    const onPlayTrack = vi.fn();
+  it('plays YouTube album tracks directly in-app instead of forcing external links', () => {
+    const onPlayQueue = vi.fn();
     const onAddToQueue = vi.fn();
     const externalAlbum = {
       ...mockAlbumData,
@@ -97,16 +97,30 @@ describe('AlbumDetailView', () => {
     };
     act(() => {
       root.render(createElement(MemoryRouter, null, createElement(AlbumDetailView, {
-        initialData: externalAlbum, onPlayTrack, onAddToQueue
+        initialData: externalAlbum, onPlayQueue, onAddToQueue
       })));
     });
-    expect(host.querySelector('.btn-hero-play')).toBeNull();
-    expect(host.querySelector('.track-action-btn')).toBeNull();
-    expect(host.querySelector('a[href="/library"]')).toBeTruthy();
-    expect([...host.querySelectorAll<HTMLAnchorElement>('.album-track-info > a')].map(link => link.href)).toEqual([
-      'https://www.youtube.com/watch?v=zoEtcR5EW08', 'https://www.youtube.com/watch?v=X5KvHXWPYm4'
-    ]);
-    expect(onPlayTrack).not.toHaveBeenCalled();
+    const heroPlay = host.querySelector<HTMLButtonElement>('.btn-hero-play');
+    expect(heroPlay).not.toBeNull();
+    expect(host.querySelectorAll('.track-action-btn')).toHaveLength(2);
+    expect(host.querySelectorAll('.album-track-info > a')).toHaveLength(0);
+    const trackButtons = host.querySelectorAll<HTMLButtonElement>('.album-track-info > button');
+    expect(trackButtons).toHaveLength(2);
+    expect(trackButtons[0].dataset.trackId).toBe('yt-zoEtcR5EW08');
+    expect(trackButtons[1].dataset.trackId).toBe('yt-X5KvHXWPYm4');
+
+    act(() => {
+      heroPlay!.click();
+    });
+    expect(onPlayQueue).toHaveBeenCalledTimes(1);
+    expect(onPlayQueue.mock.calls[0][3]).toBe(true);
+
+    act(() => {
+      trackButtons[1].click();
+    });
+    expect(onPlayQueue).toHaveBeenCalledTimes(2);
+    expect(onPlayQueue.mock.calls[1][0].id).toBe('yt-X5KvHXWPYm4');
+    expect(onPlayQueue.mock.calls[1][3]).toBe(false);
   });
 
   it('renders album and tracks while omitting unverified seeded popularity metrics', () => {

@@ -1,99 +1,49 @@
-.personal-playlists {
-  max-width: 1250px;
-  margin-inline: auto;
-}
-
+.personal-playlists { max-width: 1250px; margin-inline: auto; }
 .personal-playlists-header { margin-bottom: 24px; }
+.personal-playlists-header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; }
 .personal-playlists-header h1 { margin: 0; font-size: clamp(1.55rem, 3vw, 2.25rem); line-height: 1.15; }
-.personal-playlists-header p, .personal-playlist-heading p { margin: 6px 0 0; color: var(--text-muted); }
-
+.personal-playlists-header p, .personal-playlist-heading p { margin: 6px 0 0; color: var(--text-secondary); }
+.personal-playlists-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; max-width: 440px; margin: 44px auto; padding: 40px 24px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); }
+.personal-playlists-empty-icon { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; background: rgba(255, 255, 255, 0.05); color: var(--accent); margin-bottom: 4px; }
+.personal-playlists-empty h2 { margin: 0; font-size: 18px; }
+.personal-playlists-empty p { margin: 0 0 8px; font-size: 13.5px; color: var(--text-secondary); }
+.personal-playlist-header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .personal-playlists-layout { display: grid; grid-template-columns: minmax(215px, 265px) minmax(0, 1fr); gap: clamp(18px, 3vw, 36px); }
-.personal-playlists-list { min-width: 0; border-inline-end: 1px solid var(--line); padding-inline-end: 16px; }
-.personal-playlists label { display: block; margin-bottom: 6px; font-size: .875rem; font-weight: 600; color: var(--text-muted); }
-.personal-playlists input {
-  min-width: 0;
-  min-height: 44px;
-  width: 100%;
-  padding: 8px 10px;
-  background: var(--surface-recessed);
-  color: var(--text);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-}
+.personal-playlists-list { min-width: 0; border-inline-end: 1px solid var(--border-subtle); padding-inline-end: 16px; }
+.personal-playlists label { display: block; margin-bottom: 6px; font-size: .875rem; font-weight: 600; color: var(--text-secondary); }
+.personal-playlists input { min-width: 0; min-height: 44px; width: 100%; padding: 8px 12px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
 .personal-playlists button { min-height: 44px; }
-.personal-playlists-field-row { display: flex; flex-wrap: nowrap; gap: 7px; }
+.personal-playlists-field-row { display: flex; gap: 7px; }
 .personal-playlists-field-row > button { flex: none; }
-.personal-playlists-list ul { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
-.personal-playlists-list li button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: start;
-  padding: 8px 10px;
-  background: transparent;
-  border-color: transparent;
-}
-.personal-playlists-list li button[aria-current] { background: var(--panel); color: var(--accent-hover); }
+.personal-playlists-list ul { margin-top: 16px; display: grid; gap: 4px; }
+.personal-playlists-list li button { width: 100%; justify-content: flex-start; text-align: start; padding: 8px 10px; border-radius: var(--radius-sm); }
+.personal-playlists-list li button[aria-current] { background: rgba(255, 255, 255, 0.08); }
 .personal-playlists-list li button > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.personal-playlists-list small, .personal-playlist-source small { color: var(--text-muted); }
+.personal-playlists-list small, .personal-playlist-source small { color: var(--text-secondary); }
 .personal-playlists-list svg { flex: none; }
-
 .personal-playlist-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .personal-playlist-heading > div { flex: 1 1 200px; }
 .personal-playlist-heading h2 { margin: 0; overflow-wrap: anywhere; }
-.personal-playlists-error { margin: 0 0 14px; color: #ff9ba8; }
-.personal-playlists-notice { margin: 0 0 14px; color: var(--text-muted); }
-
+.personal-playlists-error { margin: 0 0 14px; color: var(--error); }
+.personal-playlists-notice { margin: 0 0 14px; color: var(--text-secondary); }
 .personal-playlist-edit, .personal-playlist-confirm { margin-block: 16px; }
 .personal-playlist-edit .personal-playlists-field-row { max-width: 480px; }
-.personal-playlist-confirm { padding: 10px 12px; background: var(--panel); border-radius: var(--radius-sm); }
+.personal-playlist-confirm { padding: 12px; background: var(--surface); border-radius: var(--radius-sm); }
 .personal-playlist-confirm p { margin: 0 0 8px; }
 .personal-playlist-confirm button + button { margin-inline-start: 6px; }
-
-.personal-playlist-videos { margin: 20px 0 0; padding: 0; list-style: none; }
-.personal-playlist-videos li {
-  display: grid;
-  grid-template-columns: 20px 54px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 5px;
-  min-height: 56px;
-  border-block-start: 1px solid var(--line);
-}
+.personal-playlist-videos { margin-top: 20px; }
+.personal-playlist-videos li { display: grid; grid-template-columns: 20px 54px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 56px; border-top: 1px solid var(--border-subtle); }
 .personal-playlist-position { color: var(--text-muted); text-align: center; font-variant-numeric: tabular-nums; }
-.personal-playlist-art {
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 11;
-  background: var(--panel);
-  color: var(--text-muted);
-  border-radius: var(--radius-sm);
-}
-.personal-playlist-source {
-  display: grid;
-  min-width: 0;
-  gap: 1px;
-  padding-inline: 5px;
-}
+.personal-playlist-art { display: grid; place-items: center; aspect-ratio: 16 / 11; background: var(--surface-elevated); color: var(--text-secondary); border-radius: var(--radius-sm); overflow: hidden; }
+.personal-playlist-art img { width: 100%; height: 100%; object-fit: cover; }
+.personal-playlist-source { display: grid; min-width: 0; gap: 1px; padding-inline: 5px; }
 .personal-playlist-source strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .personal-playlist-video-actions { display: flex; align-items: center; }
-.personal-playlist-video-actions :is(a, button) {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  min-height: 44px;
-  padding: 0;
-  color: var(--text-muted);
-  background: transparent;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-}
-.personal-playlist-video-actions :is(a, button:enabled):hover { color: var(--text); background: var(--panel-hover); }
-
-@media (max-width: 960px) {
-  .personal-playlists-layout { grid-template-columns: minmax(0, 1fr); }
-  .personal-playlists-list { padding: 0 0 12px; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-}
-
-@media (max-width: 600px) {
-  .personal-playlist-videos li { grid-template-columns: 15px 42px minmax(0, 1fr) auto; gap: 2px; }
-  .personal-playlist-video-actions :is(a, button) { width: 31px; }
-}
+.personal-playlist-video-actions :is(a, button) { display: grid; place-items: center; width: 38px; min-height: 44px; color: var(--text-secondary); border-radius: var(--radius-sm); }
+.personal-playlist-video-actions :is(a, button:enabled):hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.08); }
+@media (max-width: 960px) { .personal-playlists-layout { grid-template-columns: minmax(0, 1fr); } .personal-playlists-list { padding: 0 0 12px; border-inline-end: 0; border-bottom: 1px solid var(--border-subtle); } }
+@media (max-width: 600px) { .personal-playlist-videos li { grid-template-columns: 15px 42px minmax(0, 1fr) auto; gap: 2px; } .personal-playlist-video-actions :is(a, button) { width: 31px; } }
+.playlist-create-card { position: relative; display: grid; gap: 16px; padding: 24px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-glass-strong); backdrop-filter: blur(22px); box-shadow: var(--shadow-lg); }
+.playlist-create-card h3 { margin: 0; font-size: 18px; }
+.personal-playlist-create-form { display: grid; gap: 14px; }
+.personal-playlist-create-actions { display: flex; justify-content: flex-end; gap: 8px; }

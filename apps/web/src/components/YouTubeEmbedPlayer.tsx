@@ -7,7 +7,14 @@ import {
   type YouTubeSelection,
   type YouTubeVideo,
 } from '../player/trackSources';
-import { nextYouTubeSongs } from '../player/youtubeAutoplay';
+import {
+  appendSeenHistory,
+  fillSlidingWindowQueue,
+  transitionYouTubeQueue,
+  MAX_HISTORY,
+  MAX_SEEN_HISTORY,
+  TARGET_UPCOMING,
+} from '../player/youtubeAutoplay';
 import './youtube-player.css';
 
 type Player = {
@@ -24,6 +31,7 @@ type Player = {
   getDuration(): number;
   getVolume(): number;
   isMuted(): boolean;
+  mute(): void;
   unMute(): void;
   playVideoAt(index: number): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
@@ -123,10 +131,11 @@ export type YouTubeControls = {
   next: () => void;
   previous: () => void;
   seek: (position: number) => void;
+  replay?: () => void;
   volume: (volume: number) => void;
   pause: () => void;
-  playAt: (index: number) => void;
-  syncQueue?: (videos: YouTubeVideo[]) => void;
+  playAt: (index: number, opts?: { skipPlaybackCall?: boolean }) => void;
+  syncQueue?: (videos: YouTubeVideo[], opts?: { skipRefill?: boolean }) => void;
   cancelSkip: () => void;
 };
 
@@ -142,7 +151,11 @@ export function YouTubeEmbedPlayer({
   hidden = false,
   onHideVideo,
   continuous: externalContinuous = true,
+  repeat = 'off',
   onEnded,
+  volume,
+  seenHistoryRef: externalSeenHistoryRef,
+  unavailableIdsRef: externalUnavailableIdsRef,
 }: {
   selection: YouTubeSelection;
   onClose: () => void;
@@ -155,7 +168,11 @@ export function YouTubeEmbedPlayer({
   hidden?: boolean;
   onHideVideo?: () => void;
   continuous?: boolean;
+  repeat?: 'off' | 'all' | 'one';
   onEnded?: () => void;
+  volume?: number;
+  seenHistoryRef?: { current: string[] };
+  unavailableIdsRef?: { current: Set<string> };
 }) {
   const headingId = useId();
   const frameHost = useRef<HTMLDivElement>(null);
@@ -166,34 +183,93 @@ export function YouTubeEmbedPlayer({
   const [index, setIndex] = useState(0);
   const currentSlotRef = useRef(0);
   const playSeqRef = useRef(0);
+  const initialVolume = typeof volume === 'number' ? volume : (() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const storedMuted = localStorage.getItem('swmusic.muted') === 'true';
+        if (storedMuted) return 0;
+        const storedVol = localStorage.getItem('swmusic.volume');
+        if (storedVol !== null) {
+          const v = parseFloat(storedVol);
+          if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+        }
+      }
+    } catch {}
+    return 1;
+  })();
+  const volumeRef = useRef(initialVolume);
+  const activePlayerRef = useRef<Player | undefined>(undefined);
+
+  useEffect(() => {
+    if (typeof volume === 'number') {
+      volumeRef.current = volume;
+      if (activePlayerRef.current) {
+        if (volume === 0) activePlayerRef.current.mute?.();
+        else {
+          activePlayerRef.current.unMute?.();
+          activePlayerRef.current.setVolume?.(Math.round(volume * 100));
+        }
+      }
+    }
+  }, [volume]);
   const [pageOverride, setPageOverride] = useState<{ index: number; page: number }>();
   const [resolved, setResolved] = useState<Record<string, YouTubeVideo | null>>({});
   const [continuedSongs, setContinuedSongs] = useState<YouTubeVideo[]>([]);
   const [continuous, setContinuous] = useState(externalContinuous);
   const continuousRef = useRef(externalContinuous);
+  const repeatRef = useRef(repeat);
+  const prevRepeatRef = useRef(repeat);
+  repeatRef.current = repeat;
+  const lastSeekAtRef = useRef(0);
+  const lastSeekTargetRef = useRef(0);
+  const lastNavDirectionRef = useRef<'forward' | 'backward' | 'direct'>('direct');
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  const autoplayPoolRef = useRef(autoplayPool);
+  autoplayPoolRef.current = autoplayPool;
+  const refillIfNeededRef = useRef<(() => void) | undefined>(undefined);
+  const trimOnContinuousOffRef = useRef<(() => void) | undefined>(undefined);
+  const syncRepeatRef = useRef<(() => void) | undefined>(undefined);
+  const internalSeenHistoryRef = useRef<string[]>([]);
+  const seenHistoryRef = externalSeenHistoryRef ?? internalSeenHistoryRef;
+  const internalUnavailableIdsRef = useRef<Set<string>>(new Set());
+  const unavailableIdsRef = externalUnavailableIdsRef ?? internalUnavailableIdsRef;
+  const deferAutoplayRef = useRef<boolean>(Boolean(selection.deferAutoplay));
+  const collectionIdsRef = useRef<string[]>(selection.collectionIds ? [...selection.collectionIds] : []);
+  const lastEmittedQueueRef = useRef<YouTubeVideo[]>(selection.queue ? [...selection.queue] : []);
+  const switchSelectionRef = useRef<((nextSelection: YouTubeSelection) => void) | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onPlaybackRef = useRef(onPlayback);
+  onPlaybackRef.current = onPlayback;
 
   useEffect(() => {
+    const prev = continuousRef.current;
     continuousRef.current = externalContinuous;
     setContinuous(externalContinuous);
+    if (externalContinuous && !prev) {
+      refillIfNeededRef.current?.();
+    } else if (!externalContinuous && prev) {
+      trimOnContinuousOffRef.current?.();
+    }
   }, [externalContinuous]);
 
   useEffect(() => {
-    const queueIds = selection.queue?.map((item) => item.id) ?? (selection.id ? [selection.id] : []);
-    setIds(queueIds);
-    const startIdx = queueIds.findIndex((id) => id === selection.id);
-    const initialSlot = startIdx >= 0 ? startIdx : 0;
-    setIndex(initialSlot);
-    currentSlotRef.current = initialSlot;
-    setNotice('');
-    setEmbedBlock(null);
-    setContinuedSongs([]);
-  }, [selection.id, selection.playlist?.id]);
+    if (prevRepeatRef.current === repeat) return;
+    prevRepeatRef.current = repeat;
+    repeatRef.current = repeat;
+    syncRepeatRef.current?.();
+  }, [repeat]);
 
   const watchUrl = selection.playlist?.watchUrl ?? youtubeWatchUrl(selection.id);
   const listed = Boolean(selection.playlist) && !useSeed;
-  const canEnableContinuous = !selection.playlist && Boolean(selection.queue?.length && autoplayPool?.length);
+  const canEnableContinuous = !selection.playlist && Boolean(autoplayPool?.length);
+  const canEnableContinuousRef = useRef(canEnableContinuous);
+  canEnableContinuousRef.current = canEnableContinuous;
+  const hasWatchUrl = Boolean(watchUrl);
+  const listedPlaylistKey = listed ? (selection.playlist?.watchUrl ?? selection.playlist?.id ?? '') : '';
+  const mountKey = `${audioOnly}:${hasWatchUrl}:${listed}:${listedPlaylistKey}:${useSeed}`;
+  const selectionPlayKey = `${selection.id}:${selection.playRequestId ?? ''}:${listedPlaylistKey}:${useSeed}`;
   const supplied = useMemo(() => Object.fromEntries([selection, ...(selection.queue ?? [])].map(video => [video.id, video])), [selection]);
   const displayVideos = useMemo(() => {
     const videos = { ...supplied };
@@ -209,8 +285,12 @@ export function YouTubeEmbedPlayer({
   const visualizerUrl = embedBlock && youtubeWatchUrl(officialVisualizerByVideoId[embedBlock.videoId]);
   const currentVideo = useMemo(() => {
     const activeId = ids[index] ?? selection.id;
+    const normalizedActiveId = resolveOfficialYouTubeId(activeId);
     if (displayVideos[activeId]) {
       return displayVideos[activeId];
+    }
+    if (displayVideos[normalizedActiveId]) {
+      return displayVideos[normalizedActiveId];
     }
     if (activeId === selection.id && selection.title) {
       return selection;
@@ -251,10 +331,12 @@ export function YouTubeEmbedPlayer({
   displayVideosRef.current = displayVideos;
 
   useEffect(() => {
-    if (!watchUrl || !frameHost.current) return;
+    const initSel = selectionRef.current;
+    const initWatchUrl = initSel.playlist?.watchUrl ?? youtubeWatchUrl(initSel.id);
+    if (!initWatchUrl || !frameHost.current) return;
     const host = frameHost.current;
     const frame = document.createElement('iframe');
-    const safeStartId = resolveOfficialYouTubeId(selection.id);
+    const safeStartId = resolveOfficialYouTubeId(initSel.id);
     const url = new URL('https://www.youtube.com/embed/' + (listed ? 'videoseries' : safeStartId));
     const embedOrigin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173';
     const searchParams = new URLSearchParams({
@@ -265,12 +347,12 @@ export function YouTubeEmbedPlayer({
       ...(audioOnly ? { controls: '0', disablekb: '1', fs: '0', iv_load_policy: '3', modestbranding: '1' } : {})
     });
     url.search = searchParams.toString();
-    if (listed && selection.playlist) {
+    if (listed && initSel.playlist) {
       url.searchParams.set('listType', 'playlist');
-      url.searchParams.set('list', selection.playlist.id);
+      url.searchParams.set('list', initSel.playlist.id);
     }
     frame.id = headingId + '-frame';
-    frame.title = selection.title;
+    frame.title = initSel.title;
     frame.src = url.href;
     frame.allow = audioOnly ? 'autoplay; encrypted-media' : 'autoplay; encrypted-media; fullscreen; web-share';
     frame.allowFullscreen = !audioOnly;
@@ -286,79 +368,199 @@ export function YouTubeEmbedPlayer({
     let stopped = false;
     let activePlayer: Player | undefined;
     let ready = false;
+    let pendingPlayOnReady = false;
     let playableArea = audioOnly ? true : false;
     let attemptStart = true;
-    let loadedIds: string[] = selection.queue?.length
-      ? selection.queue.map((item) => item.id)
-      : (selection.id ? [selection.id] : []);
-    const initialSlot = selection.queue?.length && selection.id
-      ? Math.max(0, selection.queue.findIndex((item) => item.id === selection.id || resolveOfficialYouTubeId(item.id) === safeStartId))
+    const initialQueueVideos: YouTubeVideo[] = initSel.queue?.length
+      ? initSel.queue.map((item) => ({ ...item }))
+      : (initSel.id
+          ? [{
+              id: initSel.id,
+              title: initSel.title,
+              artist: initSel.artist,
+              artwork_url: initSel.artwork_url,
+              duration_ms: initSel.duration_ms
+            }]
+          : []);
+    deferAutoplayRef.current = Boolean(initSel.deferAutoplay);
+    collectionIdsRef.current = initSel.collectionIds ? [...initSel.collectionIds] : [];
+    let loadedVideos: YouTubeVideo[] = initialQueueVideos;
+    let loadedIds: string[] = loadedVideos.map((item) => item.id);
+    const initialSlot = loadedIds.length && initSel.id
+      ? Math.max(0, loadedIds.findIndex((id) => id === initSel.id || resolveOfficialYouTubeId(id) === safeStartId))
       : 0;
     currentSlotRef.current = initialSlot;
+    lastEmittedQueueRef.current = loadedVideos;
+    setIds(loadedIds);
+    setIndex(initialSlot);
+    setNotice('');
     let singleVideo = false;
     let aligned = false;
     let poll: number | undefined;
     let observer: IntersectionObserver | undefined;
     let blocked: EmbedBlock | null = null;
     let skipTimer: number | undefined;
-    const attemptedFallbackIds = new Set<string>();
     let consecutiveSkips = 0;
     let lastPlayingSlot = -1;
-    let pendingIds: string[] | undefined;
-    let pendingTimer: number | undefined;
-    let listeningHistory: string[] = [];
     let lastTransitionReason: 'initial' | 'user_action' | 'natural_end' | 'auto_recover' = 'initial';
     let isTransitioning = false;
     let transitionWatchdog: number | undefined;
-    let transitionSeq = 0;
-    let transitionLockUntil = 0;
     let stablePlayTimer: number | undefined;
-    const unavailableIds = new Set<string>();
+    let lastManualLoadAt = 0;
+    let lastManualLoadSeq = 0;
+    lastSeekAtRef.current = 0;
+    lastSeekTargetRef.current = 0;
+    lastNavDirectionRef.current = 'direct';
+    const unavailableIds = unavailableIdsRef.current;
 
-    const beginTransition = () => {
-      isTransitioning = true;
-      transitionLockUntil = Date.now() + 350;
-      return ++transitionSeq;
+    const applyTargetVolume = (target: Player) => {
+      const vol = volumeRef.current;
+      if (vol === 0) target.mute?.();
+      else {
+        target.unMute?.();
+        target.setVolume?.(Math.round(vol * 100));
+      }
     };
 
     const finishTransition = () => {
       isTransitioning = false;
-      transitionLockUntil = 0;
     };
 
-    const mediaSlot = (target: Player) => singleVideo ? 0 : Math.max(0, target.getPlaylistIndex?.() || 0);
-    const canContinue = () => canEnableContinuous && continuousRef.current
-      && Boolean(autoplayPool?.some(({ id }) => !unavailableIds.has(id)));
+    const mediaSlot = (target: Player) => {
+      if (singleVideo) return 0;
+      if (!listed) return currentSlotRef.current;
+      return Math.max(0, target.getPlaylistIndex?.() || 0);
+    };
+    const isContinuousActive = () => canEnableContinuousRef.current && continuousRef.current && repeatRef.current === 'off';
+    const canContinue = () => isContinuousActive()
+      && Boolean(autoplayPoolRef.current?.some(({ id }) => !unavailableIds.has(id) && !unavailableIds.has(resolveOfficialYouTubeId(id))));
 
-    const refillQueue = (target: Player) => {
-      if (pendingIds || (!audioOnly && (!playableArea || document.visibilityState === 'hidden')) || !canContinue() || !autoplayPool) return;
-      const history = [...listeningHistory, ...loadedIds.slice(0, mediaSlot(target) + 1)];
-      const songs = nextYouTubeSongs(autoplayPool, history, unavailableIds, 8);
-      if (songs.length === 0) return;
-      listeningHistory = history.slice(-Math.max(32, autoplayPool.length));
-      lastPlayingSlot = -1;
-      attemptStart = false;
-      pendingIds = songs.map(({ id }) => id);
-      setContinuedSongs(songs);
-      setPageOverride(undefined);
-      target.loadPlaylist(pendingIds, 0, 0);
+    const syncLoadedState = (nextVideos: YouTubeVideo[], nextSlot: number, emitPlayback = false) => {
+      const clampedSlot = nextVideos.length > 0
+        ? Math.max(0, Math.min(nextSlot, nextVideos.length - 1))
+        : 0;
+      const changed = nextVideos.length !== loadedVideos.length
+        || clampedSlot !== currentSlotRef.current
+        || nextVideos.some((v, idx) => v.id !== loadedVideos[idx]?.id || v.manual !== loadedVideos[idx]?.manual);
+      loadedVideos = nextVideos;
+      loadedIds = loadedVideos.map((v) => v.id);
+      currentSlotRef.current = clampedSlot;
+      if (changed) {
+        lastEmittedQueueRef.current = loadedVideos;
+        setIds(loadedIds);
+        setIndex(clampedSlot);
+        setContinuedSongs((prev) => {
+          const prevIds = new Set(prev.map((x) => x.id));
+          const added = loadedVideos.filter((v) => !prevIds.has(v.id));
+          return added.length > 0 ? [...prev, ...added] : prev;
+        });
+      }
+      if (emitPlayback && changed) {
+        const curVideo = loadedVideos[clampedSlot] ?? selectionRef.current;
+        onPlaybackRef.current({
+          video: curVideo,
+          index: clampedSlot,
+          count: loadedVideos.length || (selectionRef.current.id ? 1 : 0),
+          queue: lastEmittedQueueRef.current,
+          canContinue: canContinue(),
+        });
+      }
+      return changed;
+    };
 
-      window.clearTimeout(pendingTimer);
-      pendingTimer = window.setTimeout(() => {
-        if (stopped) return;
-        if (pendingIds) {
-          const returned = target.getPlaylist?.();
-          if (returned && returned.length > 0) {
-            loadedIds = returned.slice();
-          } else if (pendingIds) {
-            loadedIds = pendingIds.slice();
-          }
-          pendingIds = undefined;
-          setIds(loadedIds);
-          sync(target);
-          finishTransition();
+    const ensureUpcomingSongs = (emitPlayback = true) => {
+      if (listed || repeatRef.current !== 'off') return;
+      const pool = autoplayPoolRef.current ?? [];
+      if (deferAutoplayRef.current) {
+        const hasRemainingCollection = loadedVideos.slice(currentSlotRef.current + 1).some((v) => !v.manual);
+        if (hasRemainingCollection) {
+          const trimmed = fillSlidingWindowQueue(
+            loadedVideos,
+            currentSlotRef.current,
+            pool,
+            seenHistoryRef.current,
+            unavailableIds,
+            TARGET_UPCOMING,
+            {
+              continuous: false,
+              repeat: repeatRef.current,
+              maxHistory: MAX_HISTORY,
+              maxSeenHistory: MAX_SEEN_HISTORY,
+            }
+          );
+          seenHistoryRef.current = trimmed.seenHistory;
+          syncLoadedState(trimmed.queue, trimmed.currentSlot, emitPlayback);
+          return;
         }
-      }, 5000);
+        const currentPlayedIds = loadedIds.slice(0, currentSlotRef.current + 1);
+        seenHistoryRef.current = appendSeenHistory(
+          seenHistoryRef.current,
+          [...collectionIdsRef.current, ...currentPlayedIds],
+          MAX_SEEN_HISTORY
+        );
+        deferAutoplayRef.current = false;
+        collectionIdsRef.current = [];
+        const flushed = fillSlidingWindowQueue(
+          loadedVideos,
+          currentSlotRef.current,
+          pool,
+          seenHistoryRef.current,
+          unavailableIds,
+          TARGET_UPCOMING,
+          {
+            continuous: canEnableContinuousRef.current && continuousRef.current,
+            repeat: repeatRef.current,
+            maxHistory: MAX_HISTORY,
+            maxSeenHistory: MAX_SEEN_HISTORY,
+          }
+        );
+        seenHistoryRef.current = flushed.seenHistory;
+        syncLoadedState(flushed.queue, flushed.currentSlot, true);
+        return;
+      }
+      const result = fillSlidingWindowQueue(
+        loadedVideos,
+        currentSlotRef.current,
+        pool,
+        seenHistoryRef.current,
+        unavailableIds,
+        TARGET_UPCOMING,
+        {
+          continuous: canEnableContinuousRef.current && continuousRef.current,
+          repeat: repeatRef.current,
+          maxHistory: MAX_HISTORY,
+          maxSeenHistory: MAX_SEEN_HISTORY,
+        }
+      );
+      seenHistoryRef.current = result.seenHistory;
+      syncLoadedState(result.queue, result.currentSlot, emitPlayback);
+    };
+    refillIfNeededRef.current = () => {
+      const prevQueue = loadedVideos;
+      ensureUpcomingSongs(true);
+      if (loadedVideos === prevQueue) {
+        onPlaybackRef.current({ canContinue: canContinue() });
+      }
+    };
+    syncRepeatRef.current = () => {
+      if (repeatRef.current === 'off') {
+        refillIfNeededRef.current?.();
+      } else {
+        onPlaybackRef.current({ canContinue: canContinue() });
+      }
+    };
+    trimOnContinuousOffRef.current = () => {
+      cancelSkip();
+      if (listed || deferAutoplayRef.current) {
+        onPlaybackRef.current({ canContinue: canContinue() });
+        return;
+      }
+      const slot = currentSlotRef.current;
+      const trimmed = loadedVideos.filter((v, idx) => idx <= slot || v.manual === true);
+      const changed = syncLoadedState(trimmed, slot, true);
+      if (!changed) {
+        onPlaybackRef.current({ canContinue: canContinue() });
+      }
     };
 
     setEmbedBlock(null);
@@ -397,51 +599,53 @@ export function YouTubeEmbedPlayer({
     const sync = (target: Player) => {
       if (stopped) return false;
       const curSel = selectionRef.current;
-      const returned = target.getPlaylist?.();
-      if (pendingIds) {
-        const matchesExact = returned?.length === pendingIds.length && returned.every((id, i) => id === pendingIds?.[i]);
-        if (matchesExact || (returned && returned.length > 0 && returned.length >= pendingIds.length)) {
-          window.clearTimeout(pendingTimer);
-          loadedIds = (returned && returned.length > 0 ? returned : pendingIds).slice();
-          setIds(loadedIds);
-          pendingIds = undefined;
-        } else {
-          return false;
-        }
-      }
+      const returned = listed ? target.getPlaylist?.() : undefined;
       if (listed && returned?.length && (returned.length !== loadedIds.length || returned.some((id, i) => id !== loadedIds[i]))) {
         singleVideo = false;
         loadedIds = returned.slice();
+        loadedVideos = loadedIds.map((id) => displayVideosRef.current[id] ?? displayVideosRef.current[resolveOfficialYouTubeId(id)] ?? { id, title: 'YouTube Audio' });
+        lastEmittedQueueRef.current = loadedVideos;
         setIds(loadedIds);
       } else if (!loadedIds.length) {
         singleVideo = !curSel.playlist && (!curSel.queue || curSel.queue.length <= 1);
-        loadedIds = curSel.playlist ? [curSel.id] : (curSel.queue?.map((item) => item.id) ?? [curSel.id]);
+        const fallbackVideos = curSel.playlist ? [{ ...curSel }] : (curSel.queue?.map((item) => ({ ...item })) ?? [{ ...curSel }]);
+        loadedVideos = fallbackVideos;
+        loadedIds = fallbackVideos.map((v) => v.id);
+        lastEmittedQueueRef.current = loadedVideos;
         setIds(loadedIds);
       }
       if (listed && alignStart(target, loadedIds)) return false;
-      const reportedSlot = mediaSlot(target);
-      const slot = (listed || lastTransitionReason !== 'user_action') ? reportedSlot : currentSlotRef.current;
+      const slot = listed ? mediaSlot(target) : currentSlotRef.current;
       currentSlotRef.current = slot;
       const playing = target.getPlayerState() === 1;
       if (blocked && (blocked.slot !== slot || blocked.videoId !== (loadedIds[slot] ?? curSel.id))) clearBlock();
       setIndex(slot);
-      const queueVideos = loadedIds.map((id) => displayVideosRef.current[id] ?? { id, title: 'YouTube Audio' });
       const currentSlotId = loadedIds[slot] ?? curSel.id;
-      const currentVideo = displayVideosRef.current[currentSlotId] ?? curSel.queue?.[slot] ?? (slot === 0 ? curSel : { id: currentSlotId, title: 'YouTube Audio' });
-      onPlayback({
+      const normalizedSlotId = resolveOfficialYouTubeId(currentSlotId);
+      const loadedVideo = !listed ? loadedVideos[slot] : undefined;
+      const resolvedOrDisplayed = displayVideosRef.current[currentSlotId] ?? displayVideosRef.current[normalizedSlotId];
+      const currentVideo = (loadedVideo && loadedVideo.artist)
+        ? loadedVideo
+        : (resolvedOrDisplayed ?? loadedVideo ?? curSel.queue?.[slot] ?? (slot === 0 ? curSel : { id: currentSlotId, title: 'YouTube Audio' }));
+      const rawPosition = target.getCurrentTime() || 0;
+      const seekGuardActive = lastSeekAtRef.current > 0 && (Date.now() - lastSeekAtRef.current) < 850;
+      const position = seekGuardActive ? lastSeekTargetRef.current : rawPosition;
+      onPlaybackRef.current({
         video: currentVideo,
         playing, ready, loading: isTransitioning,
         index: slot, count: loadedIds.length || (curSel.id ? 1 : 0),
         canContinue: canContinue(),
-        position: target.getCurrentTime() || 0, duration: target.getDuration() || 0,
+        position, duration: target.getDuration() || 0,
         volume: target.isMuted() ? 0 : target.getVolume() / 100,
-        queue: queueVideos,
+        queue: lastEmittedQueueRef.current,
       });
       return true;
     };
 
     const playTargetSlot = (target: Player, slot: number) => {
       cancelSkip();
+      lastSeekAtRef.current = 0;
+      lastSeekTargetRef.current = 0;
       if (!playableArea) {
         frame.scrollIntoView({ block: 'nearest' });
         finishTransition();
@@ -451,8 +655,12 @@ export function YouTubeEmbedPlayer({
         finishTransition();
         return;
       }
+      const reqSeq = ++playSeqRef.current;
+      lastManualLoadSeq = reqSeq;
+      lastManualLoadAt = Date.now();
       const rawId = loadedIds[slot];
       const videoId = resolveOfficialYouTubeId(rawId);
+      applyTargetVolume(target);
       if (typeof target.loadVideoById === 'function') {
         target.loadVideoById(videoId);
       } else if (typeof target.playVideoAt === 'function') {
@@ -460,28 +668,111 @@ export function YouTubeEmbedPlayer({
       } else if (typeof target.playVideo === 'function') {
         target.playVideo();
       }
+      applyTargetVolume(target);
+    };
+
+    switchSelectionRef.current = (nextSel: YouTubeSelection) => {
+      if (stopped || listed) return;
+      cancelSkip();
+      clearBlock();
+      setNotice('');
+      consecutiveSkips = 0;
+      lastTransitionReason = 'user_action';
+      lastNavDirectionRef.current = 'direct';
+      attemptStart = false;
+      frame.title = nextSel.title;
+
+      const cleanTargetId = resolveOfficialYouTubeId(nextSel.id);
+      if (nextSel.playRequestId !== undefined) {
+        deferAutoplayRef.current = Boolean(nextSel.deferAutoplay);
+        collectionIdsRef.current = nextSel.collectionIds ? [...nextSel.collectionIds] : [];
+        const nextVideos: YouTubeVideo[] = nextSel.queue?.length
+          ? nextSel.queue.map((item) => ({ ...item }))
+          : [{ ...nextSel, id: cleanTargetId }];
+        const nextSlot = Math.max(
+          0,
+          nextVideos.findIndex((item) => item.id === nextSel.id || resolveOfficialYouTubeId(item.id) === cleanTargetId)
+        );
+        singleVideo = false;
+        syncLoadedState(nextVideos, nextSlot, false);
+        ensureUpcomingSongs(false);
+      } else {
+        const pool = autoplayPoolRef.current ?? [];
+        const transitioned = transitionYouTubeQueue({
+          currentQueue: loadedVideos,
+          currentSlot: currentSlotRef.current,
+          hasActiveSession: loadedVideos.length > 0,
+          selection: nextSel,
+          pool,
+          seenHistory: seenHistoryRef.current,
+          unavailableIds,
+          continuous: canEnableContinuousRef.current && continuousRef.current,
+          repeat: repeatRef.current,
+          targetUpcoming: TARGET_UPCOMING,
+          maxHistory: MAX_HISTORY,
+          maxSeenHistory: MAX_SEEN_HISTORY,
+          deferAutoplay: nextSel.deferAutoplay,
+          collectionIds: nextSel.collectionIds,
+        });
+        seenHistoryRef.current = transitioned.seenHistory;
+        deferAutoplayRef.current = Boolean(transitioned.deferAutoplayActive);
+        collectionIdsRef.current = transitioned.deferAutoplayActive && nextSel.collectionIds
+          ? [...nextSel.collectionIds]
+          : [];
+        singleVideo = false;
+        syncLoadedState(transitioned.queue, transitioned.currentSlot, false);
+      }
+
+      const activeSlot = currentSlotRef.current;
+      const activeVideo = loadedVideos[activeSlot] ?? nextSel;
+      onPlaybackRef.current({
+        video: activeVideo,
+        index: activeSlot,
+        count: loadedIds.length || 1,
+        queue: lastEmittedQueueRef.current,
+        canContinue: canContinue(),
+        error: null,
+        errorCode: null,
+        blockedUrl: null,
+        loading: true,
+      });
+
+      if (activePlayer && ready) {
+        playTargetSlot(activePlayer, activeSlot);
+      } else {
+        pendingPlayOnReady = true;
+      }
     };
 
     const showEmbedBlock = (target: Player) => {
       const curSel = selectionRef.current;
-      const reportedSlot = ready && !singleVideo && loadedIds.length ? target.getPlaylistIndex() : -1;
+      const reportedSlot = ready && !singleVideo && loadedIds.length
+        ? (listed ? target.getPlaylistIndex?.() : currentSlotRef.current)
+        : -1;
       const hasSlot = Number.isInteger(reportedSlot) && reportedSlot >= 0 && reportedSlot < loadedIds.length;
       if (listed && !hasSlot) {
         setNotice('YouTube chưa xác định được bài trong hàng đợi này. Bạn có thể mở danh sách trên YouTube.');
         return;
       }
-      const slot = hasSlot ? reportedSlot : 0;
+      const slot = hasSlot ? (reportedSlot as number) : (listed ? 0 : currentSlotRef.current);
       const videoId = loadedIds[slot] ?? curSel.id;
       if (blocked?.slot === slot && blocked.videoId === videoId) return;
       clearBlock();
 
-      if (videoId && canEnableContinuous) unavailableIds.add(videoId);
-      onPlayback({ canContinue: canContinue() });
+      if (videoId && canEnableContinuousRef.current) {
+        unavailableIds.add(videoId);
+        unavailableIds.add(resolveOfficialYouTubeId(videoId));
+      }
+      if (!listed) {
+        ensureUpcomingSongs(true);
+      }
+      onPlaybackRef.current({ canContinue: canContinue() });
       const hasNextInBatch = hasSlot && slot + 1 < loadedIds.length;
       const hasNext = hasNextInBatch || canContinue();
 
+      const isBackwardNav = lastNavDirectionRef.current === 'backward';
       const isManualAction = lastTransitionReason === 'user_action';
-      const allowAutoSkip = (!isManualAction || audioOnly) && (hasNextInBatch || Boolean(canEnableContinuous && continuousRef.current));
+      const allowAutoSkip = !isBackwardNav && (!isManualAction || audioOnly) && (hasNextInBatch || Boolean(isContinuousActive()));
       const skip = (!hasNext || !allowAutoSkip) ? 'idle' : consecutiveSkips >= maxConsecutiveSkips ? 'limit'
         : (playableArea || audioOnly) && document.visibilityState !== 'hidden' ? 'pending' : 'idle';
       const failure: EmbedBlock = { slot, videoId, hasNext, skip };
@@ -499,13 +790,24 @@ export function YouTubeEmbedPlayer({
         }
         consecutiveSkips += 1;
         lastTransitionReason = 'auto_recover';
+        lastNavDirectionRef.current = 'forward';
         cancelSkip();
-        if (hasNextInBatch) {
-          const nextSlot = slot + 1;
-          currentSlotRef.current = nextSlot;
-          setIndex(nextSlot);
-          playTargetSlot(target, nextSlot);
-        } else refillQueue(target);
+        if (!listed) {
+          seenHistoryRef.current = appendSeenHistory(seenHistoryRef.current, [videoId], MAX_SEEN_HISTORY);
+        }
+        if (slot + 1 < loadedIds.length) {
+          currentSlotRef.current = slot + 1;
+          if (!listed) ensureUpcomingSongs(true);
+          setIndex(currentSlotRef.current);
+          playTargetSlot(target, currentSlotRef.current);
+        } else if (!listed && canContinue()) {
+          ensureUpcomingSongs(true);
+          if (currentSlotRef.current + 1 < loadedIds.length) {
+            currentSlotRef.current += 1;
+            setIndex(currentSlotRef.current);
+            playTargetSlot(target, currentSlotRef.current);
+          }
+        }
       }, skipDelayMs);
     };
 
@@ -519,19 +821,19 @@ export function YouTubeEmbedPlayer({
     const stopIfHidden = () => {
       if (audioOnly) return;
       if (document.visibilityState !== 'hidden') return;
-      try { activePlayer?.pauseVideo(); } finally { onClose(); }
+      try { activePlayer?.pauseVideo(); } finally { onCloseRef.current(); }
     };
     document.addEventListener('visibilitychange', stopIfHidden);
     const readyTimeout = window.setTimeout(() => {
       if (stopped) return;
       setNotice(manualPlay);
-      onPlayback({ loading: false });
+      onPlaybackRef.current({ loading: false });
     }, 10_000);
     const listTimeout = listed ? window.setTimeout(() => {
       if (stopped || loadedIds.length) return;
-      if (selection.id) {
+      if (selectionRef.current.id) {
         setNotice('YouTube chưa cung cấp hàng đợi này trong khung nhúng. Đang mở bài trong liên kết.');
-        onPlayback({ ready: false, loading: true });
+        onPlaybackRef.current({ ready: false, loading: true });
         setUseSeed(true);
       } else {
         setNotice('YouTube chưa cung cấp danh sách này trong khung nhúng. Bạn có thể mở danh sách trên YouTube.');
@@ -543,21 +845,20 @@ export function YouTubeEmbedPlayer({
       activePlayer = new api.Player(frame, {
         events: {
           onReady({ target }) {
+            activePlayerRef.current = target;
             if (stopped) return;
             ready = true;
             window.clearTimeout(readyTimeout);
-            if (selection.queue && selection.queue.length > 0 && !listed) {
-              const queue = selection.queue.map((video) => resolveOfficialYouTubeId(video.id));
-              const targetIdx = queue.indexOf(safeStartId);
-              const validIdx = targetIdx >= 0 ? targetIdx : 0;
-              target.cuePlaylist(queue, validIdx);
+            applyTargetVolume(target);
+            if (!listed) {
+              ensureUpcomingSongs(false);
             }
             const playSlot = (slot: number) => playTargetSlot(target, slot);
             controls.current = {
               toggle: () => {
                 cancelSkip();
                 clearBlock();
-                onPlayback({ error: null, errorCode: null, blockedUrl: null });
+                onPlaybackRef.current({ error: null, errorCode: null, blockedUrl: null });
                 if (target.getPlayerState() === 1) target.pauseVideo();
                 else if (playableArea || typeof IntersectionObserver === 'undefined') target.playVideo();
                 else frame.scrollIntoView({ block: 'center' });
@@ -565,86 +866,174 @@ export function YouTubeEmbedPlayer({
               next: () => {
                 const curSel = selectionRef.current;
                 lastTransitionReason = 'user_action';
+                lastNavDirectionRef.current = 'forward';
                 consecutiveSkips = 0;
                 cancelSkip();
                 clearBlock();
-                const nextSlot = currentSlotRef.current + 1;
+                if (!listed) {
+                  const prevId = loadedIds[currentSlotRef.current];
+                  if (prevId) {
+                    seenHistoryRef.current = appendSeenHistory(seenHistoryRef.current, [prevId], MAX_SEEN_HISTORY);
+                  }
+                  if (currentSlotRef.current + 1 >= loadedIds.length) {
+                    ensureUpcomingSongs(false);
+                  }
+                }
+                let nextSlot = currentSlotRef.current + 1;
+                if (nextSlot >= loadedIds.length && repeatRef.current === 'all' && loadedIds.length > 0 && !canContinue()) {
+                  nextSlot = 0;
+                }
                 if (nextSlot < loadedIds.length) {
                   currentSlotRef.current = nextSlot;
-                  setIndex(nextSlot);
-                  const nextId = loadedIds[nextSlot];
-                  const nextVideo = nextId ? (displayVideosRef.current[nextId] ?? curSel.queue?.[nextSlot]) : undefined;
-                  onPlayback({
+                  if (!listed) {
+                    ensureUpcomingSongs(false);
+                  }
+                  const activeSlot = currentSlotRef.current;
+                  setIndex(activeSlot);
+                  const nextId = loadedIds[activeSlot];
+                  const nextVideo = (!listed && loadedVideos[activeSlot])
+                    ? loadedVideos[activeSlot]
+                    : (nextId ? (displayVideosRef.current[nextId] ?? curSel.queue?.[activeSlot]) : undefined);
+                  onPlaybackRef.current({
                     ...(nextVideo ? { video: nextVideo } : {}),
-                    index: nextSlot,
+                    index: activeSlot,
+                    count: loadedIds.length || 1,
+                    queue: lastEmittedQueueRef.current,
+                    canContinue: canContinue(),
                     error: null, errorCode: null, blockedUrl: null, loading: true
                   });
-                  playSlot(nextSlot);
+                  playSlot(activeSlot);
                 } else {
                   cancelSkip();
-                  if (canContinue()) refillQueue(target);
-                  else finishTransition();
+                  finishTransition();
                 }
               },
               previous: () => {
                 const curSel = selectionRef.current;
-                const prevSlot = currentSlotRef.current - 1;
-                if (prevSlot < 0) return;
+                let prevSlot = currentSlotRef.current - 1;
+                if (prevSlot < 0) {
+                  if (repeatRef.current === 'all' && loadedIds.length > 0) {
+                    prevSlot = loadedIds.length - 1;
+                  } else {
+                    return;
+                  }
+                }
                 lastTransitionReason = 'user_action';
+                lastNavDirectionRef.current = 'backward';
                 consecutiveSkips = 0;
                 cancelSkip();
                 clearBlock();
                 currentSlotRef.current = prevSlot;
                 setIndex(prevSlot);
                 const prevId = loadedIds[prevSlot];
-                const prevVideo = prevId ? (displayVideosRef.current[prevId] ?? curSel.queue?.[prevSlot]) : undefined;
-                onPlayback({
+                const prevVideo = (!listed && loadedVideos[prevSlot])
+                  ? loadedVideos[prevSlot]
+                  : (prevId ? (displayVideosRef.current[prevId] ?? curSel.queue?.[prevSlot]) : undefined);
+                onPlaybackRef.current({
                   ...(prevVideo ? { video: prevVideo } : {}),
                   index: prevSlot,
+                  count: loadedIds.length || 1,
+                  queue: lastEmittedQueueRef.current,
                   error: null, errorCode: null, blockedUrl: null, loading: true
                 });
                 playSlot(prevSlot);
               },
-              seek: (seconds) => { cancelSkip(); target.seekTo(seconds, true); },
-              volume: (value) => {
-                if (value > 0 && target.isMuted()) target.unMute();
-                const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
-                target.setVolume(pct);
-                try {
-                  localStorage.setItem('swmusic_youtube_volume', String(pct));
-                } catch { }
+              seek: (seconds) => {
+                cancelSkip();
+                const nextPos = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+                lastSeekAtRef.current = Date.now();
+                lastSeekTargetRef.current = nextPos;
+                onPlaybackRef.current({ position: nextPos });
+                target.seekTo?.(nextPos, true);
               },
-              pause: () => { cancelSkip(); target.pauseVideo(); },
-              playAt: (slot: number) => {
-                if (slot < 0 || slot >= loadedIds.length) return;
-                const curSel = selectionRef.current;
-                currentSlotRef.current = slot;
-                setIndex(slot);
-                lastTransitionReason = 'user_action';
-                consecutiveSkips = 0;
+              replay: () => {
                 cancelSkip();
                 clearBlock();
-                const targetId = loadedIds[slot] ?? curSel.queue?.[slot]?.id;
-                const targetVideo = targetId ? (displayVideosRef.current[targetId] ?? curSel.queue?.[slot]) : undefined;
-                onPlayback({
+                lastNavDirectionRef.current = 'direct';
+                lastSeekAtRef.current = Date.now();
+                lastSeekTargetRef.current = 0;
+                onPlaybackRef.current({
+                  position: 0,
+                  playing: true,
+                  loading: false,
+                  error: null,
+                  errorCode: null,
+                  blockedUrl: null,
+                });
+                target.seekTo?.(0, true);
+                target.playVideo?.();
+              },
+              volume: (value) => {
+                const clamped = Math.max(0, Math.min(1, value));
+                volumeRef.current = clamped;
+                if (clamped === 0) {
+                  target.mute?.();
+                } else {
+                  if (target.isMuted?.()) target.unMute?.();
+                  target.setVolume?.(Math.round(clamped * 100));
+                }
+              },
+              pause: () => { cancelSkip(); target.pauseVideo(); },
+              playAt: (slot: number, opts?: { skipPlaybackCall?: boolean }) => {
+                if (slot < 0 || slot >= loadedIds.length) return;
+                const curSel = selectionRef.current;
+                const prevSlot = currentSlotRef.current;
+                if (!listed && slot > prevSlot) {
+                  const skippedIds = loadedIds.slice(prevSlot, slot);
+                  seenHistoryRef.current = appendSeenHistory(seenHistoryRef.current, skippedIds, MAX_SEEN_HISTORY);
+                }
+                currentSlotRef.current = slot;
+                if (!listed && !opts?.skipPlaybackCall) {
+                  ensureUpcomingSongs(false);
+                }
+                const activeSlot = currentSlotRef.current;
+                setIndex(activeSlot);
+                lastTransitionReason = opts?.skipPlaybackCall ? 'auto_recover' : 'user_action';
+                lastNavDirectionRef.current = 'direct';
+                if (!opts?.skipPlaybackCall) {
+                  consecutiveSkips = 0;
+                }
+                cancelSkip();
+                clearBlock();
+                const targetId = loadedIds[activeSlot] ?? curSel.queue?.[activeSlot]?.id;
+                const targetVideo = (!listed && loadedVideos[activeSlot])
+                  ? loadedVideos[activeSlot]
+                  : (targetId ? (displayVideosRef.current[targetId] ?? curSel.queue?.[activeSlot]) : undefined);
+                onPlaybackRef.current({
                   ...(targetVideo ? { video: targetVideo } : {}),
-                  index: slot,
+                  index: activeSlot,
+                  count: loadedIds.length || 1,
+                  queue: lastEmittedQueueRef.current,
+                  canContinue: canContinue(),
                   error: null, errorCode: null, blockedUrl: null, loading: true
                 });
-                playSlot(slot);
+                if (!opts?.skipPlaybackCall) {
+                  playSlot(activeSlot);
+                }
               },
               cancelSkip,
-              syncQueue: (videos: YouTubeVideo[]) => {
-                const newIds = videos.map((v) => v.id);
-                loadedIds = newIds;
-                setIds(newIds);
-                if (currentSlotRef.current >= newIds.length) {
-                  currentSlotRef.current = Math.max(0, newIds.length - 1);
-                  setIndex(currentSlotRef.current);
+              syncQueue: (videos: YouTubeVideo[], opts?: { skipRefill?: boolean }) => {
+                if (opts?.skipRefill) {
+                  continuousRef.current = false;
+                  deferAutoplayRef.current = false;
+                  collectionIdsRef.current = [];
                 }
-                onPlayback({
-                  queue: videos,
-                  count: videos.length
+                const newIds = videos.map((v) => v.id);
+                const clampedSlot = newIds.length > 0
+                  ? Math.max(0, Math.min(currentSlotRef.current, newIds.length - 1))
+                  : 0;
+                syncLoadedState(videos.slice(), clampedSlot, false);
+                if (!listed && !opts?.skipRefill) {
+                  ensureUpcomingSongs(false);
+                }
+                const activeSlot = currentSlotRef.current;
+                const activeVideo = loadedVideos[activeSlot] ?? selectionRef.current;
+                onPlaybackRef.current({
+                  video: activeVideo,
+                  queue: lastEmittedQueueRef.current,
+                  count: loadedVideos.length,
+                  index: activeSlot,
+                  canContinue: canContinue(),
                 });
               },
             };
@@ -667,7 +1056,15 @@ export function YouTubeEmbedPlayer({
               }, { threshold: [0.51] });
               observer.observe(frame);
             }
-            sync(target);
+            if (pendingPlayOnReady) {
+              pendingPlayOnReady = false;
+              attemptStart = false;
+              sync(target);
+              playTargetSlot(target, currentSlotRef.current);
+            } else {
+              sync(target);
+              startVisible(target);
+            }
             poll = window.setInterval(() => {
               sync(target);
               startVisible(target);
@@ -675,14 +1072,21 @@ export function YouTubeEmbedPlayer({
           },
           onStateChange({ target, data }) {
             if (!ready || stopped) return;
+            if (data === 0 && !listed && lastManualLoadAt > 0 && lastManualLoadSeq === playSeqRef.current && (Date.now() - lastManualLoadAt) < 800) {
+              // Guard against delayed ENDED event emitted for previous video right after manual loadVideoById
+              return;
+            }
             if (!sync(target)) return;
             if (data === 1) {
+              applyTargetVolume(target);
+              lastManualLoadAt = 0;
               finishTransition();
               lastPlayingSlot = mediaSlot(target);
               lastTransitionReason = 'initial';
+              lastNavDirectionRef.current = 'direct';
               consecutiveSkips = 0;
               clearBlock();
-              onPlayback({ error: null, errorCode: null, blockedUrl: null, loading: false });
+              onPlaybackRef.current({ error: null, errorCode: null, blockedUrl: null, loading: false });
               if (!playableArea && observer) target.pauseVideo();
               else if (!useSeed) setNotice('');
             } else if (data === 2) {
@@ -693,14 +1097,58 @@ export function YouTubeEmbedPlayer({
               finishTransition();
               window.clearTimeout(stablePlayTimer);
               lastTransitionReason = 'natural_end';
+              if (repeatRef.current === 'one') {
+                cancelSkip();
+                clearBlock();
+                lastNavDirectionRef.current = 'direct';
+                lastSeekAtRef.current = Date.now();
+                lastSeekTargetRef.current = 0;
+                onPlaybackRef.current({
+                  position: 0,
+                  playing: true,
+                  loading: false,
+                  error: null,
+                  errorCode: null,
+                  blockedUrl: null,
+                });
+                target.seekTo?.(0, true);
+                target.playVideo?.();
+                return;
+              }
+              lastNavDirectionRef.current = 'forward';
               if (onEndedRef.current) {
                 onEndedRef.current();
                 return;
               }
-              if (lastPlayingSlot >= 0 && lastPlayingSlot === loadedIds.length - 1
-                && mediaSlot(target) === lastPlayingSlot) {
-                lastPlayingSlot = -1;
-                refillQueue(target);
+              if (!listed) {
+                const curId = loadedIds[currentSlotRef.current];
+                if (curId) {
+                  seenHistoryRef.current = appendSeenHistory(seenHistoryRef.current, [curId], MAX_SEEN_HISTORY);
+                }
+                if (currentSlotRef.current + 1 >= loadedIds.length && canContinue()) {
+                  ensureUpcomingSongs(true);
+                }
+                if (currentSlotRef.current + 1 < loadedIds.length) {
+                  currentSlotRef.current += 1;
+                  ensureUpcomingSongs(true);
+                  setIndex(currentSlotRef.current);
+                  playTargetSlot(target, currentSlotRef.current);
+                } else if (repeatRef.current === 'all' && loadedIds.length > 0) {
+                  currentSlotRef.current = 0;
+                  setIndex(0);
+                  const firstId = loadedIds[0];
+                  const firstVideo = loadedVideos[0] ?? (firstId ? displayVideosRef.current[firstId] : undefined);
+                  onPlaybackRef.current({
+                    ...(firstVideo ? { video: firstVideo } : {}),
+                    index: 0,
+                    count: loadedIds.length,
+                    queue: lastEmittedQueueRef.current,
+                    canContinue: canContinue(),
+                    position: 0,
+                    error: null, errorCode: null, blockedUrl: null, loading: true,
+                  });
+                  playTargetSlot(target, 0);
+                }
               }
             }
             startVisible(target);
@@ -712,7 +1160,7 @@ export function YouTubeEmbedPlayer({
             window.clearTimeout(stablePlayTimer);
             finishTransition();
             if (ready && !sync(target)) return;
-            if (!ready) onPlayback({ loading: false, playing: false });
+            if (!ready) onPlaybackRef.current({ loading: false, playing: false });
 
             const slot = loadedIds.length ? mediaSlot(target) : 0;
             const videoId = loadedIds[slot] ?? selectionRef.current.id;
@@ -731,7 +1179,7 @@ export function YouTubeEmbedPlayer({
               setNotice(errorMsg);
             }
 
-            onPlayback({
+            onPlaybackRef.current({
               playing: false,
               loading: false,
               error: consecutiveSkips >= maxConsecutiveSkips
@@ -746,24 +1194,29 @@ export function YouTubeEmbedPlayer({
             finishTransition();
             if (!stopped) {
               setNotice('Nhấn để phát tiếp.');
-              onPlayback({ loading: false, playing: false, error: 'Nhấn để phát tiếp.' });
+              onPlaybackRef.current({ loading: false, playing: false, error: 'Nhấn để phát tiếp.' });
             }
           },
         },
       });
+      activePlayerRef.current = activePlayer;
     }).catch(() => {
       if (stopped) return;
       setNotice(manualPlay);
-      onPlayback({ loading: false });
+      onPlaybackRef.current({ loading: false });
     });
 
     return () => {
       stopped = true;
+      switchSelectionRef.current = undefined;
+      refillIfNeededRef.current = undefined;
+      trimOnContinuousOffRef.current = undefined;
+      syncRepeatRef.current = undefined;
+      activePlayerRef.current = undefined;
       controls.current = null;
       window.clearTimeout(readyTimeout);
       window.clearTimeout(listTimeout);
       window.clearTimeout(skipTimer);
-      window.clearTimeout(pendingTimer);
       window.clearTimeout(transitionWatchdog);
       window.clearTimeout(stablePlayTimer);
       window.clearInterval(poll);
@@ -771,11 +1224,26 @@ export function YouTubeEmbedPlayer({
       document.removeEventListener('visibilitychange', stopIfHidden);
       try { activePlayer?.destroy(); } finally { frame.remove(); }
     };
-  }, [audioOnly, autoplayPool, canEnableContinuous, controls, headingId, listed, onClose, onPlayback, selection.id, selection.playlist?.id, useSeed, watchUrl]);
+  }, [audioOnly, controls, hasWatchUrl, headingId, listed, listedPlaylistKey, useSeed]);
+
+  const lastHandledMountKeyRef = useRef('');
+  const lastHandledPlayKeyRef = useRef('');
+  useEffect(() => {
+    if (lastHandledMountKeyRef.current !== mountKey) {
+      lastHandledMountKeyRef.current = mountKey;
+      lastHandledPlayKeyRef.current = selectionPlayKey;
+      return;
+    }
+    if (lastHandledPlayKeyRef.current === selectionPlayKey) return;
+    lastHandledPlayKeyRef.current = selectionPlayKey;
+    if (!listed) {
+      switchSelectionRef.current?.(selection);
+    }
+  }, [listed, mountKey, selection, selectionPlayKey]);
 
   useEffect(() => {
-    onPlayback({ video: currentVideo });
-  }, [currentVideo, onPlayback]);
+    onPlaybackRef.current({ video: currentVideo });
+  }, [currentVideo]);
 
   if (!watchUrl) return null;
   if (audioOnly) {
@@ -848,11 +1316,13 @@ export function YouTubeEmbedPlayer({
           {canEnableContinuous && (
             <button type="button" className="youtube-queue-continuous" aria-pressed={continuous}
               onClick={() => {
-                continuousRef.current = !continuous;
-                setContinuous(!continuous);
-                if (continuous) {
-                  controls.current?.cancelSkip();
-                  onPlayback({ canContinue: false });
+                const nextContinuous = !continuous;
+                continuousRef.current = nextContinuous;
+                setContinuous(nextContinuous);
+                if (!nextContinuous) {
+                  trimOnContinuousOffRef.current?.();
+                } else {
+                  refillIfNeededRef.current?.();
                 }
               }}>
               Phát liên tục

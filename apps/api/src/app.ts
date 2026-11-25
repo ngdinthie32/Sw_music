@@ -35,6 +35,42 @@ export interface EventStore {
   insert(events:StampedEvent[] | ListeningEvent[]):Promise<number>;
   query?(sql:string, params?:any[]):Promise<{rows:any[]}>;
 }
+type OnlineAlbumResult = {
+  id: string;
+  title: string;
+  artist: string;
+  artwork_url: string | null;
+  track_count?: number;
+  source_url: string;
+};
+
+function extractYtText(node: any): string {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (typeof node.simpleText === 'string') return node.simpleText;
+  if (typeof node.content === 'string') return node.content;
+  if (Array.isArray(node.runs)) {
+    return node.runs.map((r: any) => (typeof r?.text === 'string' ? r.text : '')).join('');
+  }
+  return '';
+}
+
+function extractYtThumbnail(node: any): string | null {
+  if (!node || typeof node !== 'object') return null;
+  const list = Array.isArray(node.thumbnails)
+    ? node.thumbnails
+    : Array.isArray(node.sources)
+      ? node.sources
+      : null;
+  if (list && list.length > 0) {
+    const candidate = list[list.length - 1]?.url ?? list[0]?.url;
+    if (typeof candidate === 'string' && candidate.startsWith('http')) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
   const production = process.env.NODE_ENV === 'production';
   const app=Fastify({logger:false,bodyLimit:256*1024,trustProxy:trustedProxyAddresses()});
@@ -227,7 +263,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
       if (!apiKey) {
         if (fallback === 'true' || fallback === '1') {
           try {
-            const ytSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
+            const ytSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
             const searchRes = await fetcher(ytSearchUrl, {
               signal: AbortSignal.timeout(6000),
               headers: {
@@ -239,8 +275,10 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
             if (searchRes.ok) {
               const html = await searchRes.text();
               let validItems: Track[] = [];
+              const albums: OnlineAlbumResult[] = [];
+              const seenAlbumIds = new Set<string>();
 
-              // Method A: Parse ytInitialData for structured metadata with real duration
+              // Method A: Parse ytInitialData for structured metadata with real duration + albums/playlists
               let data: any = null;
               const ytMatch = /ytInitialData\s*=\s*(\{[\s\S]+?\});\s*(?:var\s|<\/script>)/.exec(html) ||
                 /var\s+ytInitialData\s*=\s*(\{[\s\S]+?\});/.exec(html);
@@ -264,19 +302,26 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
               if (data) {
                 try {
                   const videoRenderers: any[] = [];
+                  const playlistRenderers: any[] = [];
+                  const lockupViewModels: any[] = [];
                   const walk = (o: any) => {
                     if (!o || typeof o !== 'object') return;
                     if (o.videoRenderer) videoRenderers.push(o.videoRenderer);
+                    if (o.playlistRenderer) playlistRenderers.push(o.playlistRenderer);
+                    if (o.lockupViewModel) lockupViewModels.push(o.lockupViewModel);
                     for (const k of Object.keys(o)) walk(o[k]);
                   };
                   walk(data);
 
+                  let scannedVideos = 0;
                   for (const v of videoRenderers) {
+                    if (scannedVideos >= 24 && validItems.length >= 24) break;
                     const rawId = v.videoId;
                     if (!rawId || typeof rawId !== 'string' || !youtubeVideoIdPattern.test(rawId)) continue;
-                    const rawTitle = v.title?.runs?.map((r: any) => r.text).join('') || v.title?.simpleText || '';
-                    const author = v.ownerText?.runs?.map((r: any) => r.text).join('') || 'YouTube';
-                    const lengthText = v.lengthText?.simpleText || '';
+                    scannedVideos++;
+                    const rawTitle = extractYtText(v.title);
+                    const author = extractYtText(v.ownerText) || 'YouTube';
+                    const lengthText = extractYtText(v.lengthText);
                     const durationSec = parseDurationSec(lengthText);
 
                     // STRICT MUSIC FILTER: drop audiobooks, stories, podcasts, news, full albums, short teasers
@@ -284,18 +329,10 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
                       continue;
                     }
 
-                    // Keep title, artwork, and video ID from the same source
                     const videoId = rawId;
                     const title = cleanTrackTitle(rawTitle, author);
                     const artist = author.replace(/\s+official$/i, '').trim() || 'YouTube';
-
-                    let artworkUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-                    if (Array.isArray(v.thumbnail?.thumbnails) && v.thumbnail.thumbnails.length > 0) {
-                      const bestThumb = v.thumbnail.thumbnails[v.thumbnail.thumbnails.length - 1]?.url;
-                      if (bestThumb && typeof bestThumb === 'string' && bestThumb.startsWith('http')) {
-                        artworkUrl = bestThumb;
-                      }
-                    }
+                    const artworkUrl = extractYtThumbnail(v.thumbnail) || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
 
                     validItems.push({
                       id: `yt-${videoId}`,
@@ -314,7 +351,100 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
                       analytics_allowed: false
                     });
 
-                    if (validItems.length >= 12) break;
+                    if (validItems.length >= 24) break;
+                  }
+
+                  const pushAlbumCandidate = (
+                    rawPlaylistId: unknown,
+                    rawTitle: string,
+                    rawArtist: string,
+                    artworkUrl: string | null,
+                    trackCount?: number
+                  ) => {
+                    if (albums.length >= 12) return;
+                    if (typeof rawPlaylistId !== 'string') return;
+                    const playlistId = rawPlaylistId.trim();
+                    if (!/^[A-Za-z0-9_-]{10,}$/.test(playlistId) || /^RD/.test(playlistId)) return;
+                    if (seenAlbumIds.has(playlistId)) return;
+                    const cleanTitle = rawTitle.trim();
+                    if (!cleanTitle) return;
+                    const cleanArtist = rawArtist.replace(/\s+official$/i, '').replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
+                    if (!isMusicTrackCandidate({ title: cleanTitle, channel: cleanArtist })) return;
+                    seenAlbumIds.add(playlistId);
+                    albums.push({
+                      id: playlistId,
+                      title: cleanTitle,
+                      artist: cleanArtist,
+                      artwork_url: artworkUrl,
+                      ...(trackCount && trackCount > 0 ? { track_count: trackCount } : {}),
+                      source_url: `https://www.youtube.com/playlist?list=${playlistId}`,
+                    });
+                  };
+
+                  for (const pl of playlistRenderers) {
+                    const plTitle = extractYtText(pl.title);
+                    const plArtist = extractYtText(pl.shortBylineText) || extractYtText(pl.longBylineText) || '';
+                    const countRaw = extractYtText(pl.videoCount) || extractYtText(pl.videoCountText);
+                    const countNum = parseInt(countRaw.replace(/\D/g, ''), 10);
+                    const artworkUrl =
+                      extractYtThumbnail(pl.thumbnails?.[0]) ||
+                      extractYtThumbnail(pl.thumbnail) ||
+                      extractYtThumbnail(pl.thumbnailRenderer?.playlistVideoThumbnailRenderer?.thumbnail);
+                    pushAlbumCandidate(
+                      pl.playlistId,
+                      plTitle,
+                      plArtist,
+                      artworkUrl,
+                      Number.isFinite(countNum) && countNum > 0 ? countNum : undefined
+                    );
+                  }
+
+                  for (const lvm of lockupViewModels) {
+                    const contentType = String(lvm.contentType || '');
+                    const cmd = lvm.rendererContext?.commandContext?.onTap?.innertubeCommand;
+                    const watchListId = cmd?.watchEndpoint?.playlistId;
+                    const browseIdRaw = typeof cmd?.browseEndpoint?.browseId === 'string'
+                      ? cmd.browseEndpoint.browseId.replace(/^VL/, '')
+                      : undefined;
+                    const rawId = watchListId || lvm.contentId || browseIdRaw;
+                    const isPlaylistLockup =
+                      contentType === 'LOCKUP_CONTENT_TYPE_PLAYLIST' ||
+                      contentType === 'LOCKUP_CONTENT_TYPE_ALBUM' ||
+                      (typeof rawId === 'string' && /^(?:OLAK5uy_|PL)[A-Za-z0-9_-]{8,}$/.test(rawId));
+                    if (!isPlaylistLockup) continue;
+
+                    const metaVm = lvm.metadata?.lockupMetadataViewModel;
+                    const title = extractYtText(metaVm?.title);
+                    const rows = Array.isArray(metaVm?.metadata?.contentMetadataViewModel?.metadataRows)
+                      ? metaVm.metadata.contentMetadataViewModel.metadataRows
+                      : [];
+                    let artist = '';
+                    let trackCount: number | undefined;
+                    for (const row of rows) {
+                      const parts = Array.isArray(row?.metadataParts) ? row.metadataParts : [];
+                      for (const part of parts) {
+                        const partText = extractYtText(part?.text).trim();
+                        if (!partText) continue;
+                        const countMatch = /(\d+)\s*(?:video|videos|track|tracks|bài)/i.exec(partText);
+                        if (countMatch) {
+                          const parsed = parseInt(countMatch[1], 10);
+                          if (Number.isFinite(parsed) && parsed > 0) trackCount = parsed;
+                          continue;
+                        }
+                        if (/^(?:album|playlist|ep|single|view full playlist|xem toàn bộ danh sách phát)$/i.test(partText)) {
+                          continue;
+                        }
+                        if (!artist) artist = partText;
+                      }
+                    }
+
+                    const imgVm = lvm.contentImage;
+                    const artworkUrl =
+                      extractYtThumbnail(imgVm?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image) ||
+                      extractYtThumbnail(imgVm?.thumbnailViewModel?.image) ||
+                      extractYtThumbnail(lvm.thumbnail);
+
+                    pushAlbumCandidate(rawId, title, artist, artworkUrl, trackCount);
                   }
                 } catch {
                   // Fall back to oembed approach below
@@ -323,7 +453,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
 
               // Method B: Fallback regex + oembed verification if ytInitialData parsing produced no items
               if (validItems.length === 0) {
-                const videoIds = [...new Set([...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)].map((m) => m[1]))].slice(0, 10);
+                const videoIds = [...new Set([...html.matchAll(/\/watch\?v=([a-zA-Z0-9_-]{11})/g)].map((m) => m[1]))].slice(0, 24);
                 if (videoIds.length > 0) {
                   const verifiedItems = await Promise.all(
                     videoIds.map(async (vid) => {
@@ -371,7 +501,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
                 }
               }
 
-              if (validItems.length > 0) {
+              if (validItems.length > 0 || albums.length > 0) {
                 validItems.sort((a, b) => {
                   const isKaraokeA = /karaoke|beat\s*có\s*bè/i.test(a.title);
                   const isKaraokeB = /karaoke|beat\s*có\s*bè/i.test(b.title);
@@ -381,6 +511,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
                 return reply.send({
                   ok: true,
                   items: validItems,
+                  albums,
                   providerStatus: 'ready'
                 });
               }
@@ -393,6 +524,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
         return reply.send({
           ok: true,
           items: [],
+          albums: [],
           providerStatus: 'missing_config',
           message: 'Chưa cấu hình YOUTUBE_DATA_API_KEY trên máy chủ.'
         });
@@ -404,11 +536,22 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
         searchUrl.searchParams.set('type', 'video');
         searchUrl.searchParams.set('videoCategoryId', '10'); // Music category
         searchUrl.searchParams.set('q', query);
-        searchUrl.searchParams.set('maxResults', '15');
+        searchUrl.searchParams.set('maxResults', '24');
         searchUrl.searchParams.set('regionCode', regionCode);
         searchUrl.searchParams.set('key', apiKey);
 
-        const res = await fetcher(searchUrl.href, {signal: AbortSignal.timeout(6000), redirect: 'error'});
+        const playlistUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+        playlistUrl.searchParams.set('part', 'snippet');
+        playlistUrl.searchParams.set('type', 'playlist');
+        playlistUrl.searchParams.set('q', query);
+        playlistUrl.searchParams.set('maxResults', '8');
+        playlistUrl.searchParams.set('regionCode', regionCode);
+        playlistUrl.searchParams.set('key', apiKey);
+
+        const [res, playlistRes] = await Promise.all([
+          fetcher(searchUrl.href, {signal: AbortSignal.timeout(6000), redirect: 'error'}),
+          fetcher(playlistUrl.href, {signal: AbortSignal.timeout(6000), redirect: 'error'}).catch(() => null)
+        ]);
         if (!res.ok) {
           let errData: any = null;
           try {
@@ -423,6 +566,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
             return reply.send({
               ok: true,
               items: [],
+              albums: [],
               providerStatus: 'invalid_key',
               message: 'Khóa YOUTUBE_DATA_API_KEY không hợp lệ hoặc đã hết hạn.'
             });
@@ -431,6 +575,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
             return reply.send({
               ok: true,
               items: [],
+              albums: [],
               providerStatus: 'quota_exceeded',
               message: 'Hết hạn mức YouTube Data API trong ngày.'
             });
@@ -487,9 +632,44 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
           })
           .filter((t): t is NonNullable<typeof t> => t !== null);
 
+        const albums: OnlineAlbumResult[] = [];
+        if (playlistRes && playlistRes.ok) {
+          try {
+            const plData = await playlistRes.json() as {
+              items?: Array<{
+                id?: { playlistId?: string };
+                snippet?: {
+                  title?: string;
+                  channelTitle?: string;
+                  thumbnails?: { high?: { url?: string }; default?: { url?: string } };
+                };
+              }>;
+            };
+            const seenPl = new Set<string>();
+            for (const pl of Array.isArray(plData.items) ? plData.items : []) {
+              const plId = pl.id?.playlistId;
+              if (!plId || !/^[A-Za-z0-9_-]{10,}$/.test(plId) || /^RD/.test(plId) || seenPl.has(plId)) continue;
+              const rawTitle = (pl.snippet?.title ?? '').trim();
+              const plArtist = pl.snippet?.channelTitle?.replace(/\s+official$/i, '').replace(/\s*-\s*Topic$/i, '').trim() || 'YouTube Music';
+              if (!rawTitle || !isMusicTrackCandidate({ title: rawTitle, channel: plArtist })) continue;
+              seenPl.add(plId);
+              albums.push({
+                id: plId,
+                title: rawTitle,
+                artist: plArtist,
+                artwork_url: pl.snippet?.thumbnails?.high?.url || pl.snippet?.thumbnails?.default?.url || null,
+                source_url: `https://www.youtube.com/playlist?list=${plId}`,
+              });
+            }
+          } catch {
+            // Best-effort playlist search
+          }
+        }
+
         return reply.send({
           ok: true,
           items,
+          albums,
           providerStatus: 'ready'
         });
       } catch {

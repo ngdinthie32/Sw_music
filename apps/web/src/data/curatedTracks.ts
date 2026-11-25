@@ -55,7 +55,7 @@ export const SPOTIFY_VPOP_HITS: CuratedShelfData = {
     ytTrack('vpop_nguoi_binh_thuong', 'X5KvHXWPYm4', 'Người Bình Thường', 'Vũ Cát Tường', 'Người Bình Thường', 218000),
     ytTrack('vpop_vet_mua', 'jAKQSm9PiSQ', 'Vết Mưa', 'Vũ Cát Tường', 'Giải Mã', 219000),
     ytTrack('vpop_ngay_dau_tien', 'AfNbehFKJ7o', 'Ngày Đầu Tiên', 'Đức Phúc', 'Ngày Đầu Tiên', 210000),
-    ytTrack('vpop_hon_ca_yeu', '__kGJZ-kPno', 'Hơn Cả Yêu', 'Đức Phúc', 'Hơn Cả Yêu', 245000),
+    ytTrack('vpop_hon_ca_yeu', 'YeiaMdi4uiw', 'Hơn Cả Yêu', 'Đức Phúc', 'Hơn Cả Yêu', 245000),
     ytTrack('vpop_em_khong_sai_chung_ta_sai', 'iwGuiSnr2Qc', 'Em Không Sai Chúng Ta Sai', 'ERIK', 'Em Không Sai Chúng Ta Sai', 290000),
     ytTrack('vpop_phia_sau_mot_co_gai', 'vCIc1g_4JWM', 'Phía Sau Một Cô Gái', 'Soobin Hoàng Sơn', 'Phía Sau Một Cô Gái', 270000),
     ytTrack('vpop_thang_nam', 'sG9JhIRuTkA', 'Tháng Năm', 'Soobin Hoàng Sơn', 'Tháng Năm', 210000),

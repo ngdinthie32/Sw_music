@@ -1,7 +1,9 @@
 // apps/web/src/player/personalRecommender.ts
-import type { Track } from '@swmusic/contracts';
+import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
 import type { AccountUser } from '../account/client';
-import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
+import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS, type CuratedShelfData } from '../data/curatedTracks';
+import { CURATED_ALBUMS } from '../data/curatedAlbums';
+import { resolveOfficialYouTubeId } from './trackSources';
 
 export type InteractionType = 'completed' | 'partial' | 'early_skip';
 
@@ -98,6 +100,93 @@ export interface PersonalizedRecommendationResult {
   recentShelf: CuratedShelfData | null;
 }
 
+export function isTestCCBYTrack(track: { provider?: string; artist?: string; id?: string }): boolean {
+  if (track.provider === 'incompetech') return true;
+  if (track.id?.startsWith('incompetech:')) return true;
+  const art = (track.artist || '').toLowerCase();
+  return art.includes('kevin macleod');
+}
+
+const CURATED_WHITELIST_IDS: ReadonlySet<string> = (() => {
+  const ids = new Set<string>();
+  const add = (id?: string | null) => {
+    if (!id) return;
+    ids.add(id);
+    const clean = resolveOfficialYouTubeId(id.startsWith('yt-') ? id.slice(3) : id);
+    if (clean) {
+      ids.add(clean);
+      ids.add(`yt-${clean}`);
+    }
+  };
+  for (const t of ALL_HOT_TRACKS) {
+    add(t.id);
+    add(t.youtube_id);
+  }
+  for (const shelf of ALL_CURATED_SHELVES) {
+    for (const t of shelf.tracks) {
+      add(t.id);
+      add(t.youtube_id);
+    }
+  }
+  for (const album of CURATED_ALBUMS) {
+    for (const t of album.tracks ?? []) {
+      add(t.provider_track_id);
+    }
+  }
+  return ids;
+})();
+
+const DIRTY_ARTIST_REGEX = /\b(bolero|td\s*acoustic|minh\s*t[uú]|acoustic\s*cover|cover|karaoke|tuy[eể]n\s*t[aậ]p|li[eê]n\s*kh[uú]c|nonstop|mashup|nh[aạ]c\s*v[aà]ng|nh[aạ]c\s*tr[ữ]\s*t[iì]nh|nh[aạ]c\s*ch[ế]|truy[eệ]n|audiobook|podcast|vlog|gaming|beat\s*chu[aâ]n|guitar\s*cover|piano\s*cover)\b|\bacoustic$/i;
+const DIRTY_TITLE_REGEX = /tuy[eể]n\s*t[aậ]p|li[eê]n\s*kh[uú]c|\b\d+\s*b[aà]i|top\s*\d+|\bcover\b|guitar\s*cover|piano\s*cover|nh[aạ]c\s*kh[ôo]ng\s*l[ơờ]i|karaoke|beat\s*chu[aâ]n|mashup|nonstop|bolero|speed\s*up|sped\s*up|1\s*hour|1\s*gi[ơờ]/i;
+
+export function isDirtyOrJunkTrack(item: {
+  id?: string;
+  trackId?: string;
+  youtube_id?: string | null;
+  provider?: string;
+  title?: string;
+  artist?: string;
+  duration_ms?: number;
+}): boolean {
+  if (isTestCCBYTrack({ id: item.id ?? item.trackId, provider: item.provider, artist: item.artist })) {
+    return true;
+  }
+  const rawArtist = (item.artist || '').trim();
+  const normArtist = rawArtist.toLowerCase();
+  if (!rawArtist || normArtist === 'youtube' || normArtist === 'unknown' || normArtist === 'unknown artist' || normArtist === 'nghệ sĩ') {
+    return true;
+  }
+  if (DIRTY_ARTIST_REGEX.test(rawArtist)) {
+    return true;
+  }
+  const isCurated =
+    (item.id ? CURATED_WHITELIST_IDS.has(item.id) : false) ||
+    (item.trackId ? CURATED_WHITELIST_IDS.has(item.trackId) : false) ||
+    (item.youtube_id ? CURATED_WHITELIST_IDS.has(item.youtube_id) : false);
+  if (item.title !== undefined) {
+    const title = item.title.trim();
+    if (!title || DIRTY_TITLE_REGEX.test(title)) {
+      return true;
+    }
+    if (isCurated) {
+      return false;
+    }
+    if (item.duration_ms && (item.duration_ms < 45_000 || item.duration_ms > 720_000)) {
+      return true;
+    }
+    if (!isMusicTrackCandidate({
+      title,
+      channel: rawArtist,
+      durationSec: item.duration_ms ? item.duration_ms / 1000 : 210
+    })) {
+      return true;
+    }
+  } else if (isCurated) {
+    return false;
+  }
+  return false;
+}
+
 export function cleanArtistName(raw: string): string {
   return raw.split(/\s+(?:ft\.?|x|&)\s+/i)[0].trim();
 }
@@ -143,8 +232,15 @@ export function computePersonalizedRecommendations({
   // Extract artist weights from favorites and recent plays (normalized case-insensitively)
   const artistWeights = new Map<string, number>();
   const originalArtistCasing = new Map<string, string>();
+  const dirtyTrackIds = new Set<string>();
+  const cleanRecentPlayed: Track[] = [];
 
   for (const track of favorites) {
+    if (isDirtyOrJunkTrack(track)) {
+      dirtyTrackIds.add(track.id);
+      if (track.youtube_id) dirtyTrackIds.add(track.youtube_id);
+      continue;
+    }
     const rawArtist = cleanArtistName(track.artist);
     const norm = normalizeArtist(rawArtist);
     if (!originalArtistCasing.has(norm)) originalArtistCasing.set(norm, rawArtist);
@@ -153,6 +249,12 @@ export function computePersonalizedRecommendations({
 
   for (let i = 0; i < recentPlayed.length; i++) {
     const track = recentPlayed[i];
+    if (isDirtyOrJunkTrack(track)) {
+      dirtyTrackIds.add(track.id);
+      if (track.youtube_id) dirtyTrackIds.add(track.youtube_id);
+      continue;
+    }
+    cleanRecentPlayed.push(track);
     const rawArtist = cleanArtistName(track.artist);
     const norm = normalizeArtist(rawArtist);
     if (!originalArtistCasing.has(norm)) originalArtistCasing.set(norm, rawArtist);
@@ -167,6 +269,7 @@ export function computePersonalizedRecommendations({
   const earlySkipPenalties = new Map<string, number>();
 
   for (const sig of signals) {
+    if (dirtyTrackIds.has(sig.trackId) || isDirtyOrJunkTrack({ trackId: sig.trackId, artist: sig.artist })) continue;
     const normArtist = normalizeArtist(sig.artist);
     if (!originalArtistCasing.has(normArtist)) originalArtistCasing.set(normArtist, cleanArtistName(sig.artist));
     const ageDays = Math.max(0, (now - sig.timestamp) / (1000 * 60 * 60 * 24));
@@ -191,16 +294,17 @@ export function computePersonalizedRecommendations({
       // Partial listen (20% - 80%): mild positive artist preference (+0.8)
       artistWeights.set(normArtist, (artistWeights.get(normArtist) ?? 0) + 0.8 * decay);
     } else if (sig.type === 'early_skip') {
-      // Early skip (<min(15s, 20%)): penalize track (-2.0) and artist (-0.6)
-      addScore(earlySkipPenalties, sig.trackId, 2.0 * decay);
+      // Early skip (<min(15s, 20%)): penalize track (-3.0) and artist (-0.8)
+      addScore(earlySkipPenalties, sig.trackId, 3.0 * decay);
       const curWeight = artistWeights.get(normArtist) ?? 0;
       if (curWeight > 0) {
-        artistWeights.set(normArtist, Math.max(0, curWeight - 0.6 * decay));
+        artistWeights.set(normArtist, Math.max(0, curWeight - 0.8 * decay));
       }
     }
   }
 
   const sortedArtists = Array.from(artistWeights.entries())
+    .filter(([norm]) => !isDirtyOrJunkTrack({ artist: originalArtistCasing.get(norm) ?? norm }))
     .sort((a, b) => b[1] - a[1])
     .map(([norm]) => originalArtistCasing.get(norm) ?? norm);
 
@@ -217,6 +321,7 @@ export function computePersonalizedRecommendations({
 
   for (const shelf of catalog) {
     for (const track of shelf.tracks) {
+      if (isTestCCBYTrack(track)) continue;
       if (!seenIds.has(track.id)) {
         seenIds.add(track.id);
         candidateTracks.push(track);
@@ -227,54 +332,61 @@ export function computePersonalizedRecommendations({
   }
 
   // Favorite tracks and shelves
-  const favoriteTrackIds = new Set(favorites.map((t) => t.id));
-  const recentTop3Ids = new Set(recentPlayed.slice(0, 3).map((t) => t.id));
+  const favoriteTrackIds = new Set(favorites.filter((t) => !isDirtyOrJunkTrack(t)).map((t) => t.id));
+  const recentTop3Ids = new Set(cleanRecentPlayed.slice(0, 3).map((t) => t.id));
+  const recentAllIds = new Set([
+    ...cleanRecentPlayed.map((t) => t.id),
+    ...cleanRecentPlayed.map((t) => t.youtube_id || '').filter(Boolean)
+  ]);
   const favoriteShelves = new Set<string>();
   const userPreferredCategories = new Map<string, number>();
 
   for (const fav of favorites) {
+    if (isDirtyOrJunkTrack(fav)) continue;
     const sId = trackShelfMap.get(fav.id);
     if (sId) favoriteShelves.add(sId);
     const cat = trackCategoryMap.get(fav.id);
     if (cat) userPreferredCategories.set(cat, (userPreferredCategories.get(cat) ?? 0) + 1.5);
   }
-  for (const rec of recentPlayed) {
+  for (const rec of cleanRecentPlayed) {
     const cat = trackCategoryMap.get(rec.id);
     if (cat) userPreferredCategories.set(cat, (userPreferredCategories.get(cat) ?? 0) + 1.0);
   }
 
-  // Score candidate tracks
+  // Score candidate tracks across 3 tiers
   const scored = candidateTracks.map((track) => {
     const norm = normalizeArtist(track.artist);
     let score = 0;
 
     // Heavily demote excluded tracks if user requested reroll with excludeTrackIds
     if (excludedSet.has(track.id) || (track.youtube_id && excludedSet.has(track.youtube_id))) {
-      score -= 50;
+      score -= 100;
     }
 
-    // Exact artist affinity
+    // Tier (a): Exact artist and cluster affinity (bài hợp gu chưa nghe gần đây)
     if (artistWeights.has(norm)) {
-      score += (artistWeights.get(norm) ?? 0) * 2.5;
+      score += (artistWeights.get(norm) ?? 0) * 3.0;
+      if (!recentAllIds.has(track.id) && (!track.youtube_id || !recentAllIds.has(track.youtube_id))) {
+        score += 2.5; // Chưa nghe gần đây
+      }
     }
 
-    // Cluster affinity (case-insensitive)
     const cluster = primaryNorm ? LOWERCASE_CLUSTERS.get(primaryNorm) : undefined;
     if (cluster?.includes(norm)) {
-      score += 4.5;
+      score += 5.0;
     }
 
     for (const topA of topArtists) {
       const topNorm = normalizeArtist(topA);
       if (LOWERCASE_CLUSTERS.get(topNorm)?.includes(norm)) {
-        score += 2.0;
+        score += 2.5;
       }
     }
 
-    // Category / genre affinity for artists outside the defined clusters
+    // Tier (b): Category / genre affinity for tracks with matching mood
     const trackCategory = trackCategoryMap.get(track.id);
     if (trackCategory && userPreferredCategories.has(trackCategory)) {
-      score += (userPreferredCategories.get(trackCategory) ?? 0);
+      score += (userPreferredCategories.get(trackCategory) ?? 0) * 1.5;
     }
 
     // Shelf affinity
@@ -283,7 +395,7 @@ export function computePersonalizedRecommendations({
       score += 2.5;
     }
 
-    // Interaction signal boosts/penalties: check both track.id, track.youtube_id and yt- prefix
+    // Interaction signal boosts/penalties
     const getSignalVal = (map: Map<string, number>) => {
       let val = map.get(track.id) ?? 0;
       if (track.youtube_id) {
@@ -297,17 +409,17 @@ export function computePersonalizedRecommendations({
     const bonus = getSignalVal(completedTrackBonus);
     const penalty = getSignalVal(earlySkipPenalties);
 
-    score += bonus;
-    score -= penalty;
+    score += bonus * 1.5;
+    score -= penalty * 5.0; // Phạt mạnh bài early_skip
 
-    // Favorites slight bonus
+    // Favorites bonus
     if (favoriteTrackIds.has(track.id) || (track.youtube_id && favoriteTrackIds.has(track.youtube_id))) {
       score += 3.5;
     }
 
     // Penalize tracks that just played in the last 3 turns
     if (recentTop3Ids.has(track.id) || (track.youtube_id && recentTop3Ids.has(track.youtube_id))) {
-      score -= 5.0;
+      score -= 8.0;
     }
 
     // Deterministic pseudo-random seed jitter for reroll variety
@@ -317,7 +429,7 @@ export function computePersonalizedRecommendations({
       for (let i = 0; i < keyStr.length; i++) {
         hash = (hash * 31 + keyStr.charCodeAt(i) + seed) % 100;
       }
-      score += (hash / 50.0);
+      score += (hash / 20.0);
     }
 
     return { track, score };
@@ -325,21 +437,36 @@ export function computePersonalizedRecommendations({
 
   scored.sort((a, b) => b.score - a.score);
 
+  // When excludeTrackIds has data, push unshown tracks to the front, only repeating if unshown candidates run out
+  let candidatePool: typeof scored;
+  if (excludedSet.size > 0) {
+    const unshown = scored.filter((item) => !excludedSet.has(item.track.id) && (!item.track.youtube_id || !excludedSet.has(item.track.youtube_id)));
+    const shown = scored.filter((item) => excludedSet.has(item.track.id) || (item.track.youtube_id && excludedSet.has(item.track.youtube_id)));
+    candidatePool = unshown.length >= 10 ? unshown : [...unshown, ...shown];
+  } else {
+    candidatePool = [...scored];
+  }
+
   // MMR diversity selection: max 2 tracks per artist, and prevent adjacent duplicates
   const artistCounts = new Map<string, number>();
   const mmrSelected: Track[] = [];
-  const candidatePool = [...scored];
   let previousArtistNorm = '';
+  const listenedTrackIds = new Set([
+    ...recentPlayed.map((t) => t.id),
+    ...recentPlayed.map((t) => t.youtube_id || '').filter(Boolean),
+    ...signals.map((s) => s.trackId)
+  ]);
 
   while (mmrSelected.length < 10 && candidatePool.length > 0) {
     const isSerendipitySlot = (mmrSelected.length === 8 || mmrSelected.length === 9) && candidatePool.length > 5;
     let chosenIdx = -1;
 
     if (isSerendipitySlot) {
-      chosenIdx = candidatePool.findIndex((item, idx) => {
-        if (idx < 3) return false;
+      // Tier (c): 20% fresh discovery never listened before
+      chosenIdx = candidatePool.findIndex((item) => {
         const art = normalizeArtist(item.track.artist);
-        return art !== previousArtistNorm && (artistCounts.get(art) ?? 0) === 0;
+        const isFreshDiscovery = !listenedTrackIds.has(item.track.id) && (!item.track.youtube_id || !listenedTrackIds.has(item.track.youtube_id));
+        return isFreshDiscovery && art !== previousArtistNorm && (artistCounts.get(art) ?? 0) === 0;
       });
     }
 
@@ -403,8 +530,11 @@ export function computePersonalizedRecommendations({
     recommendedTracks = genreBalanced.length >= 6 ? genreBalanced.slice(0, 10) : candidateTracks.slice(0, 10);
   }
 
-  const madeForYouSubtitle = topArtists.length > 0
-    ? `Dựa trên sở thích của bạn: ${topArtists.join(', ')}`
+  const cleanedTopArtists = topArtists.filter((a) => !isDirtyOrJunkTrack({ artist: a }));
+  const madeForYouSubtitle = cleanedTopArtists.length > 0
+    ? `Dựa trên sở thích của bạn: ${cleanedTopArtists.join(', ')}`
+    : userPreferredCategories.size > 0
+    ? 'Được tuyển chọn theo các thể loại bạn thường nghe'
     : 'Bắt đầu nghe và yêu thích bài hát để cá nhân hóa đề xuất này';
 
   const madeForYouShelf: CuratedShelfData = {
@@ -441,14 +571,14 @@ export function computePersonalizedRecommendations({
     }
   }
 
-  // Jump Back In Shelf from recentPlayed
+  // Jump Back In Shelf from clean recentPlayed
   let recentShelf: CuratedShelfData | null = null;
-  if (recentPlayed.length > 0) {
+  if (cleanRecentPlayed.length > 0) {
     recentShelf = {
       id: 'recently_played_shelf',
       title: 'Nghe lại gần đây',
       subtitle: 'Tiếp tục giai điệu bạn vừa thưởng thức',
-      tracks: recentPlayed.slice(0, 10)
+      tracks: cleanRecentPlayed.slice(0, 10)
     };
   }
 

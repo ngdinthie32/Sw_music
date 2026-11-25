@@ -6,6 +6,7 @@ const artist = 'Kevin MacLeod';
 
 export function normalizeMusicQuery(value: string) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/đ/g, 'd')
+    .replace(/['’]/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 

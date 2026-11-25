@@ -62,6 +62,15 @@ it('renders filter pills and shows teaser banner for guest accounts', () => {
       <DiscoveryView onPlayYouTube={onPlayYouTube} />
     </MemoryRouter>));
 
+    // Single filter bar only (no redundant Daily Mix mood bar)
+    expect(host.querySelectorAll('.daily-mix-mood-bar')).toHaveLength(0);
+    expect(host.querySelectorAll('.discovery-filter-bar')).toHaveLength(1);
+
+    // Daily Mix cards show at most 2 compact text lines (title + subtitle)
+    expect(host.querySelectorAll('.daily-mix-reason')).toHaveLength(0);
+    expect(host.querySelectorAll('.daily-mix-preview')).toHaveLength(0);
+    expect(host.querySelectorAll('.daily-mix-card').length).toBe(4);
+
     // Filter pills rendered
     const pills = host.querySelectorAll('.discovery-filter-pill');
     expect(pills.length).toBeGreaterThanOrEqual(5);

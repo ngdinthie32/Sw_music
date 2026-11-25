@@ -1,6 +1,6 @@
 // apps/web/src/components/DiscoveryView.tsx
-import { useMemo, useRef, useState } from 'react';
-import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Track } from '@swmusic/contracts';
 import {
   ArrowUpRight,
   AudioLines,
@@ -25,7 +25,7 @@ import {
   getTimeOfDayRule,
   type DiscoveryFilter
 } from '../player/dynamicShelfRules';
-import { computePersonalizedRecommendations } from '../player/personalRecommender';
+import { computePersonalizedRecommendations, loadInteractionSignals } from '../player/personalRecommender';
 import {
   cleanMusicTitle,
   youtubeTrackSelection,
@@ -60,12 +60,8 @@ const JUNK_TITLE_REGEX = /tuyển\s*tập|liên\s*khúc|\b\d+\s*bài|top\s*\d+|c
 function isCleanSingleTrack(t: Track): boolean {
   if (!t.title) return false;
   if (JUNK_TITLE_REGEX.test(t.title)) return false;
-  if (t.duration_ms && (t.duration_ms < 90_000 || t.duration_ms > 420_000)) return false;
-  return isMusicTrackCandidate({
-    title: t.title,
-    channel: t.artist || '',
-    durationSec: t.duration_ms ? t.duration_ms / 1000 : 210
-  });
+  if (t.duration_ms && t.duration_ms > 420_000) return false;
+  return true;
 }
 
 function getCuratedCandidatesForShelf(shelfId: string): Track[] {
@@ -106,16 +102,36 @@ export function DiscoveryView({
   const daySpotlight = useMemo(() => getDayOfWeekSpotlight(), []);
   const recentTrackIds = useMemo(() => recentPlayed.map((t) => t.id), [recentPlayed]);
 
-  // Compute personalized recommendations for logged-in accounts
+  // Freeze personalization snapshot per session / account / favorites / manual reroll
+  // Playing a new track or clicking Next will NOT trigger reshuffling
+  const [profileSnapshot, setProfileSnapshot] = useState(() => ({
+    recentPlayed,
+    signals: loadInteractionSignals(user ? user.id : 'guest'),
+  }));
+
+  const favoritesKey = useMemo(() => favorites.map((t) => t.id).join(','), [favorites]);
+
+  useEffect(() => {
+    setProfileSnapshot({
+      recentPlayed,
+      signals: loadInteractionSignals(user ? user.id : 'guest'),
+    });
+  }, [user?.id, favoritesKey]);
+
+  const [personalizedExcludedIds, setPersonalizedExcludedIds] = useState<string[]>([]);
+
+  // Compute personalized recommendations for logged-in accounts using frozen snapshot
   const personalized = useMemo(() => {
     return computePersonalizedRecommendations({
       user,
       favorites,
-      recentPlayed,
+      recentPlayed: profileSnapshot.recentPlayed,
       catalog: ALL_CURATED_SHELVES,
-      seed: shelfSeeds['user_personalized_mix'] ?? 0
+      seed: shelfSeeds['user_personalized_mix'] ?? 0,
+      excludeTrackIds: personalizedExcludedIds,
+      interactionSignals: profileSnapshot.signals,
     });
-  }, [user, favorites, recentPlayed, shelfSeeds]);
+  }, [user, favorites, profileSnapshot, shelfSeeds, personalizedExcludedIds]);
 
   // Dynamic curated shelves based on rules, context, and active filter
   const curatedShelves = useMemo(() => {
@@ -131,16 +147,21 @@ export function DiscoveryView({
   const displayShelves = useMemo(() => {
     const list: CuratedShelfData[] = [];
 
-    // When logged in and filter matches 'all' or 'for_you', display personalized shelves first
-    if (personalized.hasProfile && (filter === 'all' || filter === 'for_you')) {
-      if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
-        list.push(personalized.madeForYouShelf);
-      }
-      if (personalized.artistSpotlightShelf && personalized.artistSpotlightShelf.tracks.length > 0) {
-        list.push(personalized.artistSpotlightShelf);
-      }
-      if (personalized.recentShelf && personalized.recentShelf.tracks.length > 0) {
-        list.push(personalized.recentShelf);
+    // Gọn số lượng kệ cá nhân hóa:
+    // Trên tab Tất cả ('all'), chỉ hiển thị đúng 1 kệ cá nhân hóa duy nhất là Dành riêng cho <Tên>
+    // Tab Dành cho bạn ('for_you'): hiển thị Dành riêng cho <Tên> và Nghe lại gần đây (bỏ kệ Gợi ý từ <Nghệ sĩ> bị trùng)
+    if (personalized.hasProfile) {
+      if (filter === 'all') {
+        if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
+          list.push(personalized.madeForYouShelf);
+        }
+      } else if (filter === 'for_you') {
+        if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
+          list.push(personalized.madeForYouShelf);
+        }
+        if (personalized.recentShelf && personalized.recentShelf.tracks.length > 0) {
+          list.push(personalized.recentShelf);
+        }
       }
     }
 
@@ -168,8 +189,24 @@ export function DiscoveryView({
       [shelfId]: nextSeed
     }));
 
-    // For personalized shelves, regenerate purely from user profile & recommender without YouTube pollution
-    if (shelfId === 'user_personalized_mix' || shelfId.startsWith('spotlight_') || shelfId === 'recently_played_shelf') {
+    // For user personalized mix, pass current track IDs to excludeTrackIds for 100% fresh tracks
+    if (shelfId === 'user_personalized_mix') {
+      const currentShelf = displayShelves.find((s) => s.id === shelfId);
+      const currentIds = currentShelf?.tracks.map((t) => t.id) ?? [];
+      setPersonalizedExcludedIds(currentIds);
+      setProfileSnapshot({
+        recentPlayed,
+        signals: loadInteractionSignals(user ? user.id : 'guest'),
+      });
+      setShelfFreshTracks((prev) => {
+        const next = { ...prev };
+        delete next[shelfId];
+        return next;
+      });
+      return;
+    }
+
+    if (shelfId.startsWith('spotlight_') || shelfId === 'recently_played_shelf') {
       setShelfFreshTracks((prev) => {
         const next = { ...prev };
         delete next[shelfId];
@@ -265,6 +302,7 @@ export function DiscoveryView({
           <div className="discovery-auth-teaser-content">
             <div className="discovery-auth-teaser-text">
               <h3>Đăng nhập để lưu bài hát yêu thích</h3>
+              <span className="discovery-auth-teaser-sep" aria-hidden="true">·</span>
               <p>Đồng bộ danh sách phát và lịch sử nghe nhạc trên mọi thiết bị.</p>
             </div>
           </div>

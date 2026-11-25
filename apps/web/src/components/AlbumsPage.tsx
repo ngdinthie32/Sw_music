@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { Disc3, Play } from 'lucide-react';
 import type { Track, PlaybackContext } from '@swmusic/contracts';
-import { CURATED_ALBUMS, albumTracksToPlayable, albumTracksToAllPlayable, getDailyFeaturedAlbums } from '../data/curatedAlbums';
+import { CURATED_ALBUMS, albumTracksToAllPlayable, getDailyFeaturedAlbums } from '../data/curatedAlbums';
 import type { AlbumDetailData } from './AlbumDetailView';
 import './albums.css';
 
@@ -70,8 +70,8 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
               });
             }
           }
-          const playableNew = newAlbums.filter((a) => albumTracksToPlayable(a.tracks).length > 0);
-          const otherNew = newAlbums.filter((a) => albumTracksToPlayable(a.tracks).length === 0);
+          const playableNew = newAlbums.filter((a) => albumTracksToAllPlayable(a.tracks).length > 0);
+          const otherNew = newAlbums.filter((a) => albumTracksToAllPlayable(a.tracks).length === 0);
           return [...playableNew, ...prev, ...otherNew];
         });
       } catch {
@@ -202,7 +202,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
     const artistName = album.artist_name || (album as any).artist_credit_name || '';
     const year = album.release_date ? album.release_date.slice(0, 4) : '';
     const isPlaying = playingAlbumId === albumId;
-    const canPlay = Boolean(onPlayAlbum && albumTracksToPlayable(album.tracks ?? []).length);
+    const canPlay = Boolean(onPlayAlbum && albumTracksToAllPlayable(album.tracks ?? []).length);
     const swCount = album.swmusic_tracks_count ?? (album.tracks && album.tracks.length > 0 ? album.tracks.length : album.total_tracks) ?? 0;
 
     return (
@@ -239,8 +239,8 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
 
             <div className="album-card-meta">
               <span className="album-meta-year">{year || (album.release_type === 'ep' ? 'EP' : album.release_type === 'single' ? 'Single' : 'Album')}</span>
-              <span className="album-meta-dot">·</span>
-              <span className="album-meta-tracks">{swCount} bài có trong SW Music</span>
+              <span className="album-meta-dot" aria-hidden="true">·</span>
+              <span className="album-meta-tracks">{swCount} bài</span>
             </div>
             {(album as any).data_origin === 'synthetic_fixture' && (
               <span className="album-synthetic-badge">Dữ liệu mô phỏng</span>

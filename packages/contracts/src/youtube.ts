@@ -21,9 +21,13 @@ export const OFFICIAL_YOUTUBE_ID_MAP: Readonly<Record<string, string>> = {
   'cgCA-jP5QSY': 'Yw9Ra2UiVLw', // Chìm Sâu (RPT MCK ft. Trung Trần) - official lyrics video
   'gyBVKtowcXA': 'DcCISK3sCYg', // Có Em (Madihu ft. Low G) - official MV
   'e7kL01wE4oI': 'QZHJi2NKcag', // Bao Nhiêu (Chillies) - official lyric video (fixes 101/150 embed blocked)
+  '__kGJZ-kPno': 'YeiaMdi4uiw', // Hơn Cả Yêu (Đức Phúc) - official lyrics video (fixes 101/150 embed blocked)
+  'B3kL09wE8iU': '4vmq4HpozPA', // Ném Câu Yêu Vào Không Trung (Hoàng Dũng) - official audio (fixes 404)
+  '3xM1kL0C3xY': '8WVtg-89uc8', // Cơn Mưa Ngang Qua (Sơn Tùng M-TP) - official audio (fixes 404)
   'e6kL01wE3oI': 'rIESTKw8oy0', // Future Nostalgia (Dua Lipa) - official audio
   'b8kL01wE3oU': '3Foh5paZVV8', // tỉnh thức sau giấc ngủ đông (GREY D) - official performance
-  'h8kL01wE9jU': 'lldGddG7H8I', // Chúng Ta Của Tương Lai (Instrumental) (Sơn Tùng M-TP)
+  'h8kL01wE9jU': 'UoXllQoqEBY', // Chúng Ta Của Tương Lai (Official Topic Audio - replaces karaoke lldGddG7H8I)
+  'lldGddG7H8I': 'UoXllQoqEBY', // Replace karaoke video with official Topic audio
 };
 
 export function resolveOfficialYouTubeId(id: string): string {
@@ -59,23 +63,20 @@ export function youtubeVideoIdFromUrl(url: URL): string | null {
 export const NON_MUSIC_TITLE_PATTERNS: readonly RegExp[] = [
   // Audiobooks, Stories, Novels
   /\[?\s*(truyện\s*audio|audio\s*truyện|sách\s*nói|audiobook|nghe\s*đọc\s*truyện)\s*\]?/i,
-  /truyện\s*(audio|ma|ngắn|dài|đêm|kiếm hiệp|ngôn tình|trinh thám|tiên hiệp|kinh dị|truyền thanh)?/i,
+  /truyện\s*(?:audio|ma|ngắn|dài|đêm|kiếm\s*hiệp|ngôn\s*tình|trinh\s*thám|tiên\s*hiệp|kinh\s*dị|truyền\s*thanh|cổ\s*tích|đọc\s*đêm)/i,
   /đọc\s*truyện/i,
   /tiểu\s*thuyết/i,
   /sách\s*nói/i,
   /audio\s*book/i,
   /audiobook/i,
   /ngôn\s*tình/i,
-  /tâm\s*sự/i,
+  /radio\s*tâm\s*sự|tâm\s*sự\s*(?:đêm\s*khuya|bạn\s*đọc|thầm\s*kín|cùng\s*thính\s*giả|cuộc\s*sống)/i,
   /kể\s*chuyện/i,
   /nghe\s*truyện/i,
   /diễn\s*đọc/i,
   /giọng\s*đọc/i,
   /audio\s*số\s*\d+/i,
-  /tập\s*\d+/i,
-  /hồi\s*\d+/i,
-  /chương\s*\d+/i,
-  /phần\s*\d+/i,
+  /\b(?:tập|hồi|chương|phần)\s*\d+\b/i,
   /\b(tổng\s*tài|hào\s*môn|nữ\s*phụ|nam\s*chính|xuyên\s*không|trọng\s*sinh|tu\s*tiên|đam\s*mỹ|bách\s*hợp|điền\s*văn|mạt\s*thế|ngược\s*tâm|ngược\s*luyến|hôn\s*nhân|ly\s*hôn|mẹ\s*chồng|nàng\s*dâu|ngoại\s*tình|tiểu\s*tam|đánh\s*ghen)\b/i,
   /cô\s*tưởng|anh\s*tưởng|bà\s*tưởng|ông\s*tưởng/i,
 
@@ -83,24 +84,24 @@ export const NON_MUSIC_TITLE_PATTERNS: readonly RegExp[] = [
   /\bcờ\s*(tướng|vua|úp|thế)\b/i,
   /\b(cao\s*thủ|kỳ\s*thủ|bàn\s*cờ|thế\s*cờ|nước\s*cờ)\b/i,
   /\b(gameplay|gaming|chơi\s*game|streamer|stream|highlight\s*game|liên\s*quân|tốc\s*chiến|fifa|pes|bóng\s*đá)\b/i,
-  /lễ\s*hội/i,
+  /lễ\s*hội\s*(?:truyền\s*thống|văn\s*hóa|khai\s*mạc|lớn|ẩm\s*thực)/i,
   /trò\s*chơi\s*(dân\s*gian)?/i,
 
   // Film, Drama, TV, News, Documentaries
-  /phim\s*(ngắn|bộ|truyền hình|chiếu rạp|tài liệu)?/i,
+  /phim\s+(?:ngắn|bộ|truyền\s*hình|chiếu\s*rạp|tài\s*liệu|hành\s*động|tình\s*cảm|hoạt\s*hình|kinh\s*dị)/i,
   /trọn\s*bộ/i,
   /trailer/i,
   /teaser(?!\s*track)/i,
   /tóm\s*tắt/i,
-  /review/i,
-  /spoil/i,
-  /bình\s*luận/i,
+  /review\s*(?:phim|sản\s*phẩm|công\s*nghệ|sách|truyện|ẩm\s*thực|đồ\s*ăn)/i,
+  /spoil\s*phim/i,
+  /bình\s*luận\s*(?:bóng\s*đá|trận\s*đấu|thời\s*sự|chính\s*trị|phim)/i,
   /thời\s*sự/i,
   /tin\s*tức/i,
   /bản\s*tin/i,
   /phóng\s*sự/i,
   /chuyển\s*động\s*24h/i,
-  /khám\s*phá/i,
+  /khám\s*phá\s*(?:thế\s*giới|bí\s*ẩn|ẩm\s*thực|du\s*lịch|thiên\s*nhiên)/i,
   /bạn\s*có\s*biết/i,
   /phỏng\s*vấn/i,
   /talkshow/i,
@@ -115,15 +116,15 @@ export const NON_MUSIC_TITLE_PATTERNS: readonly RegExp[] = [
   /vlog/i,
   /livestream/i,
   /mukbang/i,
-  /nấu\s*ăn/i,
-  /hướng\s*dẫn/i,
+  /(?:hướng\s*dẫn|công\s*thức|cách|mẹo|bí\s*quyết|vlog)\s*nấu\s*ăn/i,
+  /hướng\s*dẫn\s*(?:nấu\s*ăn|làm|chơi|sử\s*dụng|cài\s*đặt|tải|giải|vẽ|học)/i,
   /tutorial/i,
-  /cách\s*làm/i,
-  /mẹo/i
+  /cách\s*làm\s*(?:bánh|món|đồ|tại\s*nhà)/i,
+  /mẹo\s*(?:vặt|hay|nhỏ|nấu\s*ăn|chơi|làm\s*đẹp)/i
 ];
 
 export const NON_MUSIC_CHANNEL_PATTERNS: readonly RegExp[] = [
-  /truyện/i,
+  /truyện\s*(?:audio|ma|ngắn|dài|đêm|ngôn\s*tình)|đọc\s*truyện/i,
   /sách\s*nói/i,
   /audiobook/i,
   /ngôn\s*tình/i,
@@ -133,7 +134,7 @@ export const NON_MUSIC_CHANNEL_PATTERNS: readonly RegExp[] = [
   /htv\d*$/i,
   /thvl\d*$/i,
   /truyền\s*hình/i,
-  /báo\s*/i,
+  /\b(?:báo\s*(?:thanh\s*niên|tuổi\s*trẻ|vnexpress|lao\s*động|dân\s*trí|nhân\s*dân|tiền\s*phong|pháp\s*luật|công\s*an|người\s*lao\s*động|mới)|vnexpress|dân\s*trí)\b/i,
   /kèn\s*audio/i,
   /ngân\s*audio/i,
   /audio\s*quán/i,

@@ -47,6 +47,10 @@ export function PlayerBar({
   youtube,
   onYouTubeSeek,
   onYouTubeVolume,
+  volume: controlledVolume,
+  muted: controlledMuted,
+  onVolumeChange: controlledVolumeChange,
+  onToggleMute: controlledToggleMute,
   shuffle = false,
   onToggleShuffle,
   repeat = 'off',
@@ -69,6 +73,10 @@ export function PlayerBar({
   youtube?: YouTubePlayback | null;
   onYouTubeSeek?: (seconds: number) => void;
   onYouTubeVolume?: (volume: number) => void;
+  volume?: number;
+  muted?: boolean;
+  onVolumeChange?: (volume: number) => void;
+  onToggleMute?: () => void;
   shuffle?: boolean;
   onToggleShuffle?: () => void;
   repeat?: keyof typeof repeatLabels;
@@ -76,9 +84,27 @@ export function PlayerBar({
   shortcutsEnabled?: boolean;
 }) {
   const state = useSyncExternalStore(player.subscribe, player.getSnapshot);
-  const [volume, setVolume] = useState(1);
-  const [muted, setMuted] = useState(false);
-  const audibleVolume = muted ? 0 : volume;
+  const [internalVolume, setInternalVolume] = useState(() => {
+    try {
+      const stored = localStorage.getItem('swmusic.volume');
+      if (stored !== null) {
+        const v = parseFloat(stored);
+        if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+      }
+    } catch {}
+    return 1;
+  });
+  const [internalMuted, setInternalMuted] = useState(() => {
+    try {
+      return localStorage.getItem('swmusic.muted') === 'true';
+    } catch {}
+    return false;
+  });
+
+  const isControlled = controlledVolume !== undefined;
+  const currentVolume = isControlled ? controlledVolume : internalVolume;
+  const currentMuted = controlledMuted !== undefined ? controlledMuted : internalMuted;
+  const audibleVolume = currentMuted ? 0 : currentVolume;
 
   const isYouTube = Boolean(youtube?.video);
   const isLoading = isYouTube ? Boolean(youtube?.loading) : state.phase === 'loading';
@@ -96,26 +122,45 @@ export function PlayerBar({
   const phaseMessage = checkingAvailability ? 'Đang kiểm tra nguồn phát…' : isLoading ? 'Đang tải nhạc…' : isBuffering ? 'Đang đệm…' : '';
 
   const handleVolumeChange = (v: number) => {
-    setVolume(v);
-    setMuted(v === 0);
-    if (isYouTube) {
-      onYouTubeVolume?.(v);
-    } else {
-      player.volume(v);
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+    if (controlledVolumeChange) {
+      controlledVolumeChange(clamped);
+      return;
     }
+    setInternalVolume(clamped);
+    const isMute = clamped === 0;
+    setInternalMuted(isMute);
+    try {
+      localStorage.setItem('swmusic.volume', String(clamped));
+      localStorage.setItem('swmusic.muted', String(isMute));
+    } catch {}
+    const audible = isMute ? 0 : clamped;
+    player.volume(audible);
+    onYouTubeVolume?.(audible);
   };
 
   const toggleMute = () => {
-    if (muted) {
-      const restoredVolume = volume || 0.5;
-      setVolume(restoredVolume);
-      setMuted(false);
-      if (isYouTube) onYouTubeVolume?.(restoredVolume);
-      else player.volume(restoredVolume);
+    if (controlledToggleMute) {
+      controlledToggleMute();
+      return;
+    }
+    if (currentMuted) {
+      const restoredVolume = currentVolume || 0.5;
+      setInternalVolume(restoredVolume);
+      setInternalMuted(false);
+      try {
+        localStorage.setItem('swmusic.volume', String(restoredVolume));
+        localStorage.setItem('swmusic.muted', 'false');
+      } catch {}
+      player.volume(restoredVolume);
+      onYouTubeVolume?.(restoredVolume);
     } else {
-      setMuted(true);
-      if (isYouTube) onYouTubeVolume?.(0);
-      else player.volume(0);
+      setInternalMuted(true);
+      try {
+        localStorage.setItem('swmusic.muted', 'true');
+      } catch {}
+      player.volume(0);
+      onYouTubeVolume?.(0);
     }
   };
 
@@ -127,9 +172,9 @@ export function PlayerBar({
 
     if (event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
-      const step = event.key === 'ArrowUp' ? 5 : -5;
-      const percent = Math.round(audibleVolume * 100) + step;
-      handleVolumeChange(Math.min(100, Math.max(0, percent)) / 100);
+      const step = event.key === 'ArrowUp' ? 0.1 : -0.1;
+      const nextVal = Math.min(1, Math.max(0, Math.round((audibleVolume + step) * 100) / 100));
+      handleVolumeChange(nextVal);
     } else if (!event.ctrlKey && !event.repeat && event.key.toLowerCase() === 'm') {
       event.preventDefault();
       toggleMute();
@@ -137,11 +182,11 @@ export function PlayerBar({
   });
 
   useEffect(() => {
-    if (!shortcutsEnabled || isYouTube) return;
+    if (!shortcutsEnabled) return;
     const onKeyDown = (event: KeyboardEvent) => handleVolumeShortcut(event);
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shortcutsEnabled, isYouTube]);
+  }, [shortcutsEnabled]);
 
   return (
     <footer className="player-bar" aria-label="Trình phát nhạc">
@@ -149,15 +194,18 @@ export function PlayerBar({
       <div className="player-track-info">
         <div className="player-track-summary">
           {artwork ? (
-            <img
-              key={artwork}
-              src={artwork}
-              alt=""
-              className="player-thumb"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
+            <span className="player-thumb">
+              <img
+                key={artwork}
+                src={artwork}
+                alt=""
+                className={`player-thumb-img${isYouTube ? ' is-yt' : ''}`}
+                onError={(e) => {
+                  const thumbWrap = e.currentTarget.parentElement;
+                  if (thumbWrap) thumbWrap.style.display = 'none';
+                }}
+              />
+            </span>
           ) : (
             <span className="player-thumb player-thumb-placeholder" aria-hidden="true">
               <Disc3 size={22} />
@@ -203,7 +251,7 @@ export function PlayerBar({
       {/* Center: Playback Controls & Scrubber */}
       <div className="player-center">
         <div className="player-controls">
-          {!isYouTube && onToggleShuffle && (
+          {onToggleShuffle && (
             <button
               type="button"
               className="ctrl-btn player-mode-btn"
@@ -243,7 +291,7 @@ export function PlayerBar({
           >
             <SkipForward size={18} />
           </button>
-          {!isYouTube && onCycleRepeat && (
+          {onCycleRepeat && (
             <button
               type="button"
               className="ctrl-btn player-mode-btn"
@@ -321,7 +369,7 @@ export function PlayerBar({
 
       {phaseMessage && <p className="player-phase" role="status">{phaseMessage}</p>}
       {isYouTube && youtube?.error && !phaseMessage && (
-        <div className="player-error" role="alert" style={{display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center'}}>
+        <div className="player-error" role="alert">
           <span>{youtube.error}</span>
           {youtube.blockedUrl && (
             <a
@@ -336,8 +384,8 @@ export function PlayerBar({
           {youtube.errorCode === 5 && (
             <button
               type="button"
+              className="player-error-action"
               onClick={onTogglePlayback}
-              style={{background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '4px', padding: '2px 8px', fontSize: '11px', cursor: 'pointer'}}
             >
               Thử lại
             </button>
@@ -345,8 +393,8 @@ export function PlayerBar({
           {next && (
             <button
               type="button"
+              className="player-error-action"
               onClick={next}
-              style={{background: 'rgba(255,255,255,0.1)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '4px', padding: '2px 8px', fontSize: '11px', cursor: 'pointer'}}
             >
               Bài tiếp theo
             </button>

@@ -2,7 +2,7 @@ import type {ReactNode} from 'react';
 import {ArrowUpRight, Clock3, Heart, Play, Shuffle} from 'lucide-react';
 import {Link} from 'react-router-dom';
 import type {PlaybackContext, Track} from '@swmusic/contracts';
-import {isInAppTrack} from '../player/trackSources';
+import {isInAppTrack, youtubeTrackSelection} from '../player/trackSources';
 import './favorites.css';
 
 type FavoritesPageProps = {
@@ -14,13 +14,15 @@ type FavoritesPageProps = {
   checkingAvailability: boolean;
   canPlayTrack?: (track: Track) => boolean;
   onOpenProfile: () => void;
-  onPlay: (track: Track, context: PlaybackContext, queue?: Track[]) => void;
+  onPlay: (track: Track, context: PlaybackContext, queue?: Track[], replaceQueue?: boolean) => void;
   renderTrack: (track: Track, index: number, context: PlaybackContext) => ReactNode;
 };
 
 const favoriteContext = {context_type: 'playlist', context_id: 'favorites'} as const;
 
-export function FavoritesPage({tracks, hasProfile, loading, loadError, onRetry, checkingAvailability, canPlayTrack = isInAppTrack, onOpenProfile, onPlay, renderTrack}: FavoritesPageProps) {
+const defaultCanPlayTrack = (track: Track) => isInAppTrack(track) || Boolean(youtubeTrackSelection(track));
+
+export function FavoritesPage({tracks, hasProfile, loading, loadError, onRetry, checkingAvailability, canPlayTrack = defaultCanPlayTrack, onOpenProfile, onPlay, renderTrack}: FavoritesPageProps) {
   const playable = tracks.filter(canPlayTrack);
   const first = playable[0];
   const firstRank = first ? tracks.indexOf(first) + 1 : undefined;
@@ -33,7 +35,7 @@ export function FavoritesPage({tracks, hasProfile, loading, loadError, onRetry, 
       const other = Math.floor(Math.random() * (index + 1));
       [queue[index], queue[other]] = [queue[other], queue[index]];
     }
-    if (queue[0]) onPlay(queue[0], {...favoriteContext, context_id: 'favorites_shuffle', rank: 1}, queue);
+    if (queue[0]) onPlay(queue[0], {...favoriteContext, context_id: 'favorites_shuffle', rank: 1}, queue, true);
   };
 
   return (
@@ -63,7 +65,7 @@ export function FavoritesPage({tracks, hasProfile, loading, loadError, onRetry, 
           {first && <div className="favorites-controls">
             <button type="button" className="favorites-play" disabled={checkingAvailability}
               data-track-id={first.id} data-context-type="playlist" data-context-id="favorites" data-rank={firstRank}
-              onClick={() => onPlay(first, {...favoriteContext, rank: firstRank}, playable)}>
+              onClick={() => onPlay(first, {...favoriteContext, rank: firstRank}, playable, true)}>
               <Play size={17} fill="currentColor" aria-hidden="true" />
               {playable.length === tracks.length ? 'Phát tất cả' : 'Phát các bài có audio'}
             </button>

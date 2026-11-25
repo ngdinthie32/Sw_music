@@ -70,7 +70,7 @@ describe('AlbumsPage', () => {
     expect(container.textContent).not.toContain('After Hours');
   });
 
-  it('keeps external-only album cards linked to their track lists', async () => {
+  it('enables in-app quick play on curated YouTube albums and links to their track lists', async () => {
     const onPlayAlbum = vi.fn();
 
     await act(async () => {
@@ -83,9 +83,16 @@ describe('AlbumsPage', () => {
       );
     });
 
-    expect(container.querySelector('.album-quick-play')).toBeNull();
+    const quickPlay = container.querySelector<HTMLButtonElement>('.album-quick-play');
+    expect(quickPlay).not.toBeNull();
     expect(container.querySelector('a[href="/album/album_citopia"]')).toBeTruthy();
-    expect(onPlayAlbum).not.toHaveBeenCalled();
+
+    await act(async () => {
+      quickPlay!.click();
+    });
+    expect(onPlayAlbum).toHaveBeenCalledTimes(1);
+    expect(onPlayAlbum.mock.calls[0][1].length).toBeGreaterThan(0);
+    expect(onPlayAlbum.mock.calls[0][1][0].provider).toBe('youtube');
   });
 
   it('plays native album tracks through the provided queue callback', async () => {
@@ -103,7 +110,7 @@ describe('AlbumsPage', () => {
     await act(async () => {
       root.render(createElement(MemoryRouter, null, createElement(AlbumsPage, {onPlayAlbum})));
     });
-    const playBtn = container.querySelector<HTMLButtonElement>('.album-quick-play');
+    const playBtn = container.querySelector<HTMLButtonElement>('[data-album-id="native-album"] .album-quick-play');
     expect(playBtn).toBeTruthy();
     await act(async () => {playBtn!.click();});
 
@@ -143,7 +150,7 @@ describe('AlbumsPage', () => {
         loadMoreBtn.click();
       });
     }
-    expect(container.textContent).toContain('7 bài có trong SW Music');
+    expect(container.textContent).toContain('7 bài');
     expect(container.querySelector('.album-artwork-fallback')).toBeTruthy();
   });
 });

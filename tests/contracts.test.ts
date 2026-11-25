@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync,readdirSync} from 'node:fs';
-import {eventSchema,summarizePlay,type ListeningEvent} from '@swmusic/contracts';
+import {eventSchema, isMusicTrackCandidate, summarizePlay, type ListeningEvent} from '@swmusic/contracts';
 describe('event fixtures',()=>{
   for(const file of readdirSync('tests/fixtures').filter(n=>n.endsWith('.json'))){
     const fixture=JSON.parse(readFileSync(`tests/fixtures/${file}`,'utf8')) as {events:ListeningEvent[];expected:Record<string,unknown>};
@@ -81,5 +81,16 @@ describe('event fixtures',()=>{
     expect(summary.completed).toBe(true);
     expect(summary.early_skip).toBe(false); // Must not be classified as early_skip because completed takes precedence
     expect(summary.outcome).toBe('complete');
+  });
+
+  it('allows legitimate songs like Nấu Ăn Cho Em while blocking explicit non-music content', () => {
+    expect(isMusicTrackCandidate({ title: 'Nấu Ăn Cho Em', channel: 'Đen Vâu Official', durationSec: 270 })).toBe(true);
+    expect(isMusicTrackCandidate({ title: 'Tâm Sự Với Người Lạ', channel: 'Tiên Cookie', durationSec: 230 })).toBe(true);
+    expect(isMusicTrackCandidate({ title: 'Báo Thức', channel: 'Indie Artist', durationSec: 195 })).toBe(true);
+
+    expect(isMusicTrackCandidate({ title: 'Hướng Dẫn Nấu Ăn Ngon Tại Nhà', channel: 'Bếp Nhà', durationSec: 300 })).toBe(false);
+    expect(isMusicTrackCandidate({ title: 'Radio Tâm Sự Đêm Khuya', channel: 'Tâm Sự', durationSec: 300 })).toBe(false);
+    expect(isMusicTrackCandidate({ title: 'Lễ Hội Truyền Thống Quê Hương', channel: 'VTV4', durationSec: 300 })).toBe(false);
+    expect(isMusicTrackCandidate({ title: 'Bản tin tối nay', channel: 'Báo Thanh Niên', durationSec: 240 })).toBe(false);
   });
 });

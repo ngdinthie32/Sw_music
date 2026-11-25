@@ -43,6 +43,20 @@ type State = {
 
 export class PlayerEngine {
   private audio: HTMLAudioElement | null = null;
+  private currentVolume: number = (() => {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const storedMuted = localStorage.getItem('swmusic.muted') === 'true';
+        if (storedMuted) return 0;
+        const storedVol = localStorage.getItem('swmusic.volume');
+        if (storedVol !== null) {
+          const v = parseFloat(storedVol);
+          if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+        }
+      }
+    } catch {}
+    return 1;
+  })();
   private listeners = new Set<() => void>();
   private cleanup: (() => void) | null = null;
   private snapshot: State = {track: null, phase: 'idle', playing: false, position: 0, duration: 0, error: null};
@@ -156,6 +170,7 @@ export class PlayerEngine {
   private getAudio(): HTMLAudioElement {
     if (!this.audio) {
       this.audio = new Audio();
+      this.audio.volume = this.currentVolume;
     }
     return this.audio;
   }
@@ -461,7 +476,8 @@ export class PlayerEngine {
   };
 
   volume = (value: number) => {
-    const clamped = Math.min(1, Math.max(0, value));
+    const clamped = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 1));
+    this.currentVolume = clamped;
     if (this.audio) this.audio.volume = clamped;
   };
 }

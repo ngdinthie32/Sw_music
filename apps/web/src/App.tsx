@@ -1,9 +1,7 @@
 import { useCallback, useRef, useState, useEffect, useSyncExternalStore, useMemo } from 'react';
-import { NavLink, Navigate, Route, Routes, Link, useLocation } from 'react-router-dom';
+import { NavLink, Route, Routes, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Search,
   AudioLines,
-  ArrowUpRight,
   ListPlus,
   ListStart,
   Disc3,
@@ -15,11 +13,9 @@ import {
   User,
   X,
   BarChart3,
-  ListMusic,
-  Play,
-  LoaderCircle
+  ListMusic
 } from 'lucide-react';
-import { isMusicTrackCandidate, type EndReason, type Track, type PlaybackContext } from '@swmusic/contracts';
+import type { EndReason, Track, PlaybackContext } from '@swmusic/contracts';
 import { player } from './player/engine';
 import { PlayerBar } from './components/PlayerBar';
 import { QueuePanel } from './components/QueuePanel';
@@ -36,22 +32,30 @@ import { AlbumsPage } from './components/AlbumsPage';
 import { DiscoveryView } from './components/DiscoveryView';
 import { YouTubePlaylistsPage } from './components/YouTubePlaylistsPage';
 import { YouTubeEmbedPlayer, type YouTubeControls, type YouTubePlayback } from './components/YouTubeEmbedPlayer';
-import { SearchHistory } from './components/SearchBrowse';
+import { CommandPaletteSearch } from './components/CommandPaletteSearch';
+import { TopbarSearch } from './components/TopbarSearch';
+import { SearchResultsPage } from './components/SearchResultsPage';
+import {
+  RECENT_SEARCH_KEY,
+  readRichRecentSearches,
+  upsertRichRecentSearch,
+  type RichRecentSearch,
+} from './components/useUnifiedSearch';
 import { AttributionBadge } from './components/AttributionBadge';
 import { listLocalTracks, type LocalTrack } from './player/localLibrary';
 import { appendQueue, appendToEndQueue, currentIndex, deleteFromQueue, editUpcoming, insertNextQueue, selectQueue, upcomingEntries, type QueueTrack } from './player/playbackQueue';
 import { audioRadioContext, audioRadioPool, buildComprehensiveRadioPool, extendAudioRadioQueue, licensedAudioContext, startAudioRadioQueue } from './player/audioRadio';
 import { nextQueueEntry, nextRepeatMode, previousQueueEntry, setQueueShuffle, type RepeatMode, type TransportQueue } from './player/queueTransport';
 import { useTelemetryConsent } from './analytics/useTelemetryConsent';
-import { normalizeMusicQuery } from './data/openCatalog';
+import { getOpenCatalogTrack, normalizeMusicQuery, openCatalogShelves } from './data/openCatalog';
 import { ALL_HOT_TRACKS, ALL_CURATED_SHELVES } from './data/curatedTracks';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from './data/curatedAlbums';
-import { youtubeTrackSelection, parseYouTubeSelection, resolveOfficialYouTubeId, cleanMusicTitle, isInAppTrack, type YouTubeSelection, type YouTubeVideo } from './player/trackSources';
+import { youtubeCuratedSongPool } from './data/youtubeDiscoveryCatalog';
+import { youtubeTrackSelection, parseYouTubeSelection, resolveOfficialYouTubeId, isInAppTrack, type YouTubeSelection, type YouTubeVideo } from './player/trackSources';
+import { MAX_HISTORY, MAX_SEEN_HISTORY, TARGET_UPCOMING, shuffleYouTubeQueue, transitionYouTubeQueue } from './player/youtubeAutoplay';
 import { saveInteractionSignal, clearInteractionSignals } from './player/personalRecommender';
 import { useAccountState } from './account/useAccountState';
 
-const recentSearchKey = 'swmusic.recent-searches';
-const recentSearchLimit = 6;
 const queueSessionKey = 'swmusic.queue_session.v1';
 const lastPlaybackKey = 'swmusic.last_playback.v1';
 
@@ -76,25 +80,6 @@ function loadSavedQueue(): TransportQueue {
 const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL?.trim();
 const supportLink = supportEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail) ? `mailto:${supportEmail}` : undefined;
 
-const fullAutoplayPool: YouTubeVideo[] = (() => {
-  const shelfVideos = ALL_CURATED_SHELVES.flatMap((s) => s.tracks)
-    .map(youtubeTrackSelection)
-    .filter((v): v is YouTubeVideo => Boolean(v));
-  const hotVideos = ALL_HOT_TRACKS.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => Boolean(v));
-  const seen = new Set<string>();
-  const list: YouTubeVideo[] = [];
-  for (const v of [...hotVideos, ...shelfVideos]) {
-    if (!seen.has(v.id)) {
-      seen.add(v.id);
-      list.push(v);
-    }
-  }
-  return list;
-})();
-const youtubeAutoplayPool = fullAutoplayPool;
-const licensedAudio = audioRadioPool([]);
-const trackIdentity = (track: Track) => `${normalizeMusicQuery(track.title)}|${normalizeMusicQuery(track.artist)}`;
-
 export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
   const cleanId = resolveOfficialYouTubeId(video.id);
   return {
@@ -103,39 +88,60 @@ export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0)
     artist: video.artist || 'YouTube',
     artwork_url: `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
     provider: 'youtube',
+    youtube_id: cleanId,
     source_url: `https://www.youtube.com/watch?v=${cleanId}`,
     streamable: true,
+    analytics_allowed: false,
     duration_ms: Math.round(durationSeconds * 1000),
   };
 }
 
-function readRecentSearches(): string[] {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(recentSearchKey) ?? '[]');
-    if (Array.isArray(stored)) {
-      return stored.filter((value): value is string => typeof value === 'string' && Boolean(value.trim()) && value.length <= 120)
-        .slice(0, recentSearchLimit);
+const CURATED_JUNK_REGEX = /tuy[eể]n\s*t[aậ]p|li[eê]n\s*kh[uú]c|\b\d+\s*b[aà]i|top\s*\d+|\bkaraoke\b|beat\s*chu[aâ]n|mashup|nonstop/i;
+
+const fullAutoplayPool: YouTubeVideo[] = (() => {
+  const shelfTracks = ALL_CURATED_SHELVES.flatMap((s) => s.tracks);
+  const albumTracks = CURATED_ALBUMS.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+  const curatedPoolTracks = youtubeCuratedSongPool.map((v) => toYouTubeTrack(v, (v.duration_ms ?? 210000) / 1000));
+  const seen = new Set<string>();
+  const list: YouTubeVideo[] = [];
+  for (const track of [...ALL_HOT_TRACKS, ...shelfTracks, ...albumTracks, ...curatedPoolTracks]) {
+    if (track.provider !== 'youtube' && !track.youtube_id) continue;
+    if (!track.title || CURATED_JUNK_REGEX.test(track.title)) continue;
+    const video = youtubeTrackSelection(track);
+    if (!video) continue;
+    const normId = resolveOfficialYouTubeId(video.id);
+    if (!seen.has(normId)) {
+      seen.add(normId);
+      list.push({
+        ...video,
+        id: normId,
+        artwork_url: track.artwork_url ?? `https://i.ytimg.com/vi/${normId}/hqdefault.jpg`,
+        duration_ms: track.duration_ms
+      });
     }
-  } catch { /* The current session can still remember search terms. */ }
-  return [];
-}
+  }
+  return list;
+})();
+const youtubeAutoplayPool = fullAutoplayPool;
+const licensedAudio = audioRadioPool([]);
+const trackIdentity = (track: Track) => `${normalizeMusicQuery(track.title)}|${normalizeMusicQuery(track.artist)}`;
 
 export default function App() {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const main = useRef<HTMLElement>(null);
-  const searchInput = useRef<HTMLInputElement>(null);
-  const searchBox = useRef<HTMLDivElement>(null);
 
   // Search state
   const [query, setQuery] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [recentSearches, setRecentSearches] = useState(readRecentSearches);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<RichRecentSearch[]>(readRichRecentSearches);
+  const recentSearchTerms = useMemo(() => recentSearches.map((entry) => entry.query), [recentSearches]);
+  const urlSearchQuery = useMemo(() => (pathname === '/search' ? new URLSearchParams(search).get('q') ?? '' : ''), [pathname, search]);
 
   // Auth & UI state
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
-  const [continuous, setContinuous] = useState(true);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const lastLoggedTrackRef = useRef<{ trackId: string; userId: string | null } | null>(null);
   const [recentPlayed, setRecentPlayed] = useState<Track[]>(() => {
@@ -149,48 +155,207 @@ export default function App() {
     }
   });
 
-  // YouTube audio-only playback state
+  // YouTube audio-only playback state (persistent queue & seen history across track switches)
   const [youtubeSelection, setYoutubeSelection] = useState<YouTubeSelection | null>(null);
   const [youtubePlayback, setYoutubePlayback] = useState<YouTubePlayback | null>(null);
-  const [youtubeNonce, setYoutubeNonce] = useState(0);
   const youtubeControls = useRef<YouTubeControls | null>(null);
+  const youtubeActiveRef = useRef<boolean>(false);
+  const youtubeSeenHistoryRef = useRef<string[]>([]);
+  const youtubeUnavailableIdsRef = useRef<Set<string>>(new Set());
+  const youtubeQueueStateRef = useRef<{ queue: YouTubeVideo[]; index: number }>({ queue: [], index: 0 });
+  const youtubePlayReqSeqRef = useRef<number>(0);
+  const youtubeSelectionRef = useRef<YouTubeSelection | null>(null);
+  youtubeSelectionRef.current = youtubeSelection;
+  const youtubePlaybackRef = useRef<YouTubePlayback | null>(null);
+  youtubePlaybackRef.current = youtubePlayback;
+  const repeatRef = useRef<RepeatMode>(repeat);
+  repeatRef.current = repeat;
+  const [youtubeShuffle, setYoutubeShuffle] = useState(false);
+  const youtubeShuffleRef = useRef(false);
+  youtubeShuffleRef.current = youtubeShuffle;
+  const youtubeShuffleOrderRef = useRef<readonly string[] | undefined>(undefined);
+
+  // Unified volume state across the app
+  const [volume, setVolume] = useState<number>(() => {
+    try {
+      const stored = localStorage.getItem('swmusic.volume');
+      if (stored !== null) {
+        const v = parseFloat(stored);
+        if (Number.isFinite(v)) return Math.max(0, Math.min(1, v));
+      }
+    } catch {}
+    return 1;
+  });
+  const [muted, setMuted] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('swmusic.muted') === 'true';
+    } catch {}
+    return false;
+  });
+  const audibleVolume = muted ? 0 : volume;
+
+  const handleVolumeChange = useCallback((v: number) => {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+    setVolume(clamped);
+    const isMute = clamped === 0;
+    setMuted(isMute);
+    try {
+      localStorage.setItem('swmusic.volume', String(clamped));
+      localStorage.setItem('swmusic.muted', String(isMute));
+    } catch {}
+    const audible = isMute ? 0 : clamped;
+    player.volume(audible);
+    youtubeControls.current?.volume(audible);
+  }, []);
+
+  const handleToggleMute = useCallback(() => {
+    if (muted) {
+      const restored = volume || 0.5;
+      setVolume(restored);
+      setMuted(false);
+      try {
+        localStorage.setItem('swmusic.volume', String(restored));
+        localStorage.setItem('swmusic.muted', 'false');
+      } catch {}
+      player.volume(restored);
+      youtubeControls.current?.volume(restored);
+    } else {
+      setMuted(true);
+      try {
+        localStorage.setItem('swmusic.muted', 'true');
+      } catch {}
+      player.volume(0);
+      youtubeControls.current?.volume(0);
+    }
+  }, [muted, volume]);
+
+  const syncYouTubeQueue = useCallback((
+    nextQueue: YouTubeVideo[],
+    playbackPatch?: Partial<YouTubePlayback>,
+    syncOpts?: { skipRefill?: boolean }
+  ) => {
+    youtubeQueueStateRef.current = {
+      queue: nextQueue,
+      index: youtubeQueueStateRef.current.index,
+    };
+    setYoutubeSelection((prev) => (prev ? { ...prev, queue: nextQueue } : prev));
+    setYoutubePlayback((prev) => (prev ? { ...prev, queue: nextQueue, ...playbackPatch } : prev));
+    youtubeControls.current?.syncQueue?.(nextQueue, syncOpts);
+  }, []);
 
   const openYouTube = useCallback((selection: YouTubeSelection) => {
+    youtubeActiveRef.current = true;
     player.pause();
-    setYoutubeNonce((n) => n + 1);
+    const nextPlayReqId = ++youtubePlayReqSeqRef.current;
+
+    const curSel = youtubeSelectionRef.current;
+    const curPlay = youtubePlaybackRef.current;
+    const hasActiveQueueSession = Boolean(curSel && !curSel.playlist);
+    const activeQueue = hasActiveQueueSession
+      ? (youtubeQueueStateRef.current.queue.length
+          ? youtubeQueueStateRef.current.queue
+          : (curPlay?.queue ?? curSel?.queue ?? (curSel ? [curSel] : [])))
+      : [];
+    const activeIndex = hasActiveQueueSession
+      ? Math.max(0, Math.min(youtubeQueueStateRef.current.index ?? curPlay?.index ?? 0, Math.max(0, activeQueue.length - 1)))
+      : 0;
+
+    let finalSelection: YouTubeSelection;
+    let finalQueue: YouTubeVideo[] | undefined;
+
+    if (selection.playlist) {
+      finalSelection = {
+        ...selection,
+        playRequestId: nextPlayReqId,
+      };
+      finalQueue = selection.queue ? [...selection.queue] : undefined;
+      youtubeQueueStateRef.current = { queue: finalQueue ?? [], index: 0 };
+    } else {
+      const transitioned = transitionYouTubeQueue({
+        currentQueue: activeQueue,
+        currentSlot: activeIndex,
+        hasActiveSession: hasActiveQueueSession,
+        selection,
+        pool: youtubeAutoplayPool,
+        seenHistory: youtubeSeenHistoryRef.current,
+        unavailableIds: youtubeUnavailableIdsRef.current,
+        continuous: true,
+        repeat: repeatRef.current,
+        targetUpcoming: TARGET_UPCOMING,
+        maxHistory: MAX_HISTORY,
+        maxSeenHistory: MAX_SEEN_HISTORY,
+      });
+      youtubeSeenHistoryRef.current = transitioned.seenHistory;
+      let nextQueue = transitioned.queue;
+      const nextSlot = transitioned.currentSlot;
+      if (youtubeShuffleRef.current && (selection.replaceQueue === true || !hasActiveQueueSession)) {
+        const shuffled = shuffleYouTubeQueue(nextQueue, nextSlot, true);
+        nextQueue = shuffled.queue;
+        youtubeShuffleOrderRef.current = shuffled.shuffleOrder;
+      }
+      youtubeQueueStateRef.current = { queue: nextQueue, index: nextSlot };
+      finalQueue = nextQueue;
+      const resolvedHead = nextQueue[nextSlot] ?? selection;
+      finalSelection = {
+        ...selection,
+        ...resolvedHead,
+        queue: nextQueue,
+        queueName: selection.queueName ?? curSel?.queueName,
+        playRequestId: nextPlayReqId,
+      };
+    }
+
+    const nextCount = (finalQueue?.length ?? 0) || 1;
+    const nextIndex = selection.playlist ? 0 : youtubeQueueStateRef.current.index;
     setYoutubePlayback({
-      video: selection,
+      video: finalSelection,
       playing: false,
       ready: false,
       loading: true,
-      volume: 1,
+      volume: audibleVolume,
       position: 0,
       duration: 0,
-      count: (selection.queue?.length ?? 0) || 1,
-      index: 0,
-      canContinue: true,
+      count: nextCount,
+      index: nextIndex,
+      canContinue: Boolean(!selection.playlist && repeatRef.current === 'off'),
       error: null,
       errorCode: null,
       blockedUrl: null,
-      queue: selection.queue ? [...selection.queue] : undefined,
+      queue: finalQueue,
     });
-    setYoutubeSelection(selection);
-  }, []);
+    setYoutubeSelection(finalSelection);
+  }, [audibleVolume]);
 
   const closeYouTube = useCallback(() => {
+    youtubeActiveRef.current = false;
+    youtubeControls.current?.pause();
+    youtubeQueueStateRef.current = { queue: [], index: 0 };
+    youtubeShuffleOrderRef.current = undefined;
+    youtubeShuffleRef.current = false;
+    setYoutubeShuffle(false);
     setYoutubeSelection(null);
     setYoutubePlayback(null);
   }, []);
 
   const updateYouTubePlayback = useCallback((patch: Partial<YouTubePlayback>) => {
-    setYoutubePlayback((prev) => (prev ? { ...prev, ...patch } : (patch as YouTubePlayback)));
+    if (!youtubeActiveRef.current) return;
+    setYoutubePlayback((prev) => {
+      const nextState = prev ? { ...prev, ...patch } : null;
+      if (nextState) {
+        youtubeQueueStateRef.current = {
+          queue: nextState.queue ?? youtubeQueueStateRef.current.queue,
+          index: typeof nextState.index === 'number' ? nextState.index : youtubeQueueStateRef.current.index,
+        };
+      }
+      return nextState;
+    });
   }, []);
 
   const handleBotPlay = useCallback(async (queryOrUrl: string) => {
     try {
       const parsed = parseYouTubeSelection(queryOrUrl);
       if (parsed) {
-        openYouTube({ ...parsed, queue: youtubeAutoplayPool });
+        openYouTube({ ...parsed, queue: parsed.playlist ? undefined : [parsed] });
         return { ok: true, title: parsed.title };
       }
       // Match against official curated library first for song/artist queries
@@ -201,7 +366,7 @@ export default function App() {
           (song) => normalizeMusicQuery(song.title).includes(norm) || normalizeMusicQuery(`${song.title} ${song.artist ?? ''}`).includes(norm)
         );
         if (matched) {
-          openYouTube({ ...matched, queue: youtubeAutoplayPool });
+          openYouTube({ ...matched, queue: [matched] });
           return { ok: true, title: matched.title };
         }
       }
@@ -213,9 +378,8 @@ export default function App() {
             id: data.track.id,
             title: data.track.title || queryOrUrl,
             artist: data.track.artist,
-            queue: youtubeAutoplayPool,
           };
-          openYouTube(selection);
+          openYouTube({ ...selection, queue: [selection] });
           return { ok: true, title: selection.title };
         }
       }
@@ -225,17 +389,34 @@ export default function App() {
     }
   }, [openYouTube]);
 
+  const insertManualYouTubeVideo = useCallback((manualVideo: YouTubeVideo, atFront: boolean): boolean => {
+    const curSel = youtubeSelectionRef.current;
+    if (!curSel) return false;
+    const curPlay = youtubePlaybackRef.current;
+    const curQueue = youtubeQueueStateRef.current.queue.length
+      ? youtubeQueueStateRef.current.queue
+      : (curPlay?.queue ?? curSel.queue ?? [curSel]);
+    const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+    const cleanTargetId = resolveOfficialYouTubeId(manualVideo.id);
+    const sanitizedQueue = atFront
+      ? curQueue.filter((item, idx) => idx <= curIdx || item.manual === true || resolveOfficialYouTubeId(item.id) !== cleanTargetId)
+      : curQueue;
+    let insertIdx = curIdx + 1;
+    if (!atFront) {
+      while (insertIdx < sanitizedQueue.length && sanitizedQueue[insertIdx]?.manual) insertIdx++;
+    }
+    const nextQueue = [...sanitizedQueue.slice(0, insertIdx), manualVideo, ...sanitizedQueue.slice(insertIdx)];
+    syncYouTubeQueue(nextQueue, { count: nextQueue.length });
+    return true;
+  }, [syncYouTubeQueue]);
+
   const handleBotQueue = useCallback(async (queryOrUrl: string) => {
     try {
       const parsed = parseYouTubeSelection(queryOrUrl);
       if (parsed) {
-        if (youtubeSelection) {
-          setYoutubeSelection((prev) => prev ? {
-            ...prev,
-            queue: [...(prev.queue ?? []), parsed]
-          } : { ...parsed, queue: youtubeAutoplayPool });
-        } else {
-          openYouTube({ ...parsed, queue: youtubeAutoplayPool });
+        const manualParsed: YouTubeVideo = { ...parsed, manual: true };
+        if (!insertManualYouTubeVideo(manualParsed, false)) {
+          openYouTube({ ...parsed, queue: parsed.playlist ? undefined : [parsed] });
         }
         showToast(`Đã thêm “${parsed.title}” vào hàng đợi.`);
         return { ok: true, title: parsed.title };
@@ -248,13 +429,9 @@ export default function App() {
           (song) => normalizeMusicQuery(song.title).includes(norm) || normalizeMusicQuery(`${song.title} ${song.artist ?? ''}`).includes(norm)
         );
         if (matched) {
-          if (youtubeSelection) {
-            setYoutubeSelection((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), matched]
-            } : { ...matched, queue: youtubeAutoplayPool });
-          } else {
-            openYouTube({ ...matched, queue: youtubeAutoplayPool });
+          const manualMatched: YouTubeVideo = { ...matched, manual: true };
+          if (!insertManualYouTubeVideo(manualMatched, false)) {
+            openYouTube({ ...matched, queue: [matched] });
           }
           showToast(`Đã thêm “${matched.title}” vào hàng đợi.`);
           return { ok: true, title: matched.title };
@@ -268,25 +445,15 @@ export default function App() {
             id: data.track.id,
             title: data.track.title || queryOrUrl,
             artist: data.track.artist,
+            manual: true,
           };
-          if (youtubeSelection) {
-            setYoutubeSelection((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), video]
-            } : prev);
-            setYoutubePlayback((prev) => prev ? {
-              ...prev,
-              queue: [...(prev.queue ?? []), video],
-              count: (prev.count || 1) + 1
-            } : prev);
+          if (insertManualYouTubeVideo(video, false)) {
+            // Added cleanly to active YouTube queue
           } else if (playerState.playing || playerState.track) {
             showToast(`Đã thêm “${video.title}” vào danh sách chờ.`);
             return { ok: true, title: video.title };
           } else {
-            setYoutubeSelection({
-              ...video,
-              queue: [video, ...youtubeAutoplayPool.filter((v) => v.id !== video.id)]
-            });
+            openYouTube({ ...video, queue: [video] });
           }
           showToast(`Đã thêm “${video.title}” vào hàng đợi.`);
           return { ok: true, title: video.title };
@@ -296,7 +463,7 @@ export default function App() {
     } catch {
       return { ok: false, error: 'Lỗi kết nối khi thêm vào hàng đợi.' };
     }
-  }, [openYouTube, youtubeSelection]);
+  }, [insertManualYouTubeVideo, openYouTube]);
 
   const account = useAccountState();
   const telemetry = useTelemetryConsent(account.user?.id);
@@ -332,6 +499,7 @@ export default function App() {
   const localByIdentity = useMemo(() => new Map(radioPool.filter((track) => track.localFile)
     .map((track) => [trackIdentity(track), track])), [radioPool]);
   const resolveAudio = useCallback((track: Track) => audioById.get(track.id)
+    ?? getOpenCatalogTrack(track.id)
     ?? (track.provider === 'youtube' ? localByIdentity.get(trackIdentity(track)) : undefined), [audioById, localByIdentity]);
   const [localLibraryLoading, setLocalLibraryLoading] = useState(true);
   const [localLibraryError, setLocalLibraryError] = useState('');
@@ -451,23 +619,12 @@ export default function App() {
 
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
-    setSearchOpen(false);
-    setQuery('');
-  }, [pathname]);
+    setPaletteOpen(false);
+    if (pathname === '/search') setQuery(urlSearchQuery);
+  }, [pathname, urlSearchQuery]);
 
   useEffect(() => {
-    if (!searchOpen) return;
-    const dismissOutside = (event: PointerEvent) => {
-      if (event.target instanceof Element && !searchBox.current?.contains(event.target) && !event.target.closest('dialog[open]')) {
-        setSearchOpen(false);
-      }
-    };
-    document.addEventListener('pointerdown', dismissOutside);
-    return () => document.removeEventListener('pointerdown', dismissOutside);
-  }, [searchOpen]);
-
-  useEffect(() => {
-    try { localStorage.setItem(recentSearchKey, JSON.stringify(recentSearches)); } catch { /* Storage is optional. */ }
+    try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* Storage is optional. */ }
   }, [recentSearches]);
 
   useEffect(() => {
@@ -524,7 +681,6 @@ export default function App() {
   }, [updateQueue]);
 
   const refillNativeQueue = useCallback((queue: TransportQueue) => {
-    if (localTracks.length === 0) return undefined;
     const sourceContext = queue.entries.find(({manual}) => !manual)?.context.context_id;
     if (sourceContext === licensedAudioContext.context_id) {
       return extendAudioRadioQueue(queue, licensedAudio, licensedAudioContext);
@@ -533,10 +689,9 @@ export default function App() {
       return extendAudioRadioQueue(queue, nativePool, audioRadioContext);
     }
     return extendAudioRadioQueue(queue, nativePool);
-  }, [localTracks.length, nativePool]);
+  }, [nativePool]);
 
-  const fillQueue = useCallback((queue: TransportQueue) => {
-    if (!continuous || repeat !== 'off') return queue;
+  const refillNativeOrFallback = useCallback((queue: TransportQueue) => {
     const nativeQueue = refillNativeQueue(queue);
     if (nativeQueue) return nativeQueue;
     const upcoming = upcomingEntries(queue);
@@ -552,9 +707,36 @@ export default function App() {
       return nextQ;
     }
     return queue;
-  }, [continuous, nativePool, refillNativeQueue, repeat]);
+  }, [nativePool, refillNativeQueue]);
 
-  const toggleShuffle = () => updateQueue((queue) => setQueueShuffle(queue, queue.shuffleOrder === undefined));
+  const fillQueue = useCallback((queue: TransportQueue) => {
+    if (repeat !== 'off') return queue;
+    return refillNativeOrFallback(queue);
+  }, [refillNativeOrFallback, repeat]);
+
+  const toggleShuffle = useCallback(() => {
+    if (youtubeSelectionRef.current) {
+      const curSel = youtubeSelectionRef.current;
+      if (curSel.playlist) return;
+      const curPlay = youtubePlaybackRef.current;
+      const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+      const currentQueue = youtubeQueueStateRef.current.queue.length
+        ? youtubeQueueStateRef.current.queue
+        : (curPlay?.queue ?? curSel.queue ?? []);
+      const nextEnabled = !youtubeShuffleRef.current;
+      const res = shuffleYouTubeQueue(currentQueue, curIdx, nextEnabled, youtubeShuffleOrderRef.current);
+      youtubeShuffleRef.current = nextEnabled;
+      setYoutubeShuffle(nextEnabled);
+      youtubeShuffleOrderRef.current = res.shuffleOrder;
+      syncYouTubeQueue(res.queue);
+      return;
+    }
+    updateQueue((queue) => setQueueShuffle(queue, queue.shuffleOrder === undefined));
+  }, [syncYouTubeQueue, updateQueue]);
+
+  const handleCycleRepeat = useCallback(() => {
+    setRepeat((prev) => nextRepeatMode(prev));
+  }, []);
 
   function playTrack(
     track: QueueTrack,
@@ -562,75 +744,64 @@ export default function App() {
     reason: EndReason = 'track_switched',
     queue?: QueueTrack[]
   ) {
-    if (youtubeSelection) {
-      youtubeControls.current?.pause();
-      setYoutubeSelection(null);
-      setYoutubePlayback(null);
-    }
+    youtubeActiveRef.current = false;
+    youtubeControls.current?.pause();
+    youtubeQueueStateRef.current = { queue: [], index: 0 };
+    youtubeShuffleOrderRef.current = undefined;
+    youtubeShuffleRef.current = false;
+    setYoutubeShuffle(false);
+    setYoutubeSelection(null);
+    setYoutubePlayback(null);
     const audio = resolveAudio(track);
     if (!audio) return;
-    const candidates = queue ?? (context.context_type === 'search_results' ? playableResults
-      : context.context_id === 'favorites' ? favorites : [track]);
+    const candidates = queue ?? (context.context_id === 'favorites' ? favorites : [track]);
     const source = candidates.map(resolveAudio).filter((candidate) => candidate !== undefined);
     updateQueue((current) => setQueueShuffle(fillQueue(selectQueue(current, audio, context, source)), current.shuffleOrder !== undefined));
     void player.load(audio, context, reason);
   }
 
-  const appendToQueue = useCallback((track: QueueTrack, context: PlaybackContext = { context_type: 'queue' }) => {
-    const audio = resolveAudio(track);
-    if (!audio) return;
-    updateQueue((current) => appendQueue(current, audio, context));
-    showToast(`Đã thêm “${track.title}” vào hàng đợi.`);
-  }, [resolveAudio, showToast, updateQueue]);
-
   const playNextInQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
     if (!isInAppTrack(track)) {
       const video = youtubeTrackSelection(track);
       if (video) {
-        if (youtubeSelection) {
-          const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
-          const curIdx = youtubePlayback?.index ?? 0;
-          const newQueue = [...curQueue.slice(0, curIdx + 1), video, ...curQueue.slice(curIdx + 1)];
-          setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
-          setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
-          youtubeControls.current?.syncQueue?.(newQueue);
+        if (insertManualYouTubeVideo({ ...video, manual: true }, true)) {
           showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
         } else {
-          openYouTube(video);
+          openYouTube({ ...video, queue: [video] });
           showToast(`Đang chuyển sang phát “${track.title}” trên YouTube.`);
         }
         return;
       }
     }
-    if (youtubeSelection) {
+    if (youtubeSelectionRef.current) {
       showToast(`Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube. Nhấn Phát để chuyển sang bài này.`);
       return;
     }
     const audio = resolveAudio(track);
     const targetTrack = audio ?? track;
-    updateQueue((current) => insertNextQueue(current, targetTrack, context));
+    updateQueue((current) => {
+      const boundary = currentIndex(current) + 1;
+      const dedupedEntries = current.entries.filter((entry, idx) => idx < boundary || entry.manual || entry.track.id !== targetTrack.id);
+      const dedupedQueue = dedupedEntries.length === current.entries.length ? current : { ...current, entries: dedupedEntries };
+      return insertNextQueue(dedupedQueue, targetTrack, context);
+    });
     showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
-  }, [openYouTube, resolveAudio, showToast, updateQueue, youtubePlayback?.index, youtubePlayback?.queue, youtubeSelection]);
+  }, [insertManualYouTubeVideo, openYouTube, resolveAudio, showToast, updateQueue]);
 
   const appendToEndOfQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
     if (!isInAppTrack(track)) {
       const video = youtubeTrackSelection(track);
       if (video) {
-        if (youtubeSelection) {
-          const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
-          const newQueue = [...curQueue, video];
-          setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
-          setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
-          youtubeControls.current?.syncQueue?.(newQueue);
-          showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
+        if (insertManualYouTubeVideo({ ...video, manual: true }, false)) {
+          showToast(`Đã thêm “${track.title}” vào hàng đợi phát tiếp.`);
         } else {
-          openYouTube(video);
+          openYouTube({ ...video, queue: [video] });
           showToast(`Đang chuyển sang phát “${track.title}” trên YouTube.`);
         }
         return;
       }
     }
-    if (youtubeSelection) {
+    if (youtubeSelectionRef.current) {
       showToast(`Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube. Nhấn Phát để chuyển sang bài này.`);
       return;
     }
@@ -638,7 +809,22 @@ export default function App() {
     const targetTrack = audio ?? track;
     updateQueue((current) => appendToEndQueue(current, targetTrack, context));
     showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
-  }, [openYouTube, resolveAudio, showToast, updateQueue, youtubePlayback?.queue, youtubeSelection]);
+  }, [insertManualYouTubeVideo, openYouTube, resolveAudio, showToast, updateQueue]);
+
+  const appendToQueue = useCallback((track: QueueTrack, context: PlaybackContext = { context_type: 'queue' }) => {
+    if (!isInAppTrack(track) && youtubeTrackSelection(track)) {
+      appendToEndOfQueue(track, context);
+      return;
+    }
+    if (youtubeSelectionRef.current) {
+      showToast(`Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube. Nhấn Phát để chuyển sang bài này.`);
+      return;
+    }
+    const audio = resolveAudio(track);
+    if (!audio) return;
+    updateQueue((current) => appendQueue(current, audio, context));
+    showToast(`Đã thêm “${track.title}” vào hàng đợi.`);
+  }, [appendToEndOfQueue, resolveAudio, showToast, updateQueue]);
 
   const playRadio = useCallback(() => {
     const nativeLocalPool = localTracks.filter(isInAppTrack);
@@ -647,7 +833,6 @@ export default function App() {
       const queue = startAudioRadioQueue(currentQueue, nativeLocalPool, player.getSnapshot().track?.id);
       const first = queue.entries[currentIndex(queue)];
       if (first) {
-        setContinuous(true);
         setRepeat('off');
         updateQueue(() => setQueueShuffle(queue, currentQueue.shuffleOrder !== undefined));
         const audio = resolveAudio(first.track);
@@ -671,12 +856,12 @@ export default function App() {
         [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
       }
       const firstVideo = shuffled[0];
-      setContinuous(true);
       setRepeat('off');
       openYouTube({
         ...firstVideo,
-        queue: shuffled,
-        queueName: 'Radio ngẫu nhiên'
+        queue: [firstVideo],
+        queueName: 'Radio ngẫu nhiên',
+        replaceQueue: true,
       });
       return;
     }
@@ -687,7 +872,6 @@ export default function App() {
     const first = queue.entries[currentIndex(queue)];
     if (!first) return;
 
-    setContinuous(true);
     setRepeat('off');
     updateQueue(() => setQueueShuffle(queue, currentQueue.shuffleOrder !== undefined));
 
@@ -697,17 +881,6 @@ export default function App() {
       void player.load(audio, first.context);
     }
   }, [closeYouTube, localTracks, openYouTube, player, radioPool, resolveAudio, updateQueue, youtubeSelection]);
-
-  const toggleContinuous = () => {
-    const enable = !continuous || repeat !== 'off';
-    setContinuous(enable);
-    if (enable) {
-      setRepeat('off');
-      if (queueRef.current.currentId) {
-        updateQueue((queue) => fillQueue(queue));
-      }
-    }
-  };
 
   const removeLibraryTrackFromQueue = useCallback((track: LocalTrack) => {
     updateQueue((current) => ({...current, ...deleteFromQueue(current, track.id)}));
@@ -792,7 +965,9 @@ export default function App() {
   const onEnded = useCallback(() => advance(true), [advance]);
 
   const handleYouTubeEnded = useCallback(() => {
-    const currentVideo = youtubePlayback?.video;
+    const curPlay = youtubePlaybackRef.current;
+    const curSel = youtubeSelectionRef.current;
+    const currentVideo = curPlay?.video;
     if (currentVideo) {
       saveInteractionSignal(user?.id, {
         trackId: currentVideo.id,
@@ -801,18 +976,24 @@ export default function App() {
       });
     }
 
-    const curIdx = youtubePlayback?.index ?? 0;
-    const totalCount = youtubePlayback?.count ?? (youtubeSelection?.queue?.length ?? 0);
+    if (repeat === 'one') {
+      youtubeControls.current?.replay?.();
+      return;
+    }
 
-    if (curIdx + 1 < totalCount || continuous) {
+    const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+    const totalCount = curPlay?.count ?? (curSel?.queue?.length ?? 0);
+
+    if (curIdx + 1 < totalCount || (repeat === 'off' && Boolean(curPlay?.canContinue))) {
       youtubeControls.current?.next();
       return;
     }
-    if (upcomingEntries(queueRef.current).length > 0) {
-      closeYouTube();
-      advance(true);
+    if (repeat === 'all' && totalCount > 0) {
+      youtubeControls.current?.playAt(0);
+      return;
     }
-  }, [advance, closeYouTube, continuous, user?.id, youtubePlayback?.count, youtubePlayback?.index, youtubePlayback?.video, youtubeSelection?.queue?.length]);
+    setYoutubePlayback((prev) => (prev ? { ...prev, playing: false, loading: false, canContinue: false } : null));
+  }, [repeat, user?.id]);
 
   const prev = useCallback(() => {
     const target = previousQueueEntry(queueRef.current, repeat);
@@ -820,7 +1001,8 @@ export default function App() {
   }, [playQueuedTrack, repeat]);
 
   const handleNext = useCallback(() => {
-    if (youtubeSelection && youtubeControls.current) {
+    if (youtubeSelection) {
+      if (!youtubeControls.current) return;
       if (youtubePlayback?.video) {
         const curTime = youtubePlayback.position ?? 0;
         const dur = youtubePlayback.duration ?? 0;
@@ -841,7 +1023,8 @@ export default function App() {
   }, [advance, user?.id, youtubePlayback?.duration, youtubePlayback?.position, youtubePlayback?.video, youtubeSelection]);
 
   const handlePrev = useCallback(() => {
-    if (youtubeSelection && youtubeControls.current) {
+    if (youtubeSelection) {
+      if (!youtubeControls.current) return;
       if (youtubePlayback?.video) {
         const curTime = youtubePlayback.position ?? 0;
         const dur = youtubePlayback.duration ?? 0;
@@ -889,210 +1072,103 @@ export default function App() {
     return () => player.setTransportHandlers();
   }, [next, prev, togglePlayback, onEnded, youtubeSelection]);
 
-  const openSearch = useCallback(() => {
-    setSearchOpen(true);
-    searchInput.current?.focus({ preventScroll: true });
+  const closePalette = useCallback(() => {
+    setPaletteOpen(false);
   }, []);
-
-  const closeSearch = useCallback(() => {
-    if (searchBox.current?.contains(document.activeElement)) searchInput.current?.focus({ preventScroll: true });
-    setSearchOpen(false);
-  }, []);
-
-  const [showYouTubeVideo, setShowYouTubeVideo] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('swmusic.show_youtube_video') === 'true';
-    } catch {
-      return false;
-    }
-  });
-
-  const toggleYouTubeVideo = useCallback(() => {
-    setShowYouTubeVideo((prev) => {
-      const nextVal = !prev;
-      try {
-        localStorage.setItem('swmusic.show_youtube_video', String(nextVal));
-      } catch {
-        // Ignore storage error
-      }
-      showToast(nextVal ? 'Đã bật khung video YouTube.' : 'Đã ẩn video (chế độ chỉ nghe nhạc).');
-      return nextVal;
-    });
-  }, [showToast]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
+      if (event.defaultPrevented || event.isComposing) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === 'k') {
+        if (isAuthOpen || isMobileSheetOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
         event.preventDefault();
-        openSearch();
-        searchInput.current?.select();
+        setPaletteOpen((prev) => !prev);
         return;
       }
-      if (event.key === 'Escape' && searchOpen) {
-        event.preventDefault();
-        closeSearch();
-        return;
-      }
+      if (document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape' && isLyricsOpen) closeLyrics();
-      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthOpen || isMobileSheetOpen || youtubeSelection) return;
+      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthOpen || isMobileSheetOpen) return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
       if (event.ctrlKey) {
-        if (event.key === 'ArrowRight') { event.preventDefault(); next(); }
-        if (event.key === 'ArrowLeft') { event.preventDefault(); prev(); }
+        if (event.key === 'ArrowRight') { event.preventDefault(); handleNext(); }
+        if (event.key === 'ArrowLeft') { event.preventDefault(); handlePrev(); }
         return;
       }
-      if (event.code === 'Space') { event.preventDefault(); togglePlayback(); }
-      if (key === 'n') { event.preventDefault(); next(); }
-      if (key === 'p') { event.preventDefault(); prev(); }
+      if (event.code === 'Space' || event.key === ' ') { event.preventDefault(); togglePlayback(); }
+      if (key === 'n') { event.preventDefault(); handleNext(); }
+      if (key === 'p') { event.preventDefault(); handlePrev(); }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [openSearch, closeSearch, searchOpen, isLyricsOpen, isAuthOpen, isMobileSheetOpen, togglePlayback, next, prev, youtubeSelection]);
-
-  const searchTerm = query.trim();
-  const normalizedSearch = normalizeMusicQuery(searchTerm);
-  const matches = (track: Track) => normalizeMusicQuery(`${track.title} ${track.artist} ${track.album ?? ''}`).includes(normalizedSearch);
-  const playableResults = normalizedSearch ? [...audioById.values()].filter(matches).slice(0, 25) : [];
+  }, [isLyricsOpen, isAuthOpen, isMobileSheetOpen, togglePlayback, handleNext, handlePrev]);
 
   const allSearchableTracks: Track[] = useMemo(() => {
     const seen = new Set<string>();
     const list: Track[] = [];
-
-    for (const track of ALL_HOT_TRACKS) {
-      const key = track.youtube_id || track.id;
+    const pushTrack = (track: Track) => {
+      const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
+      const key = (track.provider === 'youtube' || track.youtube_id) && rawYt
+        ? `yt:${resolveOfficialYouTubeId(rawYt)}`
+        : `id:${track.id}`;
       if (!seen.has(key)) {
         seen.add(key);
         list.push(track);
       }
-    }
+    };
 
+    for (const track of ALL_HOT_TRACKS) pushTrack(track);
+    for (const shelf of ALL_CURATED_SHELVES) {
+      for (const track of shelf.tracks) pushTrack(track);
+    }
     for (const album of CURATED_ALBUMS) {
-      for (const t of album.tracks ?? []) {
-        const yId = t.provider_track_id;
-        if (yId && !seen.has(yId)) {
-          seen.add(yId);
-          list.push({
-            id: `album_track_${yId}`,
-            provider: 'youtube',
-            youtube_id: yId,
-            title: t.title,
-            artist: t.artist,
-            album: album.release_title,
-            duration_ms: t.duration_ms,
-            source_url: `https://www.youtube.com/watch?v=${yId}`,
-            artwork_url: album.cover_url || `https://i.ytimg.com/vi/${yId}/hqdefault.jpg`,
-            streamable: true
-          });
-        }
+      for (const t of albumTracksToAllPlayable(album.tracks ?? [], album.cover_url)) {
+        pushTrack({ ...t, album: t.album ?? album.release_title });
+      }
+    }
+    for (const video of youtubeCuratedSongPool) {
+      pushTrack(toYouTubeTrack(video, (video.duration_ms ?? 210000) / 1000));
+    }
+    for (const shelf of openCatalogShelves) {
+      for (const track of shelf.tracks) {
+        pushTrack({ ...track, album: track.album ?? shelf.title });
       }
     }
 
     return list;
   }, []);
 
-  const directYouTubeSelection = useMemo(() => {
-    if (!searchTerm) return null;
-    return parseYouTubeSelection(searchTerm);
-  }, [searchTerm]);
-
-  const youtubeResults = useMemo(() => {
-    if (!normalizedSearch) return [];
-    return allSearchableTracks.filter(matches).slice(0, 30);
-  }, [normalizedSearch, allSearchableTracks]);
-
-  const matchingAlbums = useMemo(() => {
-    if (!normalizedSearch) return [];
-    return CURATED_ALBUMS.filter((a) =>
-      a.release_title.toLowerCase().includes(normalizedSearch) ||
-      a.artist_name.toLowerCase().includes(normalizedSearch)
-    ).slice(0, 4);
-  }, [normalizedSearch]);
-
-  const [onlineYouTubeResults, setOnlineYouTubeResults] = useState<Track[]>([]);
-  const [isSearchingOnline, setIsSearchingOnline] = useState(false);
-  const searchSeq = useRef(0);
-  const searchController = useRef<AbortController | null>(null);
-
-  const searchOnline = useCallback(async (text: string) => {
-    const seq = ++searchSeq.current;
-    searchController.current?.abort();
-    const controller = new AbortController();
-    searchController.current = controller;
-
-    if (!text.trim()) {
-      setOnlineYouTubeResults([]);
-      setIsSearchingOnline(false);
-      return;
-    }
-    setOnlineYouTubeResults([]);
-    setIsSearchingOnline(true);
-    try {
-      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(text.trim())}&fallback=true`, {
-        signal: controller.signal
-      });
-      if (seq === searchSeq.current) {
-        if (res.ok) {
-          const data = await res.json() as { ok?: boolean; items?: Track[] };
-          if (data.ok && Array.isArray(data.items)) {
-            const filtered = data.items.filter((item) => isMusicTrackCandidate({
-              title: item.title,
-              channel: item.artist,
-              durationSec: (item.duration_ms || 0) / 1000
-            }));
-            setOnlineYouTubeResults(filtered);
-          } else {
-            setOnlineYouTubeResults([]);
-          }
-        } else {
-          setOnlineYouTubeResults([]);
-        }
-      }
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      if (seq === searchSeq.current) {
-        setOnlineYouTubeResults([]);
-      }
-    } finally {
-      if (seq === searchSeq.current) {
-        setIsSearchingOnline(false);
-      }
-    }
+  const saveRecentSearch = useCallback((entry: RichRecentSearch) => {
+    setRecentSearches((previous) => upsertRichRecentSearch(previous, entry));
   }, []);
 
-  useEffect(() => {
-    if (!searchTerm || searchTerm.length < 2) {
-      setOnlineYouTubeResults([]);
-      setIsSearchingOnline(false);
-      return;
-    }
+  const removeRecentSearch = useCallback((keyOrTerm: string) => {
+    setRecentSearches((previous) => previous.filter((entry) => entry.key !== keyOrTerm && entry.query !== keyOrTerm));
+  }, []);
 
-    setIsSearchingOnline(true);
-    const timer = setTimeout(() => {
-      void searchOnline(searchTerm);
-    }, 250);
-
-    return () => clearTimeout(timer);
-  }, [searchTerm, searchOnline]);
-
-  const submitSearch = (value: string) => {
-    const term = value.trim();
-    openSearch();
-    if (!term) return;
-    const normalizedTerm = term.toLocaleLowerCase('vi');
-    if (term.length <= 120) setRecentSearches((previous) => [term, ...previous.filter((entry) => entry.toLocaleLowerCase('vi') !== normalizedTerm)].slice(0, recentSearchLimit));
-    setQuery(term);
-    void searchOnline(term);
-  };
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+  }, []);
 
   const toggleFavorite = (track: Track) => {
     if (!user) {
       setIsAuthOpen(true);
       return;
     }
-    void account.toggleFavorite(track).then((result) => {
+    let targetTrack = track;
+    if (!favorites.some((fav) => fav.id === track.id)) {
+      const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : (track.provider === 'youtube' ? track.id : ''));
+      const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
+      if (normYt) {
+        const matchedFav = favorites.find((fav) => {
+          const favRaw = fav.youtube_id || (fav.id.startsWith('yt-') ? fav.id.slice(3) : (fav.provider === 'youtube' ? fav.id : ''));
+          return favRaw ? resolveOfficialYouTubeId(favRaw) === normYt : false;
+        });
+        if (matchedFav) targetTrack = matchedFav;
+      }
+    }
+    void account.toggleFavorite(targetTrack).then((result) => {
       if (result === 'saved') showToast(`Đã thêm “${track.title}” vào Yêu thích.`);
       if (result === 'removed') showToast(`Đã bỏ “${track.title}” khỏi Yêu thích.`);
     }).catch((error: Error) => showToast(error.message));
@@ -1105,35 +1181,56 @@ export default function App() {
     if (isYt) {
       const videoQueue = tracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
       if (videoQueue.length > 0) {
-        openYouTube({ ...videoQueue[0], queue: videoQueue });
+        const allAlbumVideoIds = videoQueue.map((v) => resolveOfficialYouTubeId(v.id));
+        openYouTube({
+          ...videoQueue[0],
+          queue: videoQueue,
+          queueName: album.release_title,
+          replaceQueue: true,
+          deferAutoplay: true,
+          collectionIds: allAlbumVideoIds,
+        });
       }
     } else {
       playTrack(first, { context_type: 'album_detail', context_id: album.release_id, rank: 1 }, 'track_switched', tracks);
     }
     showToast(`Bắt đầu phát album “${album.release_title}”.`);
-  }, [openYouTube, showToast, youtubeTrackSelection]);
+  }, [openYouTube, showToast]);
 
-  const handlePlayAlbumTrack = useCallback((track: Track, context: PlaybackContext, tracks?: Track[]) => {
+  const handlePlayAlbumTrack = useCallback((track: Track, context: PlaybackContext, tracks?: Track[], _replaceQueue = false) => {
     const isYt = track.provider === 'youtube' || Boolean(track.youtube_id);
     if (isYt) {
       const video = youtubeTrackSelection(track);
       if (video) {
         const allTracks = tracks ?? [track];
+        const allAlbumVideos = allTracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
+        const allAlbumVideoIds = allAlbumVideos.length > 0
+          ? allAlbumVideos.map((v) => resolveOfficialYouTubeId(v.id))
+          : [resolveOfficialYouTubeId(video.id)];
         const clickedIdx = allTracks.findIndex((t) => t.id === track.id || t.youtube_id === track.youtube_id);
         const remainingTracks = clickedIdx >= 0 ? allTracks.slice(clickedIdx) : allTracks;
         const queue = remainingTracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
-        openYouTube({ ...video, queue: queue.length ? queue : [video] });
+        openYouTube({
+          ...video,
+          queue: queue.length ? queue : [video],
+          replaceQueue: true,
+          deferAutoplay: true,
+          collectionIds: allAlbumVideoIds,
+        });
       }
     } else {
       playTrack(track, context, 'track_switched', tracks);
     }
-  }, [openYouTube, youtubeTrackSelection]);
+  }, [openYouTube]);
 
-  const activeTrack: Track | null = youtubeSelection
-    ? (youtubePlayback?.video
+  const activeTrack: Track | null = useMemo(() => {
+    if (youtubeSelection) {
+      return youtubePlayback?.video
         ? toYouTubeTrack(youtubePlayback.video, youtubePlayback.duration)
-        : toYouTubeTrack({ id: youtubeSelection.id, title: youtubeSelection.title, artist: youtubeSelection.artist }, 0))
-    : playerState.track;
+        : toYouTubeTrack({ id: youtubeSelection.id, title: youtubeSelection.title, artist: youtubeSelection.artist }, 0);
+    }
+    return playerState.track;
+  }, [youtubeSelection, youtubePlayback?.video, youtubePlayback?.duration, playerState.track]);
   const activePlaying = youtubeSelection ? Boolean(youtubePlayback?.playing) : playerState.playing;
   const activePosition = youtubeSelection ? (youtubePlayback?.position ?? 0) : playerState.position;
   const activeDuration = youtubeSelection ? (youtubePlayback?.duration ?? 0) : playerState.duration;
@@ -1151,81 +1248,118 @@ export default function App() {
         id: `yt-queue-${video.id}-${idx}`,
         track: toYouTubeTrack(video),
         context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
-        manual: false
+        manual: Boolean(video.manual)
       }));
     }
     return upcomingQueue;
   }, [youtubeSelection, youtubePlayback?.queue, youtubePlayback?.index, upcomingQueue]);
 
-  const removeQueuedTrack = (id: string) => {
-    if (id.startsWith('yt-queue-') && youtubeSelection) {
+  const removeQueuedTrack = useCallback((id: string) => {
+    if (id.startsWith('yt-queue-') && youtubeSelectionRef.current) {
       const match = id.match(/^yt-queue-.*?-(\d+)$/);
       if (match) {
         const remainingIdx = parseInt(match[1], 10);
-        const curIdx = youtubePlayback?.index ?? 0;
+        const curSel = youtubeSelectionRef.current;
+        const curPlay = youtubePlaybackRef.current;
+        const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
         const targetIdx = curIdx + 1 + remainingIdx;
-        const currentQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
+        const currentQueue = youtubeQueueStateRef.current.queue.length
+          ? youtubeQueueStateRef.current.queue
+          : (curPlay?.queue ?? curSel.queue ?? []);
         const nextQueue = currentQueue.filter((_, i) => i !== targetIdx);
-        setYoutubeSelection((prev) => prev ? { ...prev, queue: nextQueue } : prev);
-        setYoutubePlayback((prev) => prev ? { ...prev, queue: nextQueue, count: Math.max(1, prev.count - 1) } : prev);
-        youtubeControls.current?.syncQueue?.(nextQueue);
+        syncYouTubeQueue(nextQueue, { count: Math.max(1, (curPlay?.count ?? nextQueue.length + 1) - 1) });
         return;
       }
     }
     updateQueue((current) => editUpcoming(current, id));
-  };
+  }, [syncYouTubeQueue, updateQueue]);
 
-  const moveQueuedTrack = (id: string, direction: -1 | 1) => {
-    if (id.startsWith('yt-queue-') && youtubeSelection) {
-      const match = id.match(/^yt-queue-.*?-(\d+)$/);
-      if (match) {
-        const remainingIdx = parseInt(match[1], 10);
-        const curIdx = youtubePlayback?.index ?? 0;
-        const targetIdx = curIdx + 1 + remainingIdx;
-        const newIdx = targetIdx + direction;
-        const currentQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
-        if (newIdx > curIdx && newIdx < currentQueue.length) {
-          const nextQueue = [...currentQueue];
-          const [moved] = nextQueue.splice(targetIdx, 1);
-          nextQueue.splice(newIdx, 0, moved);
-          setYoutubeSelection((prev) => prev ? { ...prev, queue: nextQueue } : prev);
-          setYoutubePlayback((prev) => prev ? { ...prev, queue: nextQueue } : prev);
-          youtubeControls.current?.syncQueue?.(nextQueue);
-          return;
-        }
+  const reorderQueuedTrack = useCallback((fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0) return;
+    if (youtubeSelectionRef.current) {
+      const curSel = youtubeSelectionRef.current;
+      const curPlay = youtubePlaybackRef.current;
+      const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+      const currentQueue = youtubeQueueStateRef.current.queue.length
+        ? youtubeQueueStateRef.current.queue
+        : (curPlay?.queue ?? curSel.queue ?? []);
+      const from = curIdx + 1 + fromIndex;
+      const to = curIdx + 1 + toIndex;
+      if (from > curIdx && from < currentQueue.length && to > curIdx && to < currentQueue.length) {
+        const nextQueue = [...currentQueue];
+        const [moved] = nextQueue.splice(from, 1);
+        nextQueue.splice(to, 0, moved);
+        syncYouTubeQueue(nextQueue);
       }
       return;
     }
-    updateQueue((current) => editUpcoming(current, id, direction));
-  };
+    updateQueue((current) => {
+      const boundary = currentIndex(current) + 1;
+      const from = boundary + fromIndex;
+      const to = boundary + toIndex;
+      if (from < boundary || from >= current.entries.length || to < boundary || to >= current.entries.length) {
+        return current;
+      }
+      const entries = [...current.entries];
+      const [moved] = entries.splice(from, 1);
+      entries.splice(to, 0, moved);
+      return { ...current, entries };
+    });
+  }, [syncYouTubeQueue, updateQueue]);
 
-  const clearUpcomingQueue = () => {
+  const closeQueuePanel = useCallback(() => setQueueOpen(false), []);
+
+  const handleQueuePlay = useCallback((id: string) => {
     if (youtubeSelection) {
-      const curIdx = youtubePlayback?.index ?? 0;
-      const currentQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
-      const trimmed = currentQueue.slice(0, curIdx + 1);
-      setYoutubeSelection((prev) => prev ? { ...prev, queue: trimmed } : prev);
-      setYoutubePlayback((prev) => prev ? { ...prev, queue: trimmed, count: trimmed.length, canContinue: false } : prev);
-      youtubeControls.current?.syncQueue?.(trimmed);
+      const remainingIndex = activeUpcoming.findIndex((item) => item.id === id);
+      if (remainingIndex >= 0) {
+        const currentIdx = youtubePlayback?.index ?? 0;
+        const targetIdx = currentIdx + 1 + remainingIndex;
+        youtubeControls.current?.playAt(targetIdx);
+        return;
+      }
     }
-    updateQueue((current) => ({...current, entries: current.entries.slice(0, currentIndex(current) + 1)}));
-    setContinuous(false);
-    setRepeat('off');
-  };
+    playQueuedTrack(id);
+  }, [activeUpcoming, playQueuedTrack, youtubePlayback?.index, youtubeSelection]);
+
+  const handleQueuePlayRecent = useCallback((track: Track) => {
+    if (track.provider === 'youtube') {
+      const video: YouTubeVideo = {
+        id: track.youtube_id || track.id,
+        title: track.title,
+        artist: track.artist,
+        artwork_url: track.artwork_url,
+        duration_ms: track.duration_ms
+      };
+      openYouTube({ ...video, queue: [video] });
+    } else {
+      playTrack(track, { context_type: 'queue' });
+    }
+  }, [openYouTube]);
 
   const hasQueueUpcoming = Boolean(nextQueueEntry(queueState, repeat));
   const hasQueuePrevious = Boolean(previousQueueEntry(queueState, repeat));
   const hasNext = youtubeSelection
-    ? (youtubePlayback ? (youtubePlayback.index + 1 < youtubePlayback.count || Boolean(youtubePlayback.canContinue)) : true)
-    : (hasQueueUpcoming || (continuous && repeat === 'off' && queueIndex >= 0 && radioPool.length > 0));
+    ? (youtubePlayback ? (youtubePlayback.index + 1 < youtubePlayback.count || Boolean(youtubePlayback.canContinue) || (repeat === 'all' && youtubePlayback.count > 0)) : true)
+    : (hasQueueUpcoming || (repeat === 'off' && queueIndex >= 0 && radioPool.length > 0));
   const hasPrevious = youtubeSelection
-    ? (youtubePlayback ? youtubePlayback.index > 0 : false)
+    ? (youtubePlayback ? (youtubePlayback.index > 0 || (repeat === 'all' && youtubePlayback.count > 0)) : false)
     : hasQueuePrevious;
-  const currentLiked = favorites.some((track) => track.id === currentTrack?.id);
+  const currentLiked = useMemo(() => {
+    if (!currentTrack) return false;
+    if (favorites.some((track) => track.id === currentTrack.id)) return true;
+    const rawYt = currentTrack.youtube_id
+      || (currentTrack.id.startsWith('yt-') ? currentTrack.id.slice(3) : (currentTrack.provider === 'youtube' ? currentTrack.id : ''));
+    const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
+    if (!normYt) return false;
+    return favorites.some((fav) => {
+      const favRaw = fav.youtube_id || (fav.id.startsWith('yt-') ? fav.id.slice(3) : (fav.provider === 'youtube' ? fav.id : ''));
+      return favRaw ? resolveOfficialYouTubeId(favRaw) === normYt : false;
+    });
+  }, [currentTrack, favorites]);
   const favoriteCurrent = currentTrack && !('localFile' in currentTrack && Boolean((currentTrack as { localFile?: unknown }).localFile))
     ? () => toggleFavorite(currentTrack)
     : undefined;
-  const showSearchPanel = searchOpen && Boolean(searchTerm || recentSearches.length);
   const toggleQueue = () => {
     setIsLyricsOpen(false);
     setQueueOpen((open) => !open);
@@ -1238,9 +1372,15 @@ export default function App() {
     context: PlaybackContext = { context_type: 'home_shelf' }
   ) => {
     const audio = resolveAudio(track);
-    const isCurrent = Boolean(audio && playerState.track?.id === audio.id);
-    const isPlaying = isCurrent && playerState.playing;
-    const failed = isCurrent && playerState.phase === 'error';
+    const ytSelection = youtubeTrackSelection(track);
+    const canPlay = Boolean(audio || ytSelection);
+    const isCurrent = youtubeSelection
+      ? Boolean(ytSelection && resolveOfficialYouTubeId(youtubeSelection.id) === ytSelection.id)
+      : Boolean(audio && playerState.track?.id === audio.id);
+    const isPlaying = youtubeSelection
+      ? isCurrent && Boolean(youtubePlayback?.playing)
+      : isCurrent && playerState.playing;
+    const failed = !youtubeSelection && isCurrent && playerState.phase === 'error';
     const isLiked = favorites.some((t) => t.id === track.id);
     const durationMin = Math.floor(track.duration_ms / 60000);
     const durationSec = String(Math.floor((track.duration_ms / 1000) % 60)).padStart(2, '0');
@@ -1269,15 +1409,26 @@ export default function App() {
           type="button"
           className="track-main-info"
           data-track-id={track.id} data-context-type={context.context_type} data-context-id={context.context_id} data-rank={index + 1}
-          disabled={!audio}
-          onClick={() => playTrack(track, { ...context, rank: index + 1 })}
+          disabled={!canPlay}
+          onClick={() => {
+            if (audio) {
+              playTrack(track, { ...context, rank: index + 1 });
+            } else if (ytSelection) {
+              openYouTube({
+                ...ytSelection,
+                queue: [ytSelection],
+                queueName: context.context_id === 'favorites' ? 'Bài hát yêu thích' : undefined,
+                replaceQueue: false,
+              });
+            }
+          }}
         >
           <strong className="track-title">{track.title}</strong>
-          <span className="track-artist">{track.artist}{!audio && ' · Cần bản audio'}{isPlaying && ' · Đang phát'}{failed && ' · Tạm thời không phát được'}</span>
+          <span className="track-artist">{track.artist}{!canPlay && ' · Cần bản audio'}{isPlaying && ' · Đang phát'}{failed && ' · Tạm thời không phát được'}</span>
         </button>
 
         <div className="track-badge-col">
-          {audio && (
+          {canPlay && (
             <>
               <button
                 type="button"
@@ -1322,287 +1473,11 @@ export default function App() {
     );
   };
 
-  // Render YouTube curated track row
-  const renderYouTubeTrackRow = (track: Track, index: number) => {
-    const isCurrent = Boolean(youtubeSelection && youtubePlayback?.video?.id === track.youtube_id);
-    const isPlaying = isCurrent && Boolean(youtubePlayback?.playing);
-    const isLiked = favorites.some((t) => t.id === track.id);
-    const durationMin = Math.floor(track.duration_ms / 60000);
-    const durationSec = String(Math.floor((track.duration_ms / 1000) % 60)).padStart(2, '0');
-
-    const handlePlay = () => {
-      const video = youtubeTrackSelection(track);
-      if (video) {
-        const queue = [video, ...youtubeAutoplayPool.filter((v) => v.id !== video.id)];
-        openYouTube({ ...video, queue });
-        closeSearch();
-      }
-    };
-
-    return (
-      <article className={`track-row ${isPlaying ? 'is-playing' : ''}`} key={track.id}>
-        <div className="track-index-col">
-          {isPlaying ? (
-            <div className="equalizer-wave">
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-            </div>
-          ) : (
-            String(index + 1).padStart(2, '0')
-          )}
-        </div>
-
-        <div className="track-artwork-thumb">
-          <Music size={18} color="var(--accent)" aria-hidden="true" />
-          {track.artwork_url && (
-            <img
-              src={track.artwork_url}
-              alt=""
-              loading="lazy"
-              onError={(event) => { event.currentTarget.hidden = true; }}
-            />
-          )}
-        </div>
-
-        <button
-          type="button"
-          className="track-main-info"
-          data-track-id={track.id}
-          onClick={handlePlay}
-        >
-          <strong className="track-title">{track.title}</strong>
-          <span className="track-artist">{track.artist}{isPlaying && ' · Đang phát'}</span>
-        </button>
-
-        <div className="track-actions-col">
-          <button
-            type="button"
-            className="track-action-btn track-play-next-action"
-            title="Phát tiếp theo"
-            aria-label={`Phát ${track.title} tiếp theo`}
-            onClick={(e) => {
-              e.stopPropagation();
-              const video = youtubeTrackSelection(track);
-              if (video && youtubeSelection) {
-                const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
-                const curIdx = youtubePlayback?.index ?? 0;
-                const newQueue = [...curQueue.slice(0, curIdx + 1), video, ...curQueue.slice(curIdx + 1)];
-                setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
-                setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
-                youtubeControls.current?.syncQueue?.(newQueue);
-                showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
-                return;
-              }
-              playNextInQueue(track);
-            }}
-          >
-            <ListStart size={17} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="track-action-btn track-queue-action"
-            title="Thêm vào cuối hàng đợi"
-            aria-label={`Thêm ${track.title} vào cuối hàng đợi`}
-            onClick={(e) => {
-              e.stopPropagation();
-              const video = youtubeTrackSelection(track);
-              if (video && youtubeSelection) {
-                const curQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [youtubeSelection];
-                const newQueue = [...curQueue, video];
-                setYoutubeSelection((prev) => (prev ? { ...prev, queue: newQueue } : prev));
-                setYoutubePlayback((prev) => (prev ? { ...prev, queue: newQueue, count: newQueue.length } : prev));
-                youtubeControls.current?.syncQueue?.(newQueue);
-                showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
-                return;
-              }
-              appendToEndOfQueue(track);
-            }}
-          >
-            <ListPlus size={17} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className={`track-action-btn track-save-action ${isLiked ? 'active' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleFavorite(track);
-            }}
-            aria-label={isLiked ? 'Bỏ yêu thích' : 'Yêu thích'}
-          >
-            <Heart size={16} fill={isLiked ? 'var(--accent)' : 'none'} color={isLiked ? 'var(--accent)' : 'currentColor'} />
-          </button>
-          {track.source_url && (
-            <a
-              href={track.source_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="track-action-btn track-external-action"
-              title="Mở trên YouTube (Tab mới)"
-              aria-label={`Mở ${track.title} trên YouTube`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ArrowUpRight size={16} aria-hidden="true" />
-            </a>
-          )}
-          <span className="attribution-badge" style={{ fontSize: '10px', color: 'var(--accent)', fontWeight: 600 }}>
-            YouTube
-          </span>
-        </div>
-
-        <span className="track-duration-col">
-          {track.duration_ms > 0 ? `${durationMin}:${durationSec}` : '—'}
-        </span>
-      </article>
-    );
-  };
+  const libraryTracksList = useMemo(() => [...audioById.values()], [audioById]);
 
   return (
     <div className={'app' + (showLyricsRail ? ' app-with-lyrics' : '') + (queueOpen ? ' app-with-queue' : '')}>
       <a className="skip-link" href="#main">Đến nội dung chính</a>
-
-      <header className="topbar">
-        <Link className="brand" to="/" aria-label="SW Music · Trang chủ">
-          <AudioLines className="brand-glyph" size={22} aria-hidden="true" />
-          <span>SW<span> Music</span></span>
-        </Link>
-        <div className="global-search" ref={searchBox} onBlur={(event) => {
-          const target = event.relatedTarget;
-          if (target instanceof Element && !event.currentTarget.contains(target) && !target.closest('dialog[open]')) setSearchOpen(false);
-        }}>
-          <form className="topbar-search" role="search" onSubmit={(event) => { event.preventDefault(); submitSearch(query); }}>
-            <Search size={17} aria-hidden="true" />
-            <input
-              ref={searchInput}
-              id="music-search"
-              type="search"
-              value={query}
-              onFocus={() => setSearchOpen(true)}
-              onClick={() => setSearchOpen(true)}
-              onChange={(event) => { setQuery(event.currentTarget.value); setSearchOpen(true); }}
-              placeholder="Tìm bài hát, nghệ sĩ"
-              aria-label="Tìm bài hát, nghệ sĩ"
-              aria-controls={showSearchPanel ? 'global-search-panel' : undefined}
-              maxLength={512}
-              autoComplete="off"
-            />
-            {query ? <button type="button" className="topbar-search-clear" aria-label="Xóa từ khóa tìm kiếm" onClick={() => {
-              setQuery('');
-              openSearch();
-            }}><X size={17} aria-hidden="true" /></button> : null}
-          </form>
-
-          {showSearchPanel && <section className="search-results-panel" id="global-search-panel" aria-labelledby="global-search-title">
-            <header className="search-panel-heading">
-              <h2 id="global-search-title">{searchTerm ? 'Kết quả tìm kiếm' : 'Tìm kiếm gần đây'}</h2>
-              {searchTerm && <span className="search-result-count" role="status">
-                {isSearchingOnline
-                  ? 'Đang tìm…'
-                  : `${playableResults.length + youtubeResults.length + onlineYouTubeResults.length} kết quả`}
-              </span>}
-              <button type="button" className="topbar-search-clear search-panel-close" aria-label="Đóng kết quả tìm kiếm" onClick={closeSearch}><X size={16} aria-hidden="true" /></button>
-            </header>
-            <div className="search-panel-body">
-              {!searchTerm ? <SearchHistory recent={recentSearches} onSearch={submitSearch} onRemoveRecent={(entry) => {
-                openSearch();
-                setRecentSearches((previous) => previous.filter((term) => term !== entry));
-              }} /> : <>
-                {directYouTubeSelection && (
-                  <div className="search-direct-link-card" style={{
-                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                    padding: '10px 14px', background: 'rgba(31, 215, 242, 0.08)',
-                    border: '1px solid var(--line)', borderRadius: '8px', marginBottom: '14px'
-                  }}>
-                    <div>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase' }}>
-                        Liên kết YouTube trực tiếp
-                      </span>
-                      <div style={{ fontWeight: 600, color: 'var(--text)', fontSize: '13.5px' }}>{directYouTubeSelection.title}</div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Mã video: {directYouTubeSelection.id}</div>
-                    </div>
-                    <button
-                      type="button"
-                      className="sp-btn-play-rec"
-                      style={{ padding: '6px 14px', fontSize: '13px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                      onClick={() => {
-                        openYouTube(directYouTubeSelection);
-                        closeSearch();
-                      }}
-                    >
-                      <Play size={15} fill="currentColor" /> Phát ngay
-                    </button>
-                  </div>
-                )}
-                {isSearchingOnline && playableResults.length === 0 && youtubeResults.length === 0 && onlineYouTubeResults.length === 0 && (
-                  <div className="search-panel-status" style={{ padding: '24px 16px', textAlign: 'center' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--accent)' }}>
-                      <LoaderCircle size={18} className="animate-spin" />
-                      <span>Đang tìm kiếm nhạc trực tuyến…</span>
-                    </div>
-                  </div>
-                )}
-                {!isSearchingOnline && playableResults.length === 0 && youtubeResults.length === 0 && onlineYouTubeResults.length === 0 && matchingAlbums.length === 0 && !directYouTubeSelection && (
-                  <div className="search-panel-status">
-                    <p>Chưa tìm thấy bài phù hợp cho “{searchTerm}”.</p>
-                    <Link to="/library" onClick={closeSearch}>Nhập tệp nhạc vào Thư viện</Link>
-                  </div>
-                )}
-                {matchingAlbums.length > 0 && <section className="search-result-group" aria-labelledby="search-album-heading">
-                  <h3 id="search-album-heading">Album tuyển chọn</h3>
-                  <div style={{display: 'flex', flexDirection: 'column', gap: '4px'}}>
-                    {matchingAlbums.map(alb => (
-                      <Link
-                        key={alb.release_id}
-                        to={`/album/${alb.release_id}`}
-                        onClick={closeSearch}
-                        style={{display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 8px', borderRadius: '6px', color: 'inherit', textDecoration: 'none', background: 'rgba(255, 255, 255, 0.03)'}}
-                      >
-                        {alb.cover_url && <img src={alb.cover_url} alt="" style={{width: '38px', height: '38px', borderRadius: '4px', objectFit: 'cover'}} onError={(e) => { e.currentTarget.style.display = 'none'; }} />}
-                        <div style={{minWidth: 0, flex: 1}}>
-                          <div style={{fontWeight: 650, fontSize: '13.5px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'}}>{alb.release_title}</div>
-                          <div style={{fontSize: '12px', color: 'var(--text-muted)'}}>{alb.artist_name} · {alb.release_type === 'ep' ? 'EP' : alb.release_type === 'single' ? 'Single' : 'Album'} · {alb.total_tracks} bài</div>
-                        </div>
-                      </Link>
-                    ))}
-                  </div>
-                </section>}
-                {playableResults.length > 0 && <section className="search-result-group" aria-labelledby="search-local-heading">
-                  <h3 id="search-local-heading">Bài trong thư viện</h3>
-                  {playableResults.map((track, index) => renderTrackRow(track, index, {context_type: 'search_results'}))}
-                </section>}
-                {youtubeResults.length > 0 && <section className="search-result-group" aria-labelledby="search-youtube-heading">
-                  <h3 id="search-youtube-heading">Nhạc tuyển chọn SW Music</h3>
-                  {youtubeResults.map((track, index) => renderYouTubeTrackRow(track, index))}
-                </section>}
-                {onlineYouTubeResults.length > 0 && <section className="search-result-group" aria-labelledby="search-youtube-online-heading">
-                  <h3 id="search-youtube-online-heading">Nhạc tìm thấy từ YouTube Music</h3>
-                  {onlineYouTubeResults.filter(ot => !youtubeResults.some(yt => yt.youtube_id === ot.youtube_id)).map((track, index) => renderYouTubeTrackRow(track, index))}
-                </section>}
-              </>}
-            </div>
-          </section>}
-        </div>
-        <div className="topbar-actions">
-          <button
-            type="button"
-            className={`topbar-icon topbar-queue-btn ${queueOpen ? 'active' : ''}`}
-            aria-label="Hàng đợi phát nhạc"
-            title="Hàng đợi phát nhạc"
-            aria-expanded={queueOpen}
-            aria-controls={queueOpen ? 'playback-queue' : undefined}
-            onClick={toggleQueue}
-          >
-            <ListMusic size={19} aria-hidden="true" />
-            {activeUpcoming.length > 0 && <span className="topbar-queue-badge" aria-hidden="true">{activeUpcoming.length}</span>}
-          </button>
-          <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
-          {user ? <Link to="/account" className="btn-login account-trigger" data-account-trigger aria-label="Tài khoản" title={user.displayName}>
-            <User size={16} aria-hidden="true" /><span>{user.displayName}</span>
-          </Link> : (
-            <button type="button" className="btn-login" data-account-trigger onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
-          )}
-        </div>
-      </header>
 
       {/* Desktop Left Sidebar */}
       <aside className="sidebar">
@@ -1635,130 +1510,244 @@ export default function App() {
 
       </aside>
 
-      {/* Main Content Area */}
-      <main id="main" ref={main} tabIndex={-1}>
+      {/* Workspace Column: Ambient Glow + Sticky Topbar + Main */}
+      <div className="app-center">
+        <div
+          className="ambient-artwork-glow"
+          aria-hidden="true"
+          style={activeTrack?.artwork_url ? { backgroundImage: `url(${activeTrack.artwork_url})`, opacity: 0.16 } : { opacity: 0 }}
+        />
 
-        {/* Routes */}
-        <Routes>
-          <Route path="/" element={<DiscoveryView tracks={licensedAudio} user={user} favorites={favorites} recentPlayed={recentPlayed} onPlayRadio={localLibraryLoading ? undefined : playRadio}
-            onPlayAudio={(track) => playTrack(track, licensedAudioContext, 'track_switched', licensedAudio)}
-            onPlayYouTube={openYouTube} />} />
-
-          <Route path="/search" element={<Navigate to="/" replace />} />
-
-          <Route path="/favorites" element={
-            <FavoritesPage tracks={favorites} hasProfile={Boolean(user)} checkingAvailability={false}
-              canPlayTrack={(track) => Boolean(resolveAudio(track))}
-              loading={account.sessionLoading || Boolean(user && !account.favoritesReady && !account.favoritesError)}
-              loadError={account.favoritesError} onRetry={account.retryFavorites}
-              onOpenProfile={() => setIsAuthOpen(true)} onPlay={(track, context, queue) => playTrack(track, context, 'track_switched', queue)}
-              renderTrack={renderTrackRow} />
-          } />
-          <Route path="/playlists" element={<YouTubePlaylistsPage />} />
-
-          <Route path="/account" element={user ? (
-            <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
-              onDeleteTelemetry={async () => {
-                await telemetry.erase();
-                clearInteractionSignals(user.id);
-                clearInteractionSignals('guest');
-              }}
-              onLogout={async () => {
-                clearInteractionSignals(user.id);
-                await account.logout();
-                showToast('Đã đăng xuất.');
-              }}>
-              <DemoFavoritesImport onImport={account.importFavorites} />
-            </AccountPage>
-          ) : (
-            <section className="account-page" aria-labelledby="signed-out-account-title">
-              <header className="account-page-header"><h1 id="signed-out-account-title">Tài khoản</h1></header>
-              <p>{account.sessionLoading ? 'Đang kiểm tra phiên đăng nhập…' : account.sessionError || 'Đăng nhập để quản lý hồ sơ và bài yêu thích.'}</p>
-              <button type="button" className="account-primary" onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
-            </section>
-          )} />
-
-          <Route
-            path="/library"
-            element={
-              <>
-                <LocalLibraryPage tracks={localTracks} onChange={replaceLocalTracks} activeId={playerState.track?.id} playing={playerState.playing}
-                  loading={localLibraryLoading} loadError={localLibraryError} onTogglePlayback={togglePlayback}
-                  onPlayTrack={(track, context, tracks) => playTrack(track, context, 'track_switched', tracks)}
-                  onAddToQueue={appendToQueue} onTrackRemoved={removeLibraryTrackFromQueue} />
-                <Link className="chip local-favorites-link" to="/favorites">Bài hát yêu thích</Link>
-              </>
-            }
+        <header className="topbar">
+          <Link className="brand" to="/" aria-label="SW Music · Trang chủ">
+            <AudioLines className="brand-glyph" size={22} aria-hidden="true" />
+            <span>SW<span> Music</span></span>
+          </Link>
+          <TopbarSearch
+            query={query}
+            onQueryChange={setQuery}
+            pathname={pathname}
+            isPaletteOpen={paletteOpen}
+            recentSearches={recentSearches}
+            onSaveRecent={saveRecentSearch}
+            onRemoveRecent={removeRecentSearch}
+            onClearRecentAll={clearRecentSearches}
+            onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
+            albums={CURATED_ALBUMS}
+            curatedTracks={allSearchableTracks}
+            libraryTracks={libraryTracksList}
+            onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+            onPlayYouTube={openYouTube}
+            onPlayAlbum={handlePlayAlbum}
+            onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+            onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
           />
+          <div className="topbar-actions">
+            <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
+            {user ? <Link to="/account" className="btn-login account-trigger" data-account-trigger aria-label="Tài khoản" title={user.displayName}>
+              <User size={16} aria-hidden="true" /><span>{user.displayName}</span>
+            </Link> : (
+              <button type="button" className="btn-login" data-account-trigger onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
+            )}
+          </div>
+        </header>
 
-          {/* SETTINGS PAGE */}
-          <Route
-            path="/settings"
-            element={
-              <>
-                <h1 style={{ fontSize: '28px', fontWeight: 700, margin: '0 0 20px' }}>Cài đặt & Quyền riêng tư</h1>
-                <section className="settings-panel">
-                  <h2>Đo lường chất lượng phát</h2>
-                  <p>
-                    Nếu bạn đồng ý, SW Music lưu nguồn nhạc, mã bài, thời gian phát và lỗi phát bằng mã đo lường riêng của tài khoản.
-                    Tắt tùy chọn để ngừng thu thập, hoặc xóa sự kiện đã lưu trong mục Tài khoản.
-                  </p>
-                  {!user && <p>Đăng nhập để quản lý tùy chọn của tài khoản.</p>}
-                  {user && telemetry.pending && <p role="status">Đang kiểm tra tùy chọn đo lường…</p>}
-                  {telemetry.error && (
-                    <p role="alert">{telemetry.error} <button type="button" onClick={telemetry.refresh}>Kiểm tra lại</button></p>
-                  )}
-                  {telemetry.consent && (telemetry.consent.eligible || telemetry.consent.enabled) && (
-                    <label>
-                      <input type="checkbox" checked={telemetry.consent.enabled && !telemetry.error}
-                        disabled={telemetry.pending || Boolean(telemetry.error)}
-                        onChange={(event) => {void telemetry.setEnabled(event.currentTarget.checked).catch(() => {});}} />
-                      {' '}Tôi đồng ý gửi dữ liệu đo lường ({telemetry.consent.policyVersion})
-                    </label>
-                  )}
-                  {telemetry.consent && !telemetry.consent.eligible && <p>Máy chủ hiện tạm dừng đo lường cho tài khoản này.</p>}
-                  <Link className="chip settings-studio-link" to="/analytics">
-                    <BarChart3 size={16} aria-hidden="true" /> Analytics Studio
+        {/* Main Content Area */}
+        <main id="main" ref={main} tabIndex={-1}>
+
+          {/* Routes */}
+          <Routes>
+            <Route path="/" element={<DiscoveryView tracks={licensedAudio} user={user} favorites={favorites} recentPlayed={recentPlayed} onPlayRadio={localLibraryLoading ? undefined : playRadio}
+              onPlayAudio={(track) => playTrack(track, licensedAudioContext, 'track_switched', licensedAudio)}
+              onPlayYouTube={openYouTube} />} />
+
+            <Route
+              path="/search"
+              element={
+                <SearchResultsPage
+                  albums={CURATED_ALBUMS}
+                  curatedTracks={allSearchableTracks}
+                  libraryTracks={libraryTracksList}
+                  favorites={favorites}
+                  onToggleFavorite={toggleFavorite}
+                  onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+                  onPlayYouTube={openYouTube}
+                  onPlayAlbum={handlePlayAlbum}
+                  onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+                  onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+                />
+              }
+            />
+
+            <Route path="/favorites" element={
+              <FavoritesPage tracks={favorites} hasProfile={Boolean(user)} checkingAvailability={false}
+                canPlayTrack={(track) => Boolean(resolveAudio(track) || youtubeTrackSelection(track))}
+                loading={account.sessionLoading || Boolean(user && !account.favoritesReady && !account.favoritesError)}
+                loadError={account.favoritesError} onRetry={account.retryFavorites}
+                onOpenProfile={() => setIsAuthOpen(true)}
+                onPlay={(track, context, queue, replaceQueue) => {
+                  const audio = resolveAudio(track);
+                  const ytVideo = youtubeTrackSelection(track);
+                  if (!audio && ytVideo) {
+                    const ytQueue = (queue ?? [track]).map((t) => youtubeTrackSelection(t)).filter((v): v is YouTubeVideo => v !== null);
+                    openYouTube({
+                      ...ytVideo,
+                      queue: ytQueue.length ? ytQueue : [ytVideo],
+                      queueName: 'Bài hát yêu thích',
+                      replaceQueue: replaceQueue ?? false,
+                    });
+                    return;
+                  }
+                  playTrack(track, context, 'track_switched', queue);
+                }}
+                renderTrack={renderTrackRow} />
+            } />
+            <Route path="/playlists" element={
+              <YouTubePlaylistsPage
+                onPlayTracks={(tracks, playlistName, startIndex = 0, replaceQueue = true) => {
+                  const clicked = tracks[startIndex] || tracks[0];
+                  if (!clicked) return;
+                  const videos = tracks.map((t) => youtubeTrackSelection(t)).filter((v): v is YouTubeVideo => v !== null);
+                  const startVideo = youtubeTrackSelection(clicked) ?? videos[0];
+                  if (startVideo) {
+                    const collectionIds = videos.map((v) => resolveOfficialYouTubeId(v.id));
+                    const queueSlice = replaceQueue ? videos.slice(startIndex) : videos;
+                    openYouTube({
+                      ...startVideo,
+                      queue: queueSlice.length ? queueSlice : [startVideo],
+                      queueName: playlistName,
+                      replaceQueue,
+                      ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+                    });
+                  } else {
+                    playTrack(clicked, { context_type: 'playlist', context_id: playlistName, rank: startIndex + 1 }, 'track_switched', tracks);
+                  }
+                }}
+                onPlayYouTubeVideo={(video, queue, queueName, replaceQueue = true) => {
+                  const collectionIds = queue.map((v) => resolveOfficialYouTubeId(v.id));
+                  openYouTube({
+                    ...video,
+                    queue: queue.length ? queue : [video],
+                    queueName,
+                    replaceQueue,
+                    ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+                  });
+                }}
+              />
+            } />
+
+            <Route path="/account" element={user ? (
+              <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
+                onDeleteTelemetry={async () => {
+                  await telemetry.erase();
+                  clearInteractionSignals(user.id);
+                  clearInteractionSignals('guest');
+                }}
+                onLogout={async () => {
+                  clearInteractionSignals(user.id);
+                  await account.logout();
+                  showToast('Đã đăng xuất.');
+                }}>
+                <DemoFavoritesImport onImport={account.importFavorites} />
+              </AccountPage>
+            ) : (
+              <section className="account-page" aria-labelledby="signed-out-account-title">
+                <header className="account-page-header"><h1 id="signed-out-account-title">Tài khoản</h1></header>
+                <p>{account.sessionLoading ? 'Đang kiểm tra phiên đăng nhập…' : account.sessionError || 'Đăng nhập để quản lý hồ sơ và bài yêu thích.'}</p>
+                <button type="button" className="account-primary" onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
+              </section>
+            )} />
+
+            <Route
+              path="/library"
+              element={
+                <>
+                  <LocalLibraryPage tracks={localTracks} onChange={replaceLocalTracks} activeId={playerState.track?.id} playing={playerState.playing}
+                    loading={localLibraryLoading} loadError={localLibraryError} onTogglePlayback={togglePlayback}
+                    onPlayTrack={(track, context, tracks) => playTrack(track, context, 'track_switched', tracks)}
+                    onAddToQueue={appendToQueue} onTrackRemoved={removeLibraryTrackFromQueue} />
+                  <Link className="chip local-favorites-link" to="/favorites">Bài hát yêu thích</Link>
+                </>
+              }
+            />
+
+            {/* SETTINGS PAGE */}
+            <Route
+              path="/settings"
+              element={
+                <>
+                  <h1 style={{ fontSize: '28px', fontWeight: 700, margin: '0 0 20px' }}>Cài đặt & Quyền riêng tư</h1>
+                  <section className="settings-panel">
+                    <h2>Đo lường chất lượng phát</h2>
+                    <p>
+                      Nếu bạn đồng ý, SW Music lưu nguồn nhạc, mã bài, thời gian phát và lỗi phát bằng mã đo lường riêng của tài khoản.
+                      Tắt tùy chọn để ngừng thu thập, hoặc xóa sự kiện đã lưu trong mục Tài khoản.
+                    </p>
+                    {!user && <p>Đăng nhập để quản lý tùy chọn của tài khoản.</p>}
+                    {user && telemetry.pending && <p role="status">Đang kiểm tra tùy chọn đo lường…</p>}
+                    {telemetry.error && (
+                      <p role="alert">{telemetry.error} <button type="button" onClick={telemetry.refresh}>Kiểm tra lại</button></p>
+                    )}
+                    {telemetry.consent && (telemetry.consent.eligible || telemetry.consent.enabled) && (
+                      <label>
+                        <input type="checkbox" checked={telemetry.consent.enabled && !telemetry.error}
+                          disabled={telemetry.pending || Boolean(telemetry.error)}
+                          onChange={(event) => {void telemetry.setEnabled(event.currentTarget.checked).catch(() => {});}} />
+                        {' '}Tôi đồng ý gửi dữ liệu đo lường ({telemetry.consent.policyVersion})
+                      </label>
+                    )}
+                    {telemetry.consent && !telemetry.consent.eligible && <p>Máy chủ hiện tạm dừng đo lường cho tài khoản này.</p>}
+                    <Link className="chip settings-studio-link" to="/analytics">
+                      <BarChart3 size={16} aria-hidden="true" /> Analytics Studio
+                    </Link>
+                  </section>
+                  <section className="settings-panel">
+                    <h2>Trình phát</h2>
+                    <p>Phát nền và điều khiển từ màn hình khóa phụ thuộc thiết bị và trình duyệt.</p>
+                    <p>Khi nghe audio trực tiếp, dùng <kbd>Space</kbd> để phát hoặc tạm dừng, <kbd>Ctrl + ←</kbd> và <kbd>Ctrl + →</kbd> để đổi bài, <kbd>Ctrl + ↑</kbd> và <kbd>Ctrl + ↓</kbd> để chỉnh âm lượng, <kbd>M</kbd> để bật hoặc tắt tiếng.</p>
+                    <label><input type="checkbox" checked={extendedPlayer} onChange={(event) => {
+                      setExtendedPlayer(event.currentTarget.checked);
+                      if (!event.currentTarget.checked) { setIsLyricsOpen(false); setIsMobileSheetOpen(false); }
+                    }} /> Hiện màn hình đang phát và lời bài hát</label>
+                  </section>
+                  <section className="settings-panel">
+                    <h2>Liên hệ dự án</h2>
+                    {supportLink ? <p><a href={supportLink}>Yêu cầu gỡ nội dung hoặc xóa dữ liệu nghe</a></p> : <p>Địa chỉ tiếp nhận yêu cầu gỡ nội dung và xóa dữ liệu đang chờ cấu hình.</p>}
+                  </section>
+                </>
+              }
+            />
+
+            <Route path="/analytics" element={<AnalyticsStudioView />} />
+            <Route path="/studio" element={<AnalyticsStudioView />} />
+            <Route path="/albums" element={<AlbumsPage onPlayAlbum={handlePlayAlbum} onAddToQueue={(track, context) => appendToQueue(track, context)} />} />
+            <Route path="/album/:id" element={
+              <AlbumDetailView
+                onPlayTrack={handlePlayAlbumTrack}
+                onPlayQueue={(track, context, queue, replaceQueue) => handlePlayAlbumTrack(track, context, queue, replaceQueue)}
+                onAddToQueue={(track, context) => appendToQueue(track, context)}
+                activeTrackId={activeTrack?.id ?? null}
+                activePlaying={activePlaying}
+              />
+            } />
+
+            {/* 404 CATCH-ALL */}
+            <Route
+              path="*"
+              element={
+                <div className="state-container">
+                  <Disc3 size={40} color="var(--text-muted)" />
+                  <h2 className="state-title">Không tìm thấy trang</h2>
+                  <p className="state-desc">Đường dẫn này không tồn tại hoặc đã thay đổi.</p>
+                  <Link to="/" className="btn-hero-play">
+                    Về trang Khám phá
                   </Link>
-                </section>
-                <section className="settings-panel">
-                  <h2>Trình phát</h2>
-                  <p>Phát nền và điều khiển từ màn hình khóa phụ thuộc thiết bị và trình duyệt.</p>
-                  <p>Khi nghe audio trực tiếp, dùng <kbd>Space</kbd> để phát hoặc tạm dừng, <kbd>Ctrl + ←</kbd> và <kbd>Ctrl + →</kbd> để đổi bài, <kbd>Ctrl + ↑</kbd> và <kbd>Ctrl + ↓</kbd> để chỉnh âm lượng, <kbd>M</kbd> để bật hoặc tắt tiếng.</p>
-                  <label><input type="checkbox" checked={extendedPlayer} onChange={(event) => {
-                    setExtendedPlayer(event.currentTarget.checked);
-                    if (!event.currentTarget.checked) { setIsLyricsOpen(false); setIsMobileSheetOpen(false); }
-                  }} /> Hiện màn hình đang phát và lời bài hát</label>
-                </section>
-                <section className="settings-panel">
-                  <h2>Liên hệ dự án</h2>
-                  {supportLink ? <p><a href={supportLink}>Yêu cầu gỡ nội dung hoặc xóa dữ liệu nghe</a></p> : <p>Địa chỉ tiếp nhận yêu cầu gỡ nội dung và xóa dữ liệu đang chờ cấu hình.</p>}
-                </section>
-              </>
-            }
-          />
-
-          <Route path="/analytics" element={<AnalyticsStudioView />} />
-          <Route path="/studio" element={<AnalyticsStudioView />} />
-          <Route path="/albums" element={<AlbumsPage onPlayAlbum={handlePlayAlbum} onAddToQueue={(track, context) => appendToQueue(track, context)} searchQuery={query} />} />
-          <Route path="/album/:id" element={<AlbumDetailView onPlayTrack={handlePlayAlbumTrack} onPlayQueue={(track, context, queue) => handlePlayAlbumTrack(track, context, queue)} onAddToQueue={(track, context) => appendToQueue(track, context)} />} />
-
-          {/* 404 CATCH-ALL */}
-          <Route
-            path="*"
-            element={
-              <div className="state-container">
-                <Disc3 size={40} color="var(--text-muted)" />
-                <h2 className="state-title">Không tìm thấy trang</h2>
-                <p className="state-desc">Đường dẫn này không tồn tại hoặc đã thay đổi.</p>
-                <Link to="/" className="btn-hero-play">
-                  Về trang Khám phá
-                </Link>
-              </div>
-            }
-          />
-        </Routes>
-      </main>
+                </div>
+              }
+            />
+          </Routes>
+        </main>
+      </div>
 
       {/* Persistent Bottom Player */}
       <PlayerBar
@@ -1775,87 +1764,88 @@ export default function App() {
         lyricsOpen={showLyricsRail}
         liked={currentLiked}
         onFavorite={favoriteCurrent}
-        shuffle={queueState.shuffleOrder !== undefined}
-        onToggleShuffle={youtubeSelection ? undefined : toggleShuffle}
+        shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+        onToggleShuffle={toggleShuffle}
         repeat={repeat}
-        onCycleRepeat={youtubeSelection ? undefined : () => setRepeat(nextRepeatMode)}
-        shortcutsEnabled={!youtubeSelection && !isAuthOpen && !isMobileSheetOpen}
+        onCycleRepeat={handleCycleRepeat}
+        shortcutsEnabled={!isAuthOpen && !isMobileSheetOpen}
         youtube={youtubePlayback}
         onYouTubeSeek={(seconds) => youtubeControls.current?.seek(seconds)}
-        onYouTubeVolume={(vol) => youtubeControls.current?.volume(vol)}
+        onYouTubeVolume={handleVolumeChange}
+        volume={audibleVolume}
+        muted={muted}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
       />
 
       {youtubeSelection && (
         <YouTubeEmbedPlayer
-          key={`${youtubeSelection.id}:${youtubeNonce}`}
+          key={youtubeSelection.playlist ? `playlist:${youtubeSelection.playlist.watchUrl ?? youtubeSelection.playlist.id}` : 'sw-queue'}
           audioOnly={true}
           selection={youtubeSelection}
+          volume={audibleVolume}
           onClose={closeYouTube}
           playing={youtubePlayback?.playing}
           queueOpen={false}
           onPlayback={updateYouTubePlayback}
           controls={youtubeControls}
           autoplayPool={youtubeAutoplayPool}
-          continuous={continuous && (youtubeSelection !== null || repeat === 'off')}
+          continuous={true}
+          repeat={repeat}
           onEnded={handleYouTubeEnded}
+          seenHistoryRef={youtubeSeenHistoryRef}
+          unavailableIdsRef={youtubeUnavailableIdsRef}
         />
       )}
 
-      {queueOpen && <QueuePanel current={currentTrack} upcoming={activeUpcoming} playing={activePlaying}
-        continuous={continuous && (youtubeSelection !== null || repeat === 'off')} onToggleContinuous={toggleContinuous}
-        onClose={() => setQueueOpen(false)}
-        onPlay={(id) => {
-          if (youtubeSelection) {
-            const remainingIndex = activeUpcoming.findIndex((item) => item.id === id);
-            if (remainingIndex >= 0) {
-              const currentQueue = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
-              const currentIdx = youtubePlayback?.index ?? 0;
-              const targetIdx = currentIdx + 1 + remainingIndex;
-              const targetTrack = activeUpcoming[remainingIndex].track;
-              const targetVideo: YouTubeVideo = {
-                id: targetTrack.youtube_id || targetTrack.id,
-                title: targetTrack.title,
-                artist: targetTrack.artist,
-                artwork_url: targetTrack.artwork_url,
-                duration_ms: targetTrack.duration_ms
-              };
-              const remainingQueue = currentQueue.slice(targetIdx + 1);
-              openYouTube({
-                ...targetVideo,
-                queue: [targetVideo, ...remainingQueue],
-                queueName: youtubeSelection.queueName
-              });
-              return;
-            }
-          }
-          playQueuedTrack(id);
-        }}
-        onMove={moveQueuedTrack}
-        onRemove={removeQueuedTrack} onClear={clearUpcomingQueue}
-        onPlayRecent={(track) => {
-          if (track.provider === 'youtube') {
-            openYouTube({ id: track.id, title: track.title, artist: track.artist, queue: youtubeAutoplayPool });
-          } else {
-            playTrack(track, { context_type: 'queue' });
-          }
-        }}
-        recentPlayed={recentPlayed}
-        onResolvePlay={handleBotPlay}
-        onResolveQueue={handleBotQueue}
-      />}
+      {queueOpen && (
+        <QueuePanel
+          current={currentTrack}
+          upcoming={activeUpcoming}
+          playing={activePlaying}
+          onClose={closeQueuePanel}
+          onPlay={handleQueuePlay}
+          onReorder={reorderQueuedTrack}
+          onRemove={removeQueuedTrack}
+          onPlayRecent={handleQueuePlayRecent}
+          recentPlayed={recentPlayed}
+          favorites={favorites}
+          onToggleFavorite={toggleFavorite}
+          onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
+          onNavigate={(to) => navigate(to)}
+          onNotify={showToast}
+          onResolvePlay={handleBotPlay}
+          onResolveQueue={handleBotQueue}
+        />
+      )}
+
+      <CommandPaletteSearch
+        isOpen={paletteOpen}
+        onClose={closePalette}
+        recentSearches={recentSearchTerms}
+        onRemoveRecent={removeRecentSearch}
+        albums={CURATED_ALBUMS}
+        curatedTracks={allSearchableTracks}
+        libraryTracks={libraryTracksList}
+        onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+        onPlayYouTube={openYouTube}
+        onPlayAlbum={handlePlayAlbum}
+        onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+        onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+      />
 
       {showLyricsRail && (
         <aside className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
           <header className="lyrics-rail-header">
             <div>
               <h2 id="lyrics-rail-heading">Đang phát</h2>
-              {playerState.track && <p title={playerState.track.title}>{playerState.track.title}</p>}
+              {activeTrack && <p title={activeTrack.title}>{activeTrack.title}</p>}
             </div>
             <button type="button" className="ctrl-btn" onClick={closeLyrics} aria-label="Đóng lời bài hát">
               <X size={19} />
             </button>
           </header>
-          <SyncedLyricsView track={playerState.track} position={playerState.position} duration={playerState.duration} />
+          <SyncedLyricsView track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
         </aside>
       )}
 
