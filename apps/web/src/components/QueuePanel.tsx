@@ -91,9 +91,8 @@ const curatedAlbumIndex = (() => {
   for (const album of CURATED_ALBUMS) {
     const normAlbum = normalizeMusicQuery(album.release_title);
     const normAlbumArtist = normalizeMusicQuery(extractPrimaryArtist(album.artist_name));
-    if (normAlbum) {
+    if (normAlbum && normAlbumArtist) {
       byAlbumTitle.set(`${normAlbum}|${normAlbumArtist}`, album);
-      if (!byAlbumTitle.has(normAlbum)) byAlbumTitle.set(normAlbum, album);
     }
     for (const item of album.tracks ?? []) {
       if (item.provider_track_id) {
@@ -122,14 +121,10 @@ export function findCuratedAlbumForTrack(track: Track): AlbumDetailData | null {
     const byKey = curatedAlbumIndex.byTrackKey.get(`${normTitle}|${normArtist}`);
     if (byKey) return byKey;
   }
-  if (track.album) {
+  if (track.album && normArtist) {
     const normAlbum = normalizeMusicQuery(track.album);
     const byTitleArtist = curatedAlbumIndex.byAlbumTitle.get(`${normAlbum}|${normArtist}`);
     if (byTitleArtist) return byTitleArtist;
-    if (normAlbum) {
-      const byTitle = curatedAlbumIndex.byAlbumTitle.get(normAlbum);
-      if (byTitle) return byTitle;
-    }
   }
   return null;
 }

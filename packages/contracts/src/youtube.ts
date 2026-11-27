@@ -24,7 +24,7 @@ export const OFFICIAL_YOUTUBE_ID_MAP: Readonly<Record<string, string>> = {
   '__kGJZ-kPno': 'YeiaMdi4uiw', // Hơn Cả Yêu (Đức Phúc) - official lyrics video (fixes 101/150 embed blocked)
   'B3kL09wE8iU': '4vmq4HpozPA', // Ném Câu Yêu Vào Không Trung (Hoàng Dũng) - official audio (fixes 404)
   '3xM1kL0C3xY': '8WVtg-89uc8', // Cơn Mưa Ngang Qua (Sơn Tùng M-TP) - official audio (fixes 404)
-  'e6kL01wE3oI': 'rIESTKw8oy0', // Future Nostalgia (Dua Lipa) - official audio
+  'e6kL01wE3oI': '8EJ-vZyBzOQ', // Future Nostalgia (Dua Lipa) - official lyric video
   'b8kL01wE3oU': '3Foh5paZVV8', // tỉnh thức sau giấc ngủ đông (GREY D) - official performance
   'h8kL01wE9jU': 'UoXllQoqEBY', // Chúng Ta Của Tương Lai (Official Topic Audio - replaces karaoke lldGddG7H8I)
   'lldGddG7H8I': 'UoXllQoqEBY', // Replace karaoke video with official Topic audio

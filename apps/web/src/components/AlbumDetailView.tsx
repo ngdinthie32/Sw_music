@@ -73,11 +73,18 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   for (const item of releaseTracks) {
     const converted = albumTracksToAllPlayable([item], album?.cover_url ?? undefined)[0];
     if (converted) {
-      playableByReleaseId.set(item.release_track_id, converted);
+      playableByReleaseId.set(
+        item.release_track_id,
+        album?.release_title && !converted.album ? { ...converted, album: album.release_title } : converted
+      );
     }
   }
   const availableTracks = [...playableByReleaseId.values()];
   const firstTrack = availableTracks[0];
+  const displayTrackCount = releaseTracks.length > 0 ? releaseTracks.length : (album?.total_tracks ?? 0);
+  const displayDurationMs = releaseTracks.length > 0
+    ? releaseTracks.reduce((sum, item) => sum + (Number.isFinite(item.duration_ms) ? item.duration_ms : 0), 0)
+    : (album?.total_duration_ms ?? 0);
 
   const handlePlayTrack = (track: Track, rank: number, replaceQueue = false) => {
     const context: PlaybackContext = {context_type: 'album_detail', context_id: album?.release_id, rank};
@@ -122,7 +129,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
         <div className="album-summary">
           <p>{album.release_type === 'album' ? 'Album' : album.release_type.toUpperCase()}{album.release_date && ' · ' + album.release_date.slice(0, 4)}</p>
           <h1>{album.release_title}</h1>
-          <p>{album.artist_name} · {album.total_tracks} bài hát · {Math.round(album.total_duration_ms / 60000)} phút</p>
+          <p>{album.artist_name} · {displayTrackCount} bài hát · {Math.round(displayDurationMs / 60000)} phút</p>
           {firstTrack ? <button type="button" className="btn-hero-play"
             data-track-id={firstTrack.id} data-context-type="album_detail" data-context-id={album.release_id} data-rank={1}
             onClick={() => handlePlayTrack(firstTrack, 1, true)}>

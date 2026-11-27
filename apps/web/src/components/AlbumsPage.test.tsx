@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AlbumsPage } from './AlbumsPage';
 import type {AlbumDetailData} from './AlbumDetailView';
+import { CURATED_ALBUMS } from '../data/curatedAlbums';
+import { resolveOfficialYouTubeId } from '@swmusic/contracts';
 
 describe('AlbumsPage', () => {
   let container: HTMLDivElement;
@@ -152,5 +154,93 @@ describe('AlbumsPage', () => {
     }
     expect(container.textContent).toContain('7 bài');
     expect(container.querySelector('.album-artwork-fallback')).toBeTruthy();
+  });
+
+  it('keeps "Tất cả (N)" chip synchronized with total public albums even when synthetic_fixture albums are returned', async () => {
+    const syntheticAlbums: AlbumDetailData[] = [
+      {
+        release_id: 'e8b5a001-7b02-4c22-b06f-123456789001',
+        release_title: 'Night Owl Sessions',
+        artist_name: 'Luna Horizon',
+        release_type: 'album',
+        release_date: '2024-05-15',
+        cover_url: '',
+        dominant_color_hex: '#7E57C2',
+        total_tracks: 5,
+        total_duration_ms: 922000,
+        total_album_plays: 1145,
+        max_track_plays: 520,
+        top_track_title: 'Stale Cookies',
+        hit_concentration_ratio_pct: 45.4,
+        concentration_tier: 'Tập trung trung bình',
+        tracks: [],
+        data_origin: 'synthetic_fixture',
+      } as AlbumDetailData & { data_origin: string },
+      {
+        release_id: 'e8b5a002-7b02-4c22-b06f-123456789002',
+        release_title: 'Synthetic Dreams',
+        artist_name: 'Neon Mirage',
+        release_type: 'album',
+        release_date: '2024-08-20',
+        cover_url: '',
+        dominant_color_hex: '#1DB954',
+        total_tracks: 4,
+        total_duration_ms: 854000,
+        total_album_plays: 1360,
+        max_track_plays: 850,
+        top_track_title: 'Elastic Illusions',
+        hit_concentration_ratio_pct: 62.5,
+        concentration_tier: 'Tập trung cao',
+        tracks: [],
+        data_origin: 'synthetic_fixture',
+      } as AlbumDetailData & { data_origin: string },
+    ];
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ data_origin: 'synthetic_fixture', albums: syntheticAlbums }),
+    } as Response);
+
+    await act(async () => {
+      root.render(createElement(MemoryRouter, null, createElement(AlbumsPage)));
+    });
+
+    const allTab = container.querySelector<HTMLButtonElement>('.filter-tab.active');
+    const countLabel = container.querySelector<HTMLSpanElement>('.albums-catalog-count');
+    expect(allTab?.textContent?.trim()).toBe(`Tất cả (${CURATED_ALBUMS.length})`);
+    expect(countLabel?.textContent?.trim()).toBe(`${CURATED_ALBUMS.length} album`);
+  });
+
+  it('enforces catalog data integrity: unique album IDs, no duplicate tracks, and no cross-song YouTube ID collisions', () => {
+    const albumIds = new Set<string>();
+    const ytIdToTrackTitle = new Map<string, string>();
+
+    for (const album of CURATED_ALBUMS) {
+      expect(albumIds.has(album.release_id)).toBe(false);
+      albumIds.add(album.release_id);
+      expect(album.tracks.length).toBeGreaterThan(0);
+      expect(album.total_tracks).toBe(album.tracks.length);
+
+      const seenTrackIds = new Set<string>();
+      const seenTrackTitles = new Set<string>();
+      for (const track of album.tracks) {
+        expect(track.title.trim().length).toBeGreaterThan(0);
+        expect(seenTrackIds.has(track.release_track_id)).toBe(false);
+        seenTrackIds.add(track.release_track_id);
+
+        const normTitle = track.title.trim().toLowerCase();
+        expect(seenTrackTitles.has(normTitle)).toBe(false);
+        seenTrackTitles.add(normTitle);
+
+        if (track.provider === 'youtube' && track.provider_track_id) {
+          const resolvedId = resolveOfficialYouTubeId(track.provider_track_id);
+          const existingTitle = ytIdToTrackTitle.get(resolvedId);
+          if (existingTitle) {
+            expect(existingTitle).toBe(normTitle);
+          } else {
+            ytIdToTrackTitle.set(resolvedId, normTitle);
+          }
+        }
+      }
+    }
   });
 });

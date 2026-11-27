@@ -149,7 +149,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('citopia', 7, 'mùa hè 1994 (summer 1994)', 'Phùng Khánh Linh', 206000, 'ft8ZsbftBjE', 14800),
       albTrk('citopia', 8, 'đằng sau sân khấu (mystic moonlight)', 'Phùng Khánh Linh', 195000, 'IIKJeZLd_NY', 13500),
       albTrk('citopia', 9, 'sài gòn ôm lấy em (sentimental saigon)', 'Phùng Khánh Linh', 219000, 'AD-oznycRLc', 17800),
-      albTrk('citopia', 10, 'em tạm di vắng khi anh thức giấc (day dreamer)', 'Phùng Khánh Linh', 273000, 'iaWH4eDtRxU', 19200)
+      albTrk('citopia', 10, 'em tạm đi vắng khi anh thức giấc (day dreamer)', 'Phùng Khánh Linh', 273000, 'iaWH4eDtRxU', 19200)
     ]
   },
 
@@ -184,7 +184,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('after_hours', 10, 'In Your Eyes', 'The Weeknd', 237000, 'dqRZDebPIGs', 340000),
       albTrk('after_hours', 11, 'Save Your Tears', 'The Weeknd', 215000, 'XXYlFuWEuKI', 420000),
       albTrk('after_hours', 12, 'Repeat After Me (Interlude)', 'The Weeknd', 195000, 'CE-Iy24NOTY', 110000),
-      albTrk('after_hours', 13, 'After Hours', 'The Weeknd', 361000, 'JPrV_mQSSrg', 310000),
+      albTrk('after_hours', 13, 'After Hours', 'The Weeknd', 361000, 'ygTZZpVkmKg', 310000),
       albTrk('after_hours', 14, 'Until I Bleed Out', 'The Weeknd', 190000, 'i58MNnk6BhY', 95000)
     ]
   },
@@ -209,17 +209,19 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     concentration_tier: 'Tập trung cao',
     tracks: [
       albTrk('planet_her', 1, 'Woman', 'Doja Cat', 172000, 'yxW5yuzVi8w', 490000),
-      albTrk('planet_her', 2, 'Payday', 'Doja Cat ft. Young Thug', 212000, 'Qn8v3si_mDI', 250000),
-      albTrk('planet_her', 3, 'Get Into It (Yuh)', 'Doja Cat', 138000, '9Ko-nEYJ1GE', 390000),
-      albTrk('planet_her', 4, 'Need to Know', 'Doja Cat', 210000, 'dI3xkL7qUAc', 580000),
-      albTrk('planet_her', 5, 'Love to Dream', 'Doja Cat', 216000, 'pOZpy3vlNwE', 240000),
-      albTrk('planet_her', 6, 'You Right', 'Doja Cat & The Weeknd', 186000, 'JXgV1rXUoME', 470000),
-      albTrk('planet_her', 7, 'Been Like This', 'Doja Cat', 177000, 'rc9f8-gFa7Q', 210000),
-      albTrk('planet_her', 8, 'Options', 'Doja Cat ft. JID', 159000, 'TJoS_CZlbjc', 230000),
-      albTrk('planet_her', 9, "Ain't Shit", 'Doja Cat', 174000, '13MvatpPQv4', 350000),
-      albTrk('planet_her', 10, 'Imagine', 'Doja Cat', 148000, 'v_gld3_hExw', 190000),
-      albTrk('planet_her', 11, 'Alone', 'Doja Cat', 228000, 'dVJWhCl-IBg', 180000),
-      albTrk('planet_her', 12, 'Kiss Me More', 'Doja Cat ft. SZA', 208000, '0EVVKs6DQLo', 430000)
+      albTrk('planet_her', 2, 'Naked', 'Doja Cat', 224000, 'NlGBKVcXZq0', 260000),
+      albTrk('planet_her', 3, 'Payday', 'Doja Cat ft. Young Thug', 212000, 'Qn8v3si_mDI', 250000),
+      albTrk('planet_her', 4, 'Get Into It (Yuh)', 'Doja Cat', 138000, '9Ko-nEYJ1GE', 390000),
+      albTrk('planet_her', 5, 'Need to Know', 'Doja Cat', 210000, 'dI3xkL7qUAc', 580000),
+      albTrk('planet_her', 6, "I Don't Do Drugs", 'Doja Cat ft. Ariana Grande', 189000, 'OjHAOvR8kps', 340000),
+      albTrk('planet_her', 7, 'Love to Dream', 'Doja Cat', 216000, 'pOZpy3vlNwE', 240000),
+      albTrk('planet_her', 8, 'You Right', 'Doja Cat & The Weeknd', 186000, 'JXgV1rXUoME', 470000),
+      albTrk('planet_her', 9, 'Been Like This', 'Doja Cat', 177000, 'rc9f8-gFa7Q', 210000),
+      albTrk('planet_her', 10, 'Options', 'Doja Cat ft. JID', 159000, 'TJoS_CZlbjc', 230000),
+      albTrk('planet_her', 11, "Ain't Shit", 'Doja Cat', 174000, '13MvatpPQv4', 350000),
+      albTrk('planet_her', 12, 'Imagine', 'Doja Cat', 148000, 'v_gld3_hExw', 190000),
+      albTrk('planet_her', 13, 'Alone', 'Doja Cat', 228000, 'dVJWhCl-IBg', 180000),
+      albTrk('planet_her', 14, 'Kiss Me More', 'Doja Cat ft. SZA', 208000, '0EVVKs6DQLo', 430000)
     ]
   },
 
@@ -229,13 +231,13 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     release_title: 'LoiChoi: The Cassette',
     artist_name: 'Wren Evans',
     release_type: 'album',
-    release_date: '2023-12-15',
+    release_date: '2023-12-17',
     cover_url: 'https://i.ytimg.com/vi/zepHPnUDROE/hqdefault.jpg',
     dominant_color_hex: '#f59e0b',
     category: 'vpop',
-    total_tracks: 10,
-    swmusic_tracks_count: 10,
-    total_duration_ms: 1722000,
+    total_tracks: 11,
+    swmusic_tracks_count: 11,
+    total_duration_ms: 1906000,
     total_album_plays: 340000,
     max_track_plays: 280000,
     top_track_title: 'Từng Quen',
@@ -245,13 +247,14 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('loichoi', 1, 'Phóng Đổ Tim Em', 'Wren Evans', 165000, 'B9otsRRe0BE', 180000),
       albTrk('loichoi', 2, 'Call Me', 'Wren Evans', 200000, 'WRCoRYtiDDQ', 150000),
       albTrk('loichoi', 3, 'Cầu Vĩnh Tuy', 'Wren Evans', 198000, 'CXzhWT88OXU', 140000),
-      albTrk('loichoi', 4, 'Tò Te Tí', 'Wren Evans', 164000, 'aCqmdPaTVSg', 210000),
+      albTrk('loichoi', 4, 'Từng Quen', 'Wren Evans', 176000, 'zepHPnUDROE', 280000),
       albTrk('loichoi', 5, 'Bé Ơi Từ Từ', 'Wren Evans', 182000, 'HW2pJ1SzhR8', 160000),
       albTrk('loichoi', 6, 'Lối Chơi (Interlude)', 'Wren Evans', 95000, 'jj0N_lzwXVE', 90000),
-      albTrk('loichoi', 7, 'Quyền Anh', 'Wren Evans', 180000, 'eHLSikhKB7g', 130000),
+      albTrk('loichoi', 7, 'Tình Yêu Vĩ Mô', 'Wren Evans', 184000, 'v-q1zFZR-wY', 145000),
       albTrk('loichoi', 8, 'Việt Kiều', 'Wren Evans', 192000, '1XBr5BCKoTE', 170000),
       albTrk('loichoi', 9, 'ĐĐĐ', 'Wren Evans', 170000, 'uWPy5-4jBSE', 135000),
-      albTrk('loichoi', 10, 'Từng Quen', 'Wren Evans', 176000, 'zepHPnUDROE', 280000)
+      albTrk('loichoi', 10, 'Quyền Anh', 'Wren Evans', 180000, 'eHLSikhKB7g', 130000),
+      albTrk('loichoi', 11, 'Tò Te Tí', 'Wren Evans', 164000, 'aCqmdPaTVSg', 210000)
     ]
   },
 
@@ -318,7 +321,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     release_title: 'Yesteryear',
     artist_name: 'Phùng Khánh Linh',
     release_type: 'album',
-    release_date: '2020-11-13',
+    release_date: '2020-12-03',
     cover_url: 'https://upload.wikimedia.org/wikipedia/vi/a/a6/Ph%C3%B9ng_Kh%C3%A1nh_Linh_-_Yesteryear.png',
     dominant_color_hex: '#6366f1',
     category: 'vpop',
@@ -379,7 +382,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('mtp', 11, 'Âm Thầm Bên Em', 'Sơn Tùng M-TP', 290000, '30KI5SuECuc', 480000),
       albTrk('mtp', 12, 'Buông Đôi Tay Nhau Ra', 'Sơn Tùng M-TP', 228000, 'odX27UVKw2g', 430000),
       albTrk('mtp', 13, 'Như Ngày Hôm Qua', 'Sơn Tùng M-TP', 222000, 'wXdT8lF8LBo', 260000),
-      albTrk('mtp', 14, 'Remember Me (SlimV Remix)', 'Sơn Tùng M-TP ft. SlimV', 202000, 'KfdOreuElaI', 230000),
+      albTrk('mtp', 14, 'Remember Me (SlimV Remix)', 'Sơn Tùng M-TP ft. SlimV', 202000, 'vfWbIEJDwe8', 230000),
       albTrk('mtp', 15, 'Một Năm Mới Bình An', 'Sơn Tùng M-TP', 240000, 'Thf6-faRGI4', 240000),
       albTrk('mtp', 16, 'Chúng Ta Không Thuộc Về Nhau', 'Sơn Tùng M-TP', 234000, 'qGRU3sRbaYw', 540000),
       albTrk('mtp', 17, 'Lạc Trôi', 'Sơn Tùng M-TP', 240000, 'Llw9Q6akRo4', 590000),
@@ -464,15 +467,17 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 72.1,
     concentration_tier: 'Tập trung cao',
     tracks: [
-      albTrk('mono22', 1, 'Buông', 'MONO', 215000, 'H9uSCzUclMY', 170000),
-      albTrk('mono22', 2, 'Em Là', 'MONO', 195000, 'bpOwZ68fcQE', 280000),
-      albTrk('mono22', 3, 'Kill Me', 'MONO', 202000, '1CdHcteuFD0', 145000),
-      albTrk('mono22', 4, 'Quên Anh Đi', 'MONO', 218000, 'j91oSWmr1f4', 210000),
-      albTrk('mono22', 5, 'Anh Không Thể', 'MONO', 212000, 'fyf8z1njZs4', 165000),
-      albTrk('mono22', 6, 'Do You', 'MONO', 198000, 'mhaUUGz--cw', 150000),
-      albTrk('mono22', 7, 'Cô nương Ahhhh~', 'MONO', 196000, '4XWcclXoLa0', 155000),
-      albTrk('mono22', 8, 'Waiting For You', 'MONO', 265000, 'okz5RIZRT0U', 490000),
-      albTrk('mono22', 9, 'L.I.E', 'MONO', 205000, 'NmWpWPPnSJM', 180000)
+      albTrk('mono22', 1, 'Intro', 'MONO', 59000, 'lBn4Vv0kH1o', 110000),
+      albTrk('mono22', 2, 'Buông', 'MONO', 149000, 'H9uSCzUclMY', 170000),
+      albTrk('mono22', 3, 'Em Là', 'MONO', 197000, 'bpOwZ68fcQE', 280000),
+      albTrk('mono22', 4, 'Kill Me', 'MONO', 202000, '1CdHcteuFD0', 145000),
+      albTrk('mono22', 5, 'Quên Anh Đi', 'MONO', 218000, 'j91oSWmr1f4', 210000),
+      albTrk('mono22', 6, 'MONOlogue', 'MONO', 64000, 'AOeZLAN1JDw', 115000),
+      albTrk('mono22', 7, 'Anh Không Thể', 'MONO', 212000, 'fyf8z1njZs4', 165000),
+      albTrk('mono22', 8, 'Do You', 'MONO', 198000, 'mhaUUGz--cw', 150000),
+      albTrk('mono22', 9, 'Cô nương Ahhhh~', 'MONO', 56000, '4XWcclXoLa0', 155000),
+      albTrk('mono22', 10, 'Waiting For You', 'MONO', 265000, 'okz5RIZRT0U', 490000),
+      albTrk('mono22', 11, 'L.I.E', 'MONO', 205000, 'NmWpWPPnSJM', 180000)
     ]
   },
 
@@ -495,15 +500,15 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 61.9,
     concentration_tier: 'Tập trung cao',
     tracks: [
-      albTrk('mvn', 1, 'Cô Ta', 'Vũ.', 255000, 'lxBC4SYjb2I', 170000),
-      albTrk('mvn', 2, 'Nhường Lại Em', 'Vũ. ft. Phúc Du', 248000, 'mMljgrcqdB4', 145000),
-      albTrk('mvn', 3, 'Chậm Lại', 'Vũ.', 245000, '42fX4KKYNjQ', 140000),
-      albTrk('mvn', 4, 'Cuộc Đối Thoại Không Hồi Kết', 'Vũ. ft. Mạc Mai Sương', 260000, 'mAn4oSdm1os', 135000),
-      albTrk('mvn', 5, 'Chợt Nhìn Nhau', 'Vũ.', 240000, 'kL-emzUxA4I', 125000),
-      albTrk('mvn', 6, 'Bước Qua Nhau', 'Vũ.', 257000, 'ixdSsW5n2rI', 260000),
-      albTrk('mvn', 7, 'Bước Qua Mùa Cô Đơn', 'Vũ.', 278000, 'n6Pnzi6r9NU', 210000),
-      albTrk('mvn', 8, 'Sau Chia Tay Ta Còn Gì?', 'Vũ.', 250000, 'yTj9Owe40do', 150000),
-      albTrk('mvn', 9, 'Anh Nhớ Ra', 'Vũ. ft. Trang', 235000, 'jpTGDGxmOig', 145000)
+      albTrk('mvn', 1, 'Chậm Lại', 'Vũ.', 245000, '42fX4KKYNjQ', 140000),
+      albTrk('mvn', 2, 'Cô Ta', 'Vũ.', 255000, 'lxBC4SYjb2I', 170000),
+      albTrk('mvn', 3, 'Bước Qua Mùa Cô Đơn', 'Vũ.', 278000, 'n6Pnzi6r9NU', 210000),
+      albTrk('mvn', 4, 'Anh Nhớ Ra', 'Vũ. ft. Trang', 235000, 'jpTGDGxmOig', 145000),
+      albTrk('mvn', 5, 'Bước Qua Nhau', 'Vũ.', 257000, 'ixdSsW5n2rI', 260000),
+      albTrk('mvn', 6, 'Cuộc Đối Thoại Không Hồi Kết', 'Vũ. ft. Mạc Mai Sương', 260000, 'mAn4oSdm1os', 135000),
+      albTrk('mvn', 7, 'Nhường Lại Em', 'Vũ. ft. Phúc Du', 248000, 'mMljgrcqdB4', 145000),
+      albTrk('mvn', 8, 'Chợt Nhìn Nhau', 'Vũ.', 240000, 'kL-emzUxA4I', 125000),
+      albTrk('mvn', 9, 'Sau Chia Tay Ta Còn Gì?', 'Vũ.', 250000, 'yTj9Owe40do', 150000)
     ]
   },
 
@@ -576,7 +581,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     release_id: 'album_du_bao_thoi_tiet',
     release_title: 'Dự Báo Thời Tiết Hôm Nay Mưa',
     artist_name: 'GREY D',
-    release_type: 'single',
+    release_type: 'ep',
     release_date: '2022-11-22',
     cover_url: 'https://i.ytimg.com/vi/2iidlwQ-NfU/hqdefault.jpg',
     dominant_color_hex: '#64748b',
@@ -603,7 +608,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     artist_name: 'Taylor Swift',
     release_type: 'album',
     release_date: '2023-10-27',
-    cover_url: 'https://i.ytimg.com/vi/e-ORhEE9VVg/hqdefault.jpg',
+    cover_url: 'https://i.ytimg.com/vi/gir8BEqAutk/hqdefault.jpg',
     dominant_color_hex: '#38bdf8',
     category: 'international',
     total_tracks: 21,
@@ -616,11 +621,11 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     concentration_tier: 'Tập trung trung bình',
     tracks: [
       albTrk('1989', 1, 'Welcome to New York (TV)', 'Taylor Swift', 212000, 'FsGdznlfE2U', 420000),
-      albTrk('1989', 2, 'Blank Space (TV)', 'Taylor Swift', 231000, 'e-ORhEE9VVg', 850000),
-      albTrk('1989', 3, 'Style (TV)', 'Taylor Swift', 231000, '-CmadmM5cOk', 620000),
-      albTrk('1989', 4, 'Out of the Woods (TV)', 'Taylor Swift', 235000, 'JLf9q36UsBk', 480000),
+      albTrk('1989', 2, 'Blank Space (TV)', 'Taylor Swift', 231000, 'gir8BEqAutk', 850000),
+      albTrk('1989', 3, 'Style (TV)', 'Taylor Swift', 231000, '2JgvVfOfoWI', 620000),
+      albTrk('1989', 4, 'Out of the Woods (TV)', 'Taylor Swift', 235000, 'gp1MR2WAAXY', 480000),
       albTrk('1989', 5, 'All You Had to Do Was Stay (TV)', 'Taylor Swift', 193000, '_Usd5X5XJXM', 390000),
-      albTrk('1989', 6, 'Shake It Off (TV)', 'Taylor Swift', 242000, 'nfWlot6h_JM', 790000),
+      albTrk('1989', 6, 'Shake It Off (TV)', 'Taylor Swift', 242000, 'mvVBuG4IOW4', 790000),
       albTrk('1989', 7, 'I Wish You Would (TV)', 'Taylor Swift', 207000, '89aQIli8aVU', 360000),
       albTrk('1989', 8, 'Bad Blood (TV)', 'Taylor Swift', 211000, 'lUvBk4owRNU', 520000),
       albTrk('1989', 9, 'Wildest Dreams (TV)', 'Taylor Swift', 220000, 'CUr_UwUUXzU', 610000),
@@ -732,7 +737,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('24kmagic', 6, 'Straight Up & Down', 'Bruno Mars', 198000, 'oDx-65i78BE', 290000),
       albTrk('24kmagic', 7, 'Calling All My Lovelies', 'Bruno Mars', 250000, 'QV5fwAiStzo', 270000),
       albTrk('24kmagic', 8, 'Finesse', 'Bruno Mars', 190000, 'MRSaiAREnwI', 450000),
-      albTrk('24kmagic', 9, 'Too Good to Say Goodbye', 'Bruno Mars', 281000, 'XiKGl5T4rh0', 310000)
+      albTrk('24kmagic', 9, 'Too Good to Say Goodbye', 'Bruno Mars', 281000, 'SviE5fHCV0c', 310000)
     ]
   },
 
@@ -755,7 +760,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 50.0,
     concentration_tier: 'Tập trung trung bình',
     tracks: [
-      albTrk('futurenostalgia', 1, 'Future Nostalgia', 'Dua Lipa', 184000, 'rIESTKw8oy0', 390000),
+      albTrk('futurenostalgia', 1, 'Future Nostalgia', 'Dua Lipa', 184000, '8EJ-vZyBzOQ', 390000),
       albTrk('futurenostalgia', 2, "Don't Start Now", 'Dua Lipa', 183000, 'oygrmJFKYZY', 520000),
       albTrk('futurenostalgia', 3, 'Cool', 'Dua Lipa', 209000, 'uY8tAKDVxK8', 310000),
       albTrk('futurenostalgia', 4, 'Physical', 'Dua Lipa', 193000, 'SRdlnO9gMIY', 480000),
@@ -794,8 +799,12 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('rosie', 4, 'toxic till the end', 'ROSÉ', 159000, 'eA0lHNZ1KCA', 350000),
       albTrk('rosie', 5, 'drinks or coffee', 'ROSÉ', 188000, 'PFDO5OZO61Y', 280000),
       albTrk('rosie', 6, 'APT.', 'ROSÉ & Bruno Mars', 169000, 'ekr2nIex040', 980000),
-      albTrk('rosie', 7, 'not the same', 'ROSÉ', 196000, 'IKqVcaVrMGs', 270000),
-      albTrk('rosie', 8, 'dance all night', 'ROSÉ', 181000, 'h7HP9aiIFfc', 290000),
+      albTrk('rosie', 7, 'gameboy', 'ROSÉ', 166000, 'JwKOLJl5oRM', 260000),
+      albTrk('rosie', 8, 'stay a little longer', 'ROSÉ', 247000, 'vHvOYQ0hbBA', 320000),
+      albTrk('rosie', 9, 'not the same', 'ROSÉ', 196000, 'IKqVcaVrMGs', 270000),
+      albTrk('rosie', 10, 'call it the end', 'ROSÉ', 141000, 'nOo3a2tT1LQ', 250000),
+      albTrk('rosie', 11, 'too bad for us', 'ROSÉ', 236000, 'FQmgNCStzQM', 285000),
+      albTrk('rosie', 12, 'dance all night', 'ROSÉ', 181000, 'h7HP9aiIFfc', 290000)
     ]
   },
 
@@ -821,9 +830,9 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('newjeans', 1, 'New Jeans', 'NewJeans', 108000, 'Dg_sagtPGSE', 410000),
       albTrk('newjeans', 2, 'Super Shy', 'NewJeans', 154000, 'ArmDp-zijuc', 520000),
       albTrk('newjeans', 3, 'ETA', 'NewJeans', 151000, 'jOTfBlKSQYY', 480000),
-      albTrk('newjeans', 4, 'Cool With You', 'NewJeans', 147000, '8HVSjqn7daI', 460000),
+      albTrk('newjeans', 4, 'Cool With You', 'NewJeans', 147000, 'kKsivrgoyDw', 460000),
       albTrk('newjeans', 5, 'Get Up', 'NewJeans', 36000, '6CDELCElBtE', 350000),
-      albTrk('newjeans', 6, 'ASAP', 'NewJeans', 134000, '1gqypGFMuQ0', 390000)
+      albTrk('newjeans', 6, 'ASAP', 'NewJeans', 134000, 'dJdqn5v4Dkw', 390000)
     ]
   },
 
@@ -882,7 +891,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('jungkook', 4, 'Standing Next to You', 'Jung Kook', 206000, 'UNo0TG9LwwI', 520000),
       albTrk('jungkook', 5, 'Yes or No', 'Jung Kook', 148000, 'uOFIcm-L0po', 380000),
       albTrk('jungkook', 6, "Please Don't Change", 'Jung Kook ft. DJ Snake', 147000, 'Shz9iLeE6i4', 350000),
-      albTrk('jungkook', 7, 'Hate You', 'Jung Kook', 154000, 'vOPjdUaZsX4', 410000),
+      albTrk('jungkook', 7, 'Hate You', 'Jung Kook', 154000, 'tAcKfnf0zv4', 410000),
       albTrk('jungkook', 8, 'Somebody', 'Jung Kook', 168000, 'ONxOGXC_YNk', 330000),
       albTrk('jungkook', 9, 'Too Sad to Dance', 'Jung Kook', 175000, 'uQ9A0xF7lAM', 360000),
       albTrk('jungkook', 10, 'Shot Glass of Tears', 'Jung Kook', 167000, 'vpnQilFlc_4', 340000),

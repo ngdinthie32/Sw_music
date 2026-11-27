@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AlbumDetailView, type AlbumDetailData } from './AlbumDetailView';
+import { getCuratedAlbumById } from '../data/curatedAlbums';
 
 const mockAlbumData: AlbumDetailData = {
   release_id: 'e8b5a001-7b02-4c22-b06f-123456789001',
@@ -225,5 +226,50 @@ describe('AlbumDetailView', () => {
     expect(fetchSpy).toHaveBeenCalledWith('/api/albums/archived-audius-album');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Không tìm thấy thông tin Album');
     expect(host.querySelector('.btn-hero-play')).toBeNull();
+  });
+
+  it('renders representative V-Pop and International curated albums with matching Hero counts and official tracklists', async () => {
+    const cases = [
+      {
+        id: 'album_loichoi',
+        title: 'LoiChoi: The Cassette',
+        artist: 'Wren Evans',
+        expectedCount: 11,
+        expectedFirst: 'Phóng Đổ Tim Em',
+        expectedFourth: 'Từng Quen',
+        expectedSeventh: 'Tình Yêu Vĩ Mô',
+      },
+      {
+        id: 'album_rosie',
+        title: 'rosie',
+        artist: 'ROSÉ',
+        expectedCount: 12,
+        expectedFirst: 'number one girl',
+        expectedFourth: 'toxic till the end',
+        expectedSeventh: 'gameboy',
+      },
+    ];
+
+    for (const c of cases) {
+      expect(getCuratedAlbumById(c.id)?.tracks.length).toBe(c.expectedCount);
+      await act(async () => {
+        root.render(
+          <MemoryRouter key={c.id} initialEntries={[`/album/${c.id}`]}>
+            <Routes><Route path="/album/:id" element={<AlbumDetailView />} /></Routes>
+          </MemoryRouter>
+        );
+      });
+
+      expect(host.querySelector('h1')?.textContent).toBe(c.title);
+      const summaryText = host.querySelector('.album-summary')?.textContent ?? '';
+      expect(summaryText).toContain(c.artist);
+      expect(summaryText).toContain(`${c.expectedCount} bài hát`);
+
+      const trackTitles = [...host.querySelectorAll('.album-track-info strong')].map((el) => el.textContent);
+      expect(trackTitles).toHaveLength(c.expectedCount);
+      expect(trackTitles[0]).toBe(c.expectedFirst);
+      expect(trackTitles[3]).toBe(c.expectedFourth);
+      expect(trackTitles[6]).toBe(c.expectedSeventh);
+    }
   });
 });

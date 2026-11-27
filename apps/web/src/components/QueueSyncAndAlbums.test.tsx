@@ -80,7 +80,7 @@ describe('Catalog and Queue Synchronization', () => {
     expect(text).toContain('mùa hè 1994 (summer 1994)');
     expect(text).toContain('đằng sau sân khấu (mystic moonlight)');
     expect(text).toContain('sài gòn ôm lấy em (sentimental saigon)');
-    expect(text).toContain('em tạm di vắng khi anh thức giấc (day dreamer)');
+    expect(text).toContain('em tạm đi vắng khi anh thức giấc (day dreamer)');
 
     // Verify all 10 tracks render as directly playable in-app buttons with YouTube track IDs
     const buttons = host.querySelectorAll<HTMLButtonElement>('.album-track-info > button');

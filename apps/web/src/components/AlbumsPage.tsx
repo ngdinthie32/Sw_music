@@ -61,6 +61,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
             const item = raw as any;
             const albumId = item.release_id || item.release_group_id;
             if (albumId && !existingIds.has(albumId)) {
+              existingIds.add(albumId);
               newAlbums.push({
                 ...item,
                 release_id: albumId,
@@ -116,6 +117,12 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
 
   const albumCatalog = albums;
 
+  // Public listening catalog excludes synthetic_fixture albums (consistent across 'Tất cả (N)' chip and 'Tất cả album' grid)
+  const publicAlbums = useMemo(
+    () => albumCatalog.filter((album) => (album as any).data_origin !== 'synthetic_fixture'),
+    [albumCatalog]
+  );
+
   // Filter across the entire catalog (including not-yet-paginated albums)
   const filteredAlbums = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -125,26 +132,34 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
         return false;
       }
 
-      // Category filter reading album.category with fallback
+      // Category filter: prefer explicit album.category; fall back to artist match only when category is absent
       if (activeCategory === 'vpop') {
-        const isVpop = album.category === 'vpop' || ['Phùng Khánh Linh', 'Wren Evans', 'Hoàng Dũng', 'Sơn Tùng', 'HIEUTHUHAI', 'MONO', 'GREY D'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isVpop = album.category
+          ? album.category === 'vpop'
+          : ['Phùng Khánh Linh', 'Wren Evans', 'Hoàng Dũng', 'Sơn Tùng', 'HIEUTHUHAI', 'MONO', 'GREY D'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isVpop) return false;
       } else if (activeCategory === 'international') {
-        const isIntl = album.category === 'international' || ['The Weeknd', 'Doja Cat', 'Taylor Swift', 'Sabrina Carpenter', 'Billie Eilish', 'Bruno Mars', 'Dua Lipa'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isIntl = album.category
+          ? album.category === 'international'
+          : ['The Weeknd', 'Doja Cat', 'Taylor Swift', 'Sabrina Carpenter', 'Billie Eilish', 'Bruno Mars', 'Dua Lipa'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isIntl) return false;
       } else if (activeCategory === 'indie') {
-        const isIndie = album.category === 'indie' || ['Vũ.', 'Chillies', 'Đen'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isIndie = album.category
+          ? album.category === 'indie'
+          : ['Vũ.', 'Chillies', 'Đen'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isIndie) return false;
       } else if (activeCategory === 'kpop') {
-        const isKpop = album.category === 'kpop' || ['ROSÉ', 'NewJeans', 'BLACKPINK', 'Jung Kook', 'BTS'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isKpop = album.category
+          ? album.category === 'kpop'
+          : ['ROSÉ', 'NewJeans', 'BLACKPINK', 'Jung Kook', 'BTS'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isKpop) return false;
       } else if (activeCategory === 'data') {
         const isData = album.release_id.startsWith('e8b5a') || album.category === 'data';
@@ -203,7 +218,9 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
     const year = album.release_date ? album.release_date.slice(0, 4) : '';
     const isPlaying = playingAlbumId === albumId;
     const canPlay = Boolean(onPlayAlbum && albumTracksToAllPlayable(album.tracks ?? []).length);
-    const swCount = album.swmusic_tracks_count ?? (album.tracks && album.tracks.length > 0 ? album.tracks.length : album.total_tracks) ?? 0;
+    const swCount = album.tracks && album.tracks.length > 0
+      ? album.tracks.length
+      : (album.swmusic_tracks_count ?? album.total_tracks ?? 0);
 
     return (
       <article
@@ -287,7 +304,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
               resetLimit();
             }}
           >
-            Tất cả ({albumCatalog.length})
+            Tất cả ({publicAlbums.length})
           </button>
           <button
             type="button"
