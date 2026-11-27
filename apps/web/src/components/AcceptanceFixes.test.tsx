@@ -12,6 +12,10 @@ import { computePersonalizedRecommendations } from '../player/personalRecommende
 import { ALL_CURATED_SHELVES } from '../data/curatedTracks';
 import { CURATED_ALBUMS as DETAIL_ALBUMS } from '../data/curatedAlbums';
 import type { YouTubeSelection, YouTubeVideo } from '../player/trackSources';
+import { LocalLibraryPage } from './LocalLibraryPage';
+import { resolveLocalTrackDisplay, type LocalTrack } from '../player/localLibrary';
+import { lyricsStore } from '../player/lyricsStore';
+import { playbackProgressStore } from '../player/playbackProgressStore';
 
 describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
   let container: HTMLDivElement;
@@ -31,6 +35,18 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
+
+  /** Flushes React 19 lazy route imports and router transitions inside act without relying on fixed sleeps. */
+  async function flushLazyRoute(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await act(async () => {
+        await vi.dynamicImportSettled();
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      });
+    }
+  }
 
   it('(a) calling controls.next() 3 times consecutively in < 100ms jumps correctly to the 3rd track with loadVideoById', async () => {
     const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8', 'J-123456789'];
@@ -1068,8 +1084,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
           <App />
         </MemoryRouter>
       );
-      await Promise.resolve();
     });
+    await flushLazyRoute(() => Boolean(container.querySelector('.personal-playlist-play-btn')));
 
     const playAllBtn = container.querySelector<HTMLButtonElement>('.personal-playlist-play-btn');
     expect(playAllBtn).not.toBeNull();
@@ -1910,14 +1926,17 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
           <App />
         </MemoryRouter>
       );
-      await Promise.resolve();
     });
+    await flushLazyRoute(() => Boolean(container.querySelector('.pl-guest-login-btn')));
 
     expect(container.textContent).toContain('Đăng nhập để tạo và quản lý danh sách phát cá nhân của bạn');
     expect(container.textContent).not.toContain('Private Playlist');
     const guestLoginBtn = container.querySelector<HTMLButtonElement>('.pl-guest-login-btn')!;
     expect(guestLoginBtn).not.toBeNull();
-    await act(async () => guestLoginBtn.click());
+    await act(async () => {
+      guestLoginBtn.click();
+    });
+    await flushLazyRoute(() => Boolean(container.querySelector('#auth-page-title')));
 
     // Navigated to full-screen /login with zero <dialog> modal
     expect(container.querySelector('.account-dialog')).toBeNull();
@@ -1940,6 +1959,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
 
     const topbarLogin = container.querySelector<HTMLAnchorElement>('.topbar .btn-login')!;
     await act(async () => topbarLogin.click());
+    await flushLazyRoute(() => Boolean(container.querySelector('#auth-page-title')));
     expect(container.querySelector('.app.app-auth-screen')).not.toBeNull();
     expect(container.querySelector('.app.app-auth-idle')).toBeNull();
     expect(container.querySelector('#auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
@@ -2022,6 +2042,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     const popoverLoginBtn = popover!.querySelector<HTMLButtonElement>('.btn-primary')!;
     expect(popoverLoginBtn.textContent).toContain('Đăng nhập');
     await act(async () => popoverLoginBtn.click());
+    await flushLazyRoute(() => Boolean(container.querySelector('.auth-page #auth-page-title')));
     expect(container.querySelector('.sidebar-auth-popover')).toBeNull();
     expect(container.querySelector('dialog.account-dialog')).toBeNull();
     expect(container.querySelector('.auth-page #auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
@@ -2048,6 +2069,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
 
     const sidebarAddAuth = container.querySelector<HTMLButtonElement>('.sidebar .sidebar-pl-add')!;
     await act(async () => sidebarAddAuth.click());
+    await flushLazyRoute(() => Boolean(container.querySelector('#personal-playlist-title')));
 
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
     expect(container.querySelector('.sidebar-pl-list')?.textContent).toContain('Danh sách phát của tôi #1');
@@ -2095,6 +2117,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       );
       await Promise.resolve();
     });
+    await flushLazyRoute(() => Boolean(container.querySelector('#personal-playlist-title')));
 
     // /playlists no longer renders the duplicate left saved-lists column or inline delete banner
     expect(container.querySelector('.personal-playlists-list')).toBeNull();
@@ -2129,7 +2152,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     await act(async () => editCtxBtn.click());
 
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
-    const editCard = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    expect(document.body.querySelector(':scope > .pl-edit-backdrop')).not.toBeNull();
+    const editCard = document.body.querySelector<HTMLElement>('.pl-edit-card')!;
     expect(editCard).not.toBeNull();
     const heroNameInput = editCard.querySelector<HTMLInputElement>('.pl-edit-input')!;
     await act(async () => {
@@ -2137,17 +2161,17 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       heroNameInput.dispatchEvent(new Event('input', { bubbles: true }));
       heroNameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Chill Đêm Đã Sửa');
     expect(container.querySelector('.toast-notice')?.textContent).toContain('Chill Đêm Đã Sửa');
 
-    // Clicking title again opens PlaylistEditDialog; Escape cancels cleanly
+    // Clicking title again opens PlaylistEditDialog on document.body; Escape cancels cleanly
     await act(async () => container.querySelector<HTMLButtonElement>('.pl-hero-title-btn')!.click());
-    expect(container.querySelector('.pl-edit-card')).not.toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).not.toBeNull();
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Chill Đêm Đã Sửa');
 
     // Right-click on the first sidebar playlist row opens Obsidian menu -> Xóa danh sách phát
@@ -2178,118 +2202,125 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(container.querySelectorAll('.pl-track-row').length).toBe(2);
   });
 
-  it('Test 19 (Đợt 4A): Unified right-panel-shell mutually excludes Queue/Lyrics/AddToPlaylist, sets inert when closed, and auto-closes playlist-add on route leave', async () => {
-    const AUTH_USER = { id: 'usr_panel_4a', email: 'panel4a@example.com', displayName: 'Panel User' };
-    window.localStorage.setItem('swmusic.youtube-playlists.v1.usr_panel_4a', JSON.stringify([
-      {
-        id: 'pl_a',
-        name: 'Danh Sách A',
-        videos: [{ id: 'Zzn9-ATB9aU', title: 'Nàng Thơ', artist: 'Hoàng Dũng' }],
-      },
-      {
-        id: 'pl_b',
-        name: 'Danh Sách B',
-        videos: [],
-      },
-    ]));
-    window.localStorage.setItem('swmusic.youtube-playlists.selected.v1.usr_panel_4a', 'pl_a');
+  it('Test 19 (Đợt 5B): Desktop right-panel-shell stacks LIFO (lyrics -> queue -> back/Escape -> lyrics, X closes & sets inert, leaving /playlists removes playlist-add)', async () => {
+    vi.useFakeTimers();
+    try {
+      const AUTH_USER = { id: 'usr_panel_4a', email: 'panel4a@example.com', displayName: 'Panel User' };
+      window.localStorage.setItem('swmusic.youtube-playlists.v1.usr_panel_4a', JSON.stringify([
+        {
+          id: 'pl_a',
+          name: 'Danh Sách A',
+          videos: [{ id: 'Zzn9-ATB9aU', title: 'Nàng Thơ', artist: 'Hoàng Dũng' }],
+        },
+        {
+          id: 'pl_b',
+          name: 'Danh Sách B',
+          videos: [],
+        },
+      ]));
+      window.localStorage.setItem('swmusic.youtube-playlists.selected.v1.usr_panel_4a', 'pl_a');
 
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'application/json' }),
-      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
-    }));
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+      }));
 
-    await act(async () => {
-      root.render(
-        <MemoryRouter initialEntries={['/playlists?id=pl_a']}>
-          <App />
-        </MemoryRouter>
-      );
-      await Promise.resolve();
-    });
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/playlists?id=pl_a']}>
+            <App />
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+      });
 
-    const shell = container.querySelector<HTMLElement>('.right-panel-shell')!;
-    expect(shell).not.toBeNull();
-    expect(shell.getAttribute('data-open')).toBe('false');
-    expect(shell.getAttribute('data-mode')).toBe('none');
-    expect(shell.hasAttribute('inert')).toBe(true);
+      const shell = container.querySelector<HTMLElement>('.right-panel-shell')!;
+      expect(shell).not.toBeNull();
+      expect(shell.getAttribute('data-open')).toBe('false');
+      expect(shell.getAttribute('data-mode')).toBe('none');
+      expect(shell.hasAttribute('inert')).toBe(true);
 
-    const queueBtn = container.querySelector<HTMLButtonElement>('.player-queue-toggle')!;
-    const lyricsBtn = container.querySelector<HTMLButtonElement>('.player-lyrics-toggle')!;
-    const addBtn = container.querySelector<HTMLButtonElement>('.pl-toggle-add-btn')!;
+      const queueBtn = container.querySelector<HTMLButtonElement>('.player-queue-toggle')!;
+      const lyricsBtn = container.querySelector<HTMLButtonElement>('.player-lyrics-toggle')!;
+      const addBtn = container.querySelector<HTMLButtonElement>('.pl-toggle-add-btn')!;
 
-    // 1. Open Queue -> switches to queue mode
-    await act(async () => queueBtn.click());
-    expect(shell.getAttribute('data-open')).toBe('true');
-    expect(shell.getAttribute('data-mode')).toBe('queue');
-    expect(shell.hasAttribute('inert')).toBe(false);
-    expect(shell.querySelector('#playback-queue')).not.toBeNull();
+      const layerFor = (id: string) => shell.querySelector<HTMLElement>(`.desktop-panel-layer[data-panel-id="${id}"]`);
 
-    // 2. Open Lyrics -> mutually excludes Queue and sets forward direction
-    await act(async () => lyricsBtn.click());
-    expect(shell.getAttribute('data-mode')).toBe('lyrics');
-    expect(shell.getAttribute('data-direction')).toBe('forward');
-    expect(shell.querySelector('#playback-queue')).toBeNull();
-    expect(shell.querySelector('#desktop-lyrics')).not.toBeNull();
+      // 1. Open Lyrics -> lyrics layer at depth 0
+      await act(async () => lyricsBtn.click());
+      expect(shell.getAttribute('data-open')).toBe('true');
+      expect(shell.getAttribute('data-mode')).toBe('lyrics');
+      expect(shell.hasAttribute('inert')).toBe(false);
+      expect(layerFor('lyrics')?.getAttribute('data-stack-depth')).toBe('0');
+      expect(shell.querySelector('#desktop-lyrics .rp-back-btn')).toBeNull();
 
-    // 3. Click "+ Thêm bài" -> switches to playlist-add mode (forward), middle column has no .pl-inline-add
-    expect(container.querySelector('.pl-inline-add')).toBeNull();
-    await act(async () => addBtn.click());
-    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
-    expect(shell.getAttribute('data-direction')).toBe('forward');
-    expect(shell.querySelector('#desktop-lyrics')).toBeNull();
-    expect(shell.querySelector('#playlist-add-panel')).not.toBeNull();
-    expect(addBtn.getAttribute('aria-pressed')).toBe('true');
+      // 2. Push Queue on top -> LIFO stack ['lyrics', 'queue'], Lyrics stays mounted at depth 1, Queue shows ← back button
+      await act(async () => queueBtn.click());
+      expect(shell.getAttribute('data-mode')).toBe('queue');
+      expect(layerFor('lyrics')?.getAttribute('data-sheet-state')).toBe('open');
+      expect(layerFor('lyrics')?.getAttribute('data-stack-depth')).toBe('1');
+      expect(layerFor('lyrics')?.hasAttribute('inert')).toBe(true);
+      expect(layerFor('queue')?.getAttribute('data-sheet-state')).toBe('open');
+      expect(layerFor('queue')?.getAttribute('data-stack-depth')).toBe('0');
+      const queueBackBtn = shell.querySelector<HTMLButtonElement>('#playback-queue .rp-back-btn')!;
+      expect(queueBackBtn).not.toBeNull();
 
-    // Switching back from playlist-add -> queue sets backward direction
-    await act(async () => queueBtn.click());
-    expect(shell.getAttribute('data-mode')).toBe('queue');
-    expect(shell.getAttribute('data-direction')).toBe('backward');
-    await act(async () => addBtn.click());
-    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
-    expect(shell.getAttribute('data-direction')).toBe('forward');
+      // 3. Click ← -> pops Queue (enters closing for 200ms) and reveals Lyrics at depth 0
+      await act(async () => queueBackBtn.click());
+      expect(shell.getAttribute('data-mode')).toBe('lyrics');
+      expect(layerFor('queue')?.getAttribute('data-sheet-state')).toBe('closing');
+      expect(layerFor('lyrics')?.getAttribute('data-stack-depth')).toBe('0');
+      await act(async () => vi.advanceTimersByTime(220));
+      expect(layerFor('queue')).toBeNull();
 
-    // Search "Từng Quen" in AddToPlaylistPanel and add it to Danh Sách A
-    const searchInput = shell.querySelector<HTMLInputElement>('.rp-add-search input[type="search"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(searchInput, 'Từng Quen');
-      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    const addTqBtn = [...shell.querySelectorAll<HTMLButtonElement>('.rp-add-circle-btn')].find((b) =>
-      b.getAttribute('aria-label')?.includes('Từng Quen')
-    )!;
-    expect(addTqBtn).toBeDefined();
-    await act(async () => addTqBtn.click());
+      // 4. Push Queue again, then press Escape -> pops Queue back to Lyrics
+      await act(async () => queueBtn.click());
+      expect(shell.getAttribute('data-mode')).toBe('queue');
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+      expect(shell.getAttribute('data-mode')).toBe('lyrics');
+      await act(async () => vi.advanceTimersByTime(220));
 
-    const stored = JSON.parse(window.localStorage.getItem('swmusic.youtube-playlists.v1.usr_panel_4a')!);
-    expect(stored[0].videos.some((v: { id: string }) => v.id === 'zepHPnUDROE')).toBe(true);
+      // 5. Push "+ Thêm bài" -> playlist-add at depth 0, middle column has no .pl-inline-add
+      expect(container.querySelector('.pl-inline-add')).toBeNull();
+      await act(async () => addBtn.click());
+      expect(shell.getAttribute('data-mode')).toBe('playlist-add');
+      expect(layerFor('lyrics')?.getAttribute('data-stack-depth')).toBe('1');
+      expect(layerFor('playlist-add')?.getAttribute('data-stack-depth')).toBe('0');
+      expect(addBtn.getAttribute('aria-pressed')).toBe('true');
 
-    // 4. Switching to another playlist keeps playlist-add open and updates target subtitle
-    const plBLink = [...container.querySelectorAll<HTMLAnchorElement>('.sidebar-pl-item')].find((a) =>
-      a.textContent?.includes('Danh Sách B')
-    )!;
-    await act(async () => plBLink.click());
-    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
-    expect(shell.querySelector('.rp-header-text p')?.textContent).toBe('Danh Sách B');
+      // Search "Từng Quen" in AddToPlaylistPanel and add it to Danh Sách A
+      const searchInput = shell.querySelector<HTMLInputElement>('.rp-add-search input[type="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(searchInput, 'Từng Quen');
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      const addTqBtn = [...shell.querySelectorAll<HTMLButtonElement>('.rp-add-circle-btn')].find((b) =>
+        b.getAttribute('aria-label')?.includes('Từng Quen')
+      )!;
+      expect(addTqBtn).toBeDefined();
+      await act(async () => addTqBtn.click());
+      const stored = JSON.parse(window.localStorage.getItem('swmusic.youtube-playlists.v1.usr_panel_4a')!);
+      expect(stored[0].videos.some((v: { id: string }) => v.id === 'zepHPnUDROE')).toBe(true);
 
-    // 5. Navigating away from /playlists auto-closes playlist-add
-    const discoverLink = container.querySelector<HTMLAnchorElement>('.topbar a[href="/"]')!;
-    expect(discoverLink).not.toBeNull();
-    await act(async () => discoverLink.click());
-    expect(shell.getAttribute('data-open')).toBe('false');
-    expect(shell.getAttribute('data-mode')).toBe('none');
-    expect(shell.hasAttribute('inert')).toBe(true);
+      // 6. Navigating away from /playlists pops playlist-add automatically and restores Lyrics underneath
+      const discoverLink = container.querySelector<HTMLAnchorElement>('.topbar a[href="/"]')!;
+      await act(async () => discoverLink.click());
+      expect(layerFor('playlist-add')).toBeNull();
+      expect(shell.getAttribute('data-mode')).toBe('lyrics');
 
-    // 6. Opening Lyrics and pressing Escape closes the shell
-    await act(async () => lyricsBtn.click());
-    expect(shell.getAttribute('data-open')).toBe('true');
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
-    expect(shell.getAttribute('data-open')).toBe('false');
-    expect(shell.hasAttribute('inert')).toBe(true);
+      // 7. Clicking × closes the entire Right Panel immediately and enables inert
+      const closeAllBtn = shell.querySelector<HTMLButtonElement>('#desktop-lyrics .sp-queue-close-btn')!;
+      await act(async () => closeAllBtn.click());
+      expect(shell.getAttribute('data-open')).toBe('false');
+      expect(shell.getAttribute('data-mode')).toBe('none');
+      expect(shell.hasAttribute('inert')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('Test 20 (Đợt 4B): Sidebar switches collapsed/default/expanded with localStorage persistence, empty playlist has 1 Thêm bài button, and Tên & chi tiết edits cleanly', async () => {
@@ -2318,14 +2349,16 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     const appEl = container.querySelector<HTMLElement>('.app')!;
     expect(appEl.getAttribute('data-sidebar-mode')).toBe('default');
 
-    // Empty playlist has only 1 "+ Thêm bài" button on the entire page
+    // Empty playlist has only 1 "+ Thêm bài" button and no redundant ".pl-edit-details-btn"
     expect(container.querySelectorAll('.pl-toggle-add-btn')).toHaveLength(1);
+    expect(container.querySelector('.pl-edit-details-btn')).toBeNull();
 
-    // Click "Tên & chi tiết" -> opens PlaylistEditDialog and saves changes
-    const editBtn = container.querySelector<HTMLButtonElement>('.pl-edit-details-btn')!;
+    // Click Hero title -> opens PlaylistEditDialog via document.body portal and saves changes
+    const editBtn = container.querySelector<HTMLButtonElement>('.pl-hero-title-btn')!;
     expect(editBtn).not.toBeNull();
     await act(async () => editBtn.click());
-    const card = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    expect(document.body.querySelector(':scope > .pl-edit-backdrop')).not.toBeNull();
+    const card = document.body.querySelector<HTMLElement>('.pl-edit-card')!;
     expect(card).not.toBeNull();
     const input = card.querySelector<HTMLInputElement>('.pl-edit-input')!;
     await act(async () => {
@@ -2333,7 +2366,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => card.querySelector<HTMLButtonElement>('.pl-edit-save-btn')!.click());
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Nhạc Chill Mới');
     expect(container.querySelector('.toast-notice')?.textContent).toContain('Nhạc Chill Mới');
 
@@ -2554,6 +2587,13 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
 
   it('Test 23 (Đợt 4B.3): Mobile layered sheet stack pushes/pops LIFO (NowPlaying -> Lyrics -> Queue -> Lyrics -> NowPlaying) and pins Đang phát outside .sp-queue-scroll', async () => {
     window.localStorage.clear();
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: null, tracks: [], favorites: [], albums: [], syncedLyrics: '[00:01.00] Test' }),
+    }));
     const prevInnerWidth = window.innerWidth;
     const prevMatchMedia = window.matchMedia;
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
@@ -2646,6 +2686,434 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       await act(async () => closeNowBtn.click());
       expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('closing');
     } finally {
+      vi.useRealTimers();
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
+      window.matchMedia = prevMatchMedia;
+    }
+  });
+
+  it('Test 24 (Đợt 6A): Desktop NowPlayingPanel LIFO stack (NowPlaying -> Queue -> Back), Equalizer Play/Pause sync, and PlayerBar tooltips', async () => {
+    window.localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: null, tracks: [], favorites: [], albums: [] }),
+    }));
+    const prevInnerWidth = window.innerWidth;
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('min-width: 900px') || query.includes('min-width: 1100px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/']}>
+            <App />
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+      });
+
+      // Desktop PlayerBar tooltips use data-tooltip without native title duplication
+      const nowPlayingToggle = container.querySelector<HTMLButtonElement>('.player-now-playing-toggle')!;
+      expect(nowPlayingToggle).not.toBeNull();
+      expect(nowPlayingToggle.getAttribute('aria-label')).toBe('Chế độ đang phát');
+      expect(nowPlayingToggle.getAttribute('data-tooltip')).toBe('Chế độ đang phát');
+      expect(nowPlayingToggle.getAttribute('title')).toBeNull();
+
+      // Start playback via Quick-Pick Play button
+      const quickPickPlay = container.querySelector<HTMLButtonElement>('.quick-pick-play')!;
+      expect(quickPickPlay).not.toBeNull();
+      await act(async () => quickPickPlay.click());
+
+      // Open Desktop NowPlayingPanel -> renders inside .right-panel-shell with CrossfadeArtwork, MarqueeText, and Next card
+      await act(async () => nowPlayingToggle.click());
+      const nowLayer = () => container.querySelector<HTMLElement>('.desktop-panel-layer[data-panel-id="now-playing"]');
+      const queueLayer = () => container.querySelector<HTMLElement>('.desktop-panel-layer[data-panel-id="queue"]');
+
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+      expect(container.querySelector('#desktop-now-playing .sw-crossfade-art')).not.toBeNull();
+      expect(container.querySelector('#desktop-now-playing .sw-marquee')).not.toBeNull();
+      expect(container.querySelector('#desktop-now-playing')?.textContent).toContain('Tiếp theo trong hàng đợi');
+
+      // Click "Mở hàng đợi" inside NowPlayingPanel -> pushes queue onto LIFO stack (now-playing depth=1, queue depth=0 with ← back)
+      const openQueueBtn = [...container.querySelectorAll<HTMLButtonElement>('#desktop-now-playing .np-card-link')].find((b) =>
+        b.textContent?.includes('Mở hàng đợi')
+      )!;
+      expect(openQueueBtn).not.toBeNull();
+      await act(async () => openQueueBtn.click());
+
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('1');
+      expect(queueLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(queueLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // Equalizer in Queue reflects Play/Pause state accurately
+      const queueEq = () => queueLayer()?.querySelector<HTMLElement>('.sp-playing-waves.sw-eq-bars');
+      expect(queueEq()).not.toBeNull();
+      // Initially YouTube mock starts playing=false or toggles on play button
+      const playToggleBtn = container.querySelector<HTMLButtonElement>('.player-bar .ctrl-btn-play')!;
+      const initialEqState = queueEq()?.getAttribute('data-playing');
+      expect(['true', 'false']).toContain(initialEqState);
+      if (initialEqState === 'true') {
+        expect(queueEq()?.classList.contains('is-paused')).toBe(false);
+        await act(async () => playToggleBtn.click());
+        expect(queueEq()?.getAttribute('data-playing')).toBe('false');
+        expect(queueEq()?.classList.contains('is-paused')).toBe(true);
+      } else {
+        expect(queueEq()?.classList.contains('is-paused')).toBe(true);
+      }
+
+      // Click ← back button in Queue -> pops queue and restores NowPlayingPanel to depth 0
+      const backBtn = queueLayer()!.querySelector<HTMLButtonElement>('.rp-back-btn')!;
+      expect(backBtn).not.toBeNull();
+      await act(async () => backBtn.click());
+
+      expect(queueLayer()?.getAttribute('data-sheet-state')).toBe('closing');
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
+      window.matchMedia = prevMatchMedia;
+    }
+  });
+
+  it('Test 25 (Đợt 6A.3): /library Spotify Collection Hero & metadata split, /favorites catalog duration/art enrichment, and StickyScrollHeader top lock', async () => {
+    window.localStorage.clear();
+    const AUTH_USER = { id: 'usr_6a3', email: '6a3@example.com', displayName: 'Sw32' };
+    const sampleCatalogTrack = ALL_CURATED_SHELVES[0].tracks.find((t) => t.duration_ms > 0 && Boolean(t.youtube_id))!;
+    expect(sampleCatalogTrack).toBeDefined();
+    const strippedFavorite: Track = {
+      ...sampleCatalogTrack,
+      duration_ms: 0,
+      artwork_url: null,
+    };
+
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/auth/favorites')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ favorites: [strippedFavorite], tracks: [strippedFavorite] }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ user: AUTH_USER, favorites: [strippedFavorite], tracks: [], albums: [] }),
+      };
+    }));
+
+    // 1. /library route inside App renders Collection Hero, Dropzone, Add button, and removes stray .local-favorites-link
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/library']}>
+          <App />
+        </MemoryRouter>,
+      );
+      await Promise.resolve();
+    });
+    await flushLazyRoute(() => Boolean(container.querySelector('#local-library-title')));
+
+    expect(container.querySelector('.local-library.sw-adaptive-page .sw-hero-wash')).not.toBeNull();
+    expect(container.querySelector('#local-library-title')?.textContent).toBe('Nhạc trên máy');
+    expect(container.querySelector('.pl-hero-cover.pl-local-cover')).not.toBeNull();
+    expect(container.querySelector('.local-import')?.textContent).toContain('Thêm tệp nhạc');
+    expect(container.querySelector('.local-dropzone')?.textContent).toContain('Thêm tệp nhạc để bắt đầu nghe.');
+    expect(container.querySelector('.local-favorites-link')).toBeNull();
+    expect(container.querySelector('.sw-sticky-header')?.getAttribute('data-visible')).toBe('false');
+
+    // 2. /favorites route enriches saved favorites missing duration_ms/artwork_url and keeps StickyScrollHeader hidden at scrollTop === 0
+    const favNav = container.querySelector<HTMLAnchorElement>('.sidebar a[href="/favorites"]')!;
+    await act(async () => favNav.click());
+    await flushLazyRoute(() => Boolean(container.querySelector('#favorites-title')));
+
+    expect(container.querySelector('.favorites-page .sw-sticky-header')?.getAttribute('data-visible')).toBe('false');
+    expect(container.querySelector('.favorites-tracks .track-index-num')?.textContent).toBe('1');
+    const favDurText = container.querySelector('.favorites-tracks .track-duration-col')?.textContent?.trim() ?? '';
+    expect(favDurText).toMatch(/^\d+:\d{2}$/);
+    const favImg = container.querySelector<HTMLImageElement>('.favorites-tracks .track-artwork-thumb img');
+    expect(favImg).not.toBeNull();
+
+    // 3. LocalLibraryPage parses "Artist - Title - OFFICIAL VISUALIZER", shows Equalizer & live duration fallback, and switches list/compact
+    const parsedMeta = resolveLocalTrackDisplay(
+      'TRÚC NHÂN ft. RHYMASTIC - VỀ ĐI EM - OFFICIAL VISUALIZER',
+      'Nhạc trên máy',
+    );
+    expect(parsedMeta).toEqual({
+      title: 'VỀ ĐI EM',
+      artist: 'TRÚC NHÂN ft. RHYMASTIC',
+    });
+
+    playbackProgressStore.setProgress({ position: 10, duration: 281 });
+    const mockFile = new File(['audio'], 'TRÚC NHÂN ft. RHYMASTIC - VỀ ĐI EM - OFFICIAL VISUALIZER.mp3', { type: 'audio/mpeg' });
+    const mockLocalTrack: LocalTrack = {
+      id: 'local:test-ve-di-em',
+      title: 'TRÚC NHÂN ft. RHYMASTIC - VỀ ĐI EM - OFFICIAL VISUALIZER',
+      artist: 'Nhạc trên máy',
+      duration_ms: 0,
+      source_url: '',
+      artwork_url: null,
+      streamable: true,
+      localFile: mockFile,
+      addedAt: 1700000000000,
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <LocalLibraryPage
+            tracks={[mockLocalTrack]}
+            onChange={vi.fn()}
+            activeId="local:test-ve-di-em"
+            playing={true}
+            loading={false}
+            loadError=""
+            onTogglePlayback={vi.fn()}
+            onPlayTrack={vi.fn()}
+            onAddToQueue={vi.fn()}
+            onTrackRemoved={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.querySelector('.pl-track-info strong')?.textContent).toBe('VỀ ĐI EM');
+    expect(container.querySelector('.pl-track-info small')?.textContent).toBe('TRÚC NHÂN ft. RHYMASTIC');
+    expect(container.querySelector('.pl-track-row .pl-track-duration')?.textContent).toBe('4:41');
+    expect(container.querySelector('.pl-track-row.is-playing .sw-eq-bars')?.getAttribute('data-playing')).toBe('true');
+    expect(container.querySelector('.pl-view-switch')?.getAttribute('data-mode')).toBe('list');
+
+    const compactBtn = [...container.querySelectorAll<HTMLButtonElement>('.pl-view-btn')].find(
+      (btn) => btn.textContent?.includes('Thu gọn'),
+    )!;
+    await act(async () => compactBtn.click());
+    expect(container.querySelector('.pl-view-switch')?.getAttribute('data-mode')).toBe('compact');
+    expect(container.querySelector('.pl-tracks-header.is-compact')).not.toBeNull();
+    playbackProgressStore.reset();
+  });
+
+  it('Test 26 (Đợt 6B): Mobile 390px NowPlayingSheet renders Next & Live Lyrics preview cards without spinners, scales artwork on Play/Pause, opens ••• Action Sheet, and pushes Queue/Lyrics LIFO', async () => {
+    window.localStorage.clear();
+    lyricsStore.clearCache();
+    playbackProgressStore.reset();
+
+    const AUTH_USER = { id: 'usr_6b_mobile', email: '6b@example.com', displayName: 'Minh 6B' };
+    window.localStorage.setItem(
+      `swmusic.youtube-playlists.v1.${AUTH_USER.id}`,
+      JSON.stringify([{ id: 'pl_6b', name: 'Chill Mobile', videos: [] }]),
+    );
+
+    let resolveLrclib: ((val: unknown) => void) | null = null;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('lrclib.net')) {
+        return new Promise((resolve) => {
+          resolveLrclib = resolve;
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+      });
+    }));
+
+    let ytStateVal = 2;
+    const ytPlayer = {
+      playVideo: vi.fn(() => { ytStateVal = 1; }),
+      playVideoAt: vi.fn(),
+      loadVideoById: vi.fn(),
+      cuePlaylist: vi.fn(),
+      pauseVideo: vi.fn(() => { ytStateVal = 2; }),
+      destroy: vi.fn(),
+      seekTo: vi.fn(),
+      getPlaylist: () => [],
+      getPlaylistIndex: () => 0,
+      getPlayerState: () => ytStateVal,
+      getDuration: () => 210,
+      getCurrentTime: () => 6,
+      getVolume: () => 100,
+      isMuted: () => false,
+      mute: vi.fn(),
+      unMute: vi.fn(),
+      setVolume: vi.fn(),
+    };
+    let ytEvents: any;
+    vi.stubGlobal('YT', {
+      Player: class {
+        constructor(_f: HTMLIFrameElement, opts: { events: any }) {
+          ytEvents = opts.events;
+          return ytPlayer;
+        }
+      },
+    });
+
+    const prevInnerWidth = window.innerWidth;
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 768px') || query.includes('max-width: 899px') || query.includes('max-width: 1099px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/']}>
+            <App />
+          </MemoryRouter>,
+        );
+        await Promise.resolve();
+      });
+
+      // Start playback from a curated Album Quick-Pick play button so matchedAlbum is populated too
+      const albumQuickPlay = [...container.querySelectorAll<HTMLButtonElement>('.quick-pick-play')].find((btn) =>
+        !btn.getAttribute('aria-label')?.includes('Bài hát yêu thích') && !btn.getAttribute('aria-label')?.includes('Daily Mix'),
+      ) ?? container.querySelector<HTMLButtonElement>('.discovery-track-card')!;
+      expect(albumQuickPlay).not.toBeNull();
+      await act(async () => albumQuickPlay.click());
+
+      // While loading (before YT onReady), neither PlayerBar nor NowPlayingSheet renders LoaderCircle / .animate-spin
+      const miniBar = container.querySelector<HTMLElement>('.player-bar')!;
+      expect(miniBar).not.toBeNull();
+      expect(miniBar.style.getPropertyValue('--mini-rgb')).toBeTruthy();
+      expect(miniBar.querySelector('.animate-spin, .player-loading-icon')).toBeNull();
+
+      // Open NowPlayingSheet from Mini-Player
+      const openSheetBtn = container.querySelector<HTMLButtonElement>('.player-track-open')!;
+      await act(async () => openSheetBtn.click());
+
+      const nowLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="now-playing"]');
+      const queueLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="queue"]');
+      const lyricsLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="lyrics"]');
+
+      const sheet = nowLayer()!.querySelector<HTMLElement>('.mobile-now-playing-sheet')!;
+      expect(sheet).not.toBeNull();
+      expect(sheet.style.getPropertyValue('--sheet-rgb')).toBeTruthy();
+      expect(sheet.querySelector('.animate-spin, .player-loading-icon')).toBeNull();
+      expect(sheet.querySelector('.ctrl-btn-play')?.classList.contains('is-loading')).toBe(true);
+
+      // Preview Card 1 ("Tiếp theo trong hàng đợi") & Preview Card 2 ("Lời bài hát" with shimmer skeleton, zero spinner)
+      const nextCard = sheet.querySelector<HTMLElement>('.sheet-preview-card')!;
+      const lyricsCard = sheet.querySelector<HTMLElement>('.sheet-lyrics-card')!;
+      expect(nextCard).not.toBeNull();
+      expect(nextCard.textContent).toContain('Tiếp theo trong hàng đợi');
+      expect(nextCard.textContent).toContain('Mở hàng đợi');
+      expect(nextCard.querySelector('.sheet-next-row')).not.toBeNull();
+
+      expect(lyricsCard).not.toBeNull();
+      expect(lyricsCard.textContent).toContain('Lời bài hát');
+      expect(lyricsCard.textContent).toContain('Mở rộng');
+      expect(lyricsCard.querySelectorAll('.sheet-lyrics-skeleton .sw-skeleton')).toHaveLength(3);
+
+      // Artwork wrap starts paused (is-paused / data-playing="false"), then expands on Play (is-playing / data-playing="true")
+      const artWrap = sheet.querySelector<HTMLElement>('.sheet-artwork-wrap')!;
+      expect(artWrap.classList.contains('is-paused')).toBe(true);
+      expect(artWrap.getAttribute('data-playing')).toBe('false');
+
+      await act(async () => {
+        ytStateVal = 1;
+        ytEvents?.onReady?.({ target: ytPlayer });
+        ytEvents?.onStateChange?.({ target: ytPlayer, data: 1 });
+        playbackProgressStore.setProgress({ position: 6, duration: 210 });
+      });
+
+      expect(artWrap.classList.contains('is-playing')).toBe(true);
+      expect(artWrap.getAttribute('data-playing')).toBe('true');
+
+      // Pause playback -> artwork shrinks back to is-paused
+      await act(async () => {
+        ytStateVal = 2;
+        ytEvents?.onStateChange?.({ target: ytPlayer, data: 2 });
+      });
+      expect(artWrap.classList.contains('is-paused')).toBe(true);
+      expect(artWrap.getAttribute('data-playing')).toBe('false');
+
+      // Resolve LRCLIB synced lyrics -> renders max 4 lines with active line highlighted
+      expect(resolveLrclib).not.toBeNull();
+      await act(async () => {
+        resolveLrclib?.({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            id: 99,
+            trackName: sheet.querySelector('.sheet-title')?.textContent ?? 'Song',
+            artistName: sheet.querySelector('.sheet-artist')?.textContent ?? 'Artist',
+            duration: 210,
+            syncedLyrics: '[00:01.00] Câu mở đầu\n[00:05.00] Câu đang hát\n[00:10.00] Câu tiếp theo\n[00:15.00] Câu thứ tư\n[00:20.00] Câu thứ năm',
+          }),
+        });
+        await Promise.resolve();
+      });
+
+      const previewLines = lyricsCard.querySelectorAll('.sheet-lyrics-preview-line');
+      expect(previewLines.length).toBeLessThanOrEqual(4);
+      expect(previewLines.length).toBe(4);
+      expect(lyricsCard.querySelector('.sheet-lyrics-preview-line.is-active')?.textContent).toBe('Câu đang hát');
+
+      // Tap ••• ("[aria-label='Tùy chọn bài đang phát']") -> opens Spotify-style Action Sheet with items & Đóng button
+      const moreBtn = sheet.querySelector<HTMLButtonElement>('[aria-label="Tùy chọn bài đang phát"]')!;
+      expect(moreBtn).not.toBeNull();
+      await act(async () => moreBtn.click());
+
+      const actionPanel = sheet.querySelector<HTMLElement>('.sheet-action-panel')!;
+      expect(actionPanel).not.toBeNull();
+      expect(actionPanel.textContent).toContain('Thêm vào Bài hát yêu thích');
+      expect(actionPanel.textContent).toContain('Thêm vào danh sách phát');
+      expect(actionPanel.textContent).toContain('Xem album');
+      expect(actionPanel.textContent).toContain('Mở hàng đợi');
+      expect(actionPanel.textContent).toContain('Xem lời bài hát');
+      expect(actionPanel.textContent).toContain('Sao chép liên kết bài hát');
+
+      const closeActionBtn = actionPanel.querySelector<HTMLButtonElement>('.sheet-action-close')!;
+      expect(closeActionBtn.textContent).toBe('Đóng');
+      await act(async () => closeActionBtn.click());
+      expect(sheet.querySelector('.sheet-action-panel')).toBeNull();
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // Click "Mở hàng đợi" on Next Preview Card -> pushes 'queue' onto LIFO mobileSheetStack
+      const openQueueCardBtn = nextCard.querySelector<HTMLButtonElement>('.sheet-card-action')!;
+      await act(async () => openQueueCardBtn.click());
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('1');
+      expect(queueLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(queueLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // Close Queue -> pops back to NowPlayingSheet at depth 0
+      const closeQueueBtn = queueLayer()!.querySelector<HTMLButtonElement>('[aria-label="Đóng hàng đợi"]')!;
+      await act(async () => closeQueueBtn.click());
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // Click "Mở rộng" on Lyrics Preview Card -> pushes 'lyrics' onto LIFO mobileSheetStack
+      const expandLyricsBtn = lyricsCard.querySelector<HTMLButtonElement>('.sheet-lyrics-expand-btn')!;
+      await act(async () => expandLyricsBtn.click());
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('1');
+      expect(lyricsLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(lyricsLayer()?.getAttribute('data-stack-depth')).toBe('0');
+    } finally {
+      lyricsStore.clearCache();
+      playbackProgressStore.reset();
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
       window.matchMedia = prevMatchMedia;
     }

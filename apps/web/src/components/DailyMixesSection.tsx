@@ -20,21 +20,26 @@ function readMix(day: string) {
 }
 
 function extractLeadArtist(artist: string): string {
-  return artist.split(/\s+(?:ft\.?|feat\.?|x)\s+|,\s*/i)[0]?.trim() || artist.trim();
+  return artist.split(/\s+(?:ft\.?|feat\.?|x|&)\s+|,\s*/i)[0]?.trim() || artist.trim();
 }
 
-function formatMixArtistDescription(tracks: Track[], fallback: string): string {
+function normalizeArtistKey(name: string): string {
+  return name.toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
+}
+
+function formatMixArtistDescription(tracks: Track[], fallback?: string): string {
+  const safeFallback = fallback?.trim() || 'Tuyển chọn dành riêng cho bạn';
   const seen = new Set<string>();
   const artists: string[] = [];
   for (const track of tracks) {
     const lead = extractLeadArtist(track.artist ?? '');
     if (!lead) continue;
-    const key = lead.toLowerCase();
-    if (seen.has(key)) continue;
+    const key = normalizeArtistKey(lead);
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     artists.push(lead);
   }
-  if (artists.length < 2) return fallback;
+  if (artists.length < 2) return safeFallback;
   if (artists.length <= 3) return artists.join(', ');
   return `${artists.slice(0, 3).join(', ')} và nhiều hơn nữa`;
 }
@@ -117,7 +122,10 @@ export const DailyMixesSection = memo(function DailyMixesSection({
           const queue = mix.tracks.map(youtubeTrackSelection).filter((video) => video !== null);
           if (queue.length === 0) return null;
           const first = queue[0];
-          const description = formatMixArtistDescription(mix.tracks, mix.subtitle);
+          const description = formatMixArtistDescription(
+            mix.tracks,
+            mix.subtitle || mix.recommendationReason || 'Tuyển chọn dành riêng cho bạn'
+          );
           const isMixActive = Boolean(
             activeQueueName === mix.title &&
               activeTrackId &&

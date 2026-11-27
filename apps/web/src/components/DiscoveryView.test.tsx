@@ -79,8 +79,12 @@ it('renders filter pills and shows teaser banner for guest accounts', () => {
       '04',
     ]);
     expect(host.querySelectorAll('.daily-mix-count')).toHaveLength(4);
-    const firstMixDesc = host.querySelector('.daily-mix-theme')?.textContent ?? '';
-    expect(firstMixDesc.length).toBeGreaterThan(0);
+    const mixThemes = [...host.querySelectorAll('.daily-mix-theme')];
+    expect(mixThemes).toHaveLength(4);
+    for (const themeEl of mixThemes) {
+      expect((themeEl.textContent ?? '').trim().length).toBeGreaterThan(0);
+    }
+    const firstMixDesc = mixThemes[0]?.textContent ?? '';
     expect(firstMixDesc).toContain(',');
 
     // Filter pills rendered
@@ -263,6 +267,20 @@ it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized re
     act(() => playingCard.click());
     expect(onTogglePlayback).toHaveBeenCalledOnce();
     expect(onPlayYouTube).not.toHaveBeenCalled();
+
+    // Spotify Quick-Pick 8-card grid with Bài hát yêu thích, hover wash update, and synchronized Equalizer
+    const quickPickCards = host.querySelectorAll('.quick-pick-card');
+    expect(quickPickCards).toHaveLength(8);
+    expect(quickPickCards[0].textContent).toContain('Bài hát yêu thích');
+    const activeQuickPickEq = host.querySelector('.quick-pick-card.is-active .sw-eq-bars');
+    expect(activeQuickPickEq?.getAttribute('data-playing')).toBe('true');
+
+    const washEl = host.querySelector<HTMLElement>('.discovery-top-wash')!;
+    expect(washEl).not.toBeNull();
+    act(() => {
+      quickPickCards[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(washEl.style.getPropertyValue('--home-wash-rgb')).toBe('79, 70, 229');
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

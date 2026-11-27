@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -62,7 +63,10 @@ import {
   PlaylistCoverArtwork,
 } from './PlaylistArtwork';
 import { AddToPlaylistPanel } from './AddToPlaylistPanel';
+import { EqualizerBars } from './EqualizerBars';
 import { PlaylistEditDialog } from './PlaylistEditDialog';
+import { StickyScrollHeader } from './StickyScrollHeader';
+import { useAdaptiveArtworkRgb } from '../player/artworkColor';
 import './youtube-playlists.css';
 
 export type { PlaylistVideoItem, UserPlaylist };
@@ -99,6 +103,10 @@ export interface YouTubePlaylistsPageProps {
   onToggleAddPanel?: (playlistId?: string) => void;
   onActivePlaylistChange?: (playlistId: string | null) => void;
   onPlaylistDeleted?: () => void;
+  activeTrackId?: string | null;
+  activeQueueName?: string;
+  activePlaying?: boolean;
+  onTogglePlayback?: () => void;
 }
 
 type SortOption = 'custom' | 'title' | 'artist' | 'recent' | 'duration';
@@ -222,6 +230,10 @@ export function YouTubePlaylistsPage({
   onToggleAddPanel,
   onActivePlaylistChange,
   onPlaylistDeleted,
+  activeTrackId = null,
+  activeQueueName,
+  activePlaying = false,
+  onTogglePlayback,
 }: YouTubePlaylistsPageProps) {
   const userId = user?.id ?? null;
   const { id: routePlaylistId } = useParams<{ id?: string }>();
@@ -249,6 +261,7 @@ export function YouTubePlaylistsPage({
 
   const menuRef = useRef<HTMLDivElement>(null);
   const heroTitleBtnRef = useRef<HTMLButtonElement>(null);
+  const heroSentinelRef = useRef<HTMLDivElement>(null);
   const dragIndexRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -403,22 +416,40 @@ export function YouTubePlaylistsPage({
     [favorites, playlist, recommendSeed],
   );
 
+  const heroArtworkUrl = useMemo(() => {
+    if (!playlist) return undefined;
+    for (const v of playlist.videos) {
+      const art = getPlaylistVideoArtwork(v);
+      if (art) return art;
+    }
+    return undefined;
+  }, [playlist]);
+
+  const adaptiveRgb = useAdaptiveArtworkRgb(heroArtworkUrl, playlist?.id ?? playlist?.name ?? 'playlist');
+
   useEffect(() => {
     onActivePlaylistChange?.(playlist?.id ?? null);
   }, [onActivePlaylistChange, playlist?.id]);
 
   if (!userId) {
     return (
-      <section className="personal-playlists favorites-page pl-guest-page" aria-labelledby="personal-playlists-guest-title">
-        <header className="favorites-hero">
-          <div className="favorites-cover pl-guest-cover" aria-hidden="true">
-            <ListMusic strokeWidth={1.7} />
+      <section
+        className="personal-playlists sw-adaptive-page pl-guest-page"
+        aria-labelledby="personal-playlists-guest-title"
+        style={{ '--adaptive-rgb': '74, 58, 154' } as CSSProperties}
+      >
+        <div className="sw-hero-wash" aria-hidden="true" />
+        <header className="pl-hero">
+          <div className="pl-hero-cover pl-guest-cover" aria-hidden="true">
+            <ListMusic size={68} strokeWidth={1.6} color="#fcfaff" />
           </div>
-          <div className="favorites-hero-text">
-            <h1 id="personal-playlists-guest-title">Danh sách đã lưu</h1>
+          <div className="pl-hero-info">
+            <span className="pl-hero-label">DANH SÁCH PHÁT</span>
+            <h1 id="personal-playlists-guest-title" className="pl-hero-title">Danh sách đã lưu</h1>
+            <p className="pl-hero-desc">Bộ sưu tập danh sách phát cá nhân đồng bộ theo tài khoản.</p>
           </div>
         </header>
-        <div className="favorites-empty">
+        <div className="state-container">
           <h2>Tạo danh sách phát của riêng bạn</h2>
           <p>Đăng nhập để tạo và quản lý danh sách phát cá nhân của bạn.</p>
           <button type="button" className="btn-primary pl-guest-login-btn" onClick={onOpenAuth}>
@@ -690,9 +721,35 @@ export function YouTubePlaylistsPage({
   const sortLabel = SORT_OPTIONS.find((opt) => opt.id === sortBy)?.label ?? 'Thứ tự tùy chỉnh';
   const canReorderCustom = sortBy === 'custom' && !trackFilter.trim() && (playlist?.videos.length ?? 0) > 1;
   const displayedVideos = displayedEntries.map((e) => e.video);
+  const isPlaylistActive = Boolean(playlist && activeQueueName === playlist.name);
+  const isPlaylistPlaying = isPlaylistActive && activePlaying;
+  const normalizedActiveYtId = activeTrackId
+    ? resolveOfficialYouTubeId(activeTrackId.startsWith('yt-') ? activeTrackId.slice(3) : activeTrackId)
+    : '';
 
   return (
-    <section className="personal-playlists" aria-labelledby={playlists.length === 0 ? 'personal-playlists-title' : 'personal-playlist-title'}>
+    <section
+      className="personal-playlists sw-adaptive-page"
+      aria-labelledby={playlists.length === 0 ? 'personal-playlists-title' : 'personal-playlist-title'}
+      style={{ '--adaptive-rgb': playlist ? adaptiveRgb : '74, 58, 154' } as CSSProperties}
+    >
+      <div className="sw-hero-wash" aria-hidden="true" />
+      {playlist && (
+        <StickyScrollHeader
+          title={playlist.name}
+          adaptiveRgb={adaptiveRgb}
+          playing={isPlaylistPlaying}
+          canPlay={playlist.videos.length > 0}
+          sentinelRef={heroSentinelRef}
+          onPlayToggle={() => {
+            if (isPlaylistActive && onTogglePlayback) {
+              onTogglePlayback();
+            } else {
+              playAll(0, true);
+            }
+          }}
+        />
+      )}
       {playlists.length === 0 ? (
         <div className="state-container personal-playlists-empty">
           <span className="pl-empty-playlist-icon" aria-hidden="true">
@@ -810,14 +867,6 @@ export function YouTubePlaylistsPage({
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary pl-edit-details-btn"
-                  onClick={openEditDialog}
-                >
-                  <Pencil size={15} aria-hidden="true" />
-                  <span>Tên &amp; chi tiết</span>
-                </button>
-                <button
-                  type="button"
                   className="btn-secondary pl-hero-more-btn"
                   aria-haspopup="menu"
                   aria-expanded={activeMenu?.kind === 'playlist'}
@@ -825,9 +874,10 @@ export function YouTubePlaylistsPage({
                   title="Tùy chọn danh sách phát"
                   onClick={(event) => toggleAnchoredMenu('playlist', event)}
                 >
-                  <MoreHorizontal size={18} aria-hidden="true" />
+                  <MoreHorizontal size={20} strokeWidth={2.2} aria-hidden="true" />
                 </button>
               </div>
+              <div ref={heroSentinelRef} className="sw-sticky-sentinel" aria-hidden="true" />
 
               {!onToggleAddPanel && isAddSearchOpen && playlist.videos.length > 0 && (
                 <AddToPlaylistPanel
@@ -879,7 +929,7 @@ export function YouTubePlaylistsPage({
                         <ChevronDown size={14} aria-hidden="true" />
                       </button>
 
-                      <div className="pl-view-switch" role="group" aria-label="Kiểu xem">
+                      <div className="pl-view-switch" data-mode={viewMode} role="group" aria-label="Kiểu xem">
                         <button
                           type="button"
                           className="pl-view-btn"
@@ -903,7 +953,7 @@ export function YouTubePlaylistsPage({
                   </div>
 
                   {displayedEntries.length > 0 ? (
-                    <>
+                    <div key={viewMode} className="pl-tracks-view">
                       <div className={`pl-tracks-header${viewMode === 'compact' ? ' is-compact' : ''}`} aria-hidden="true">
                         <span className="pl-track-index">#</span>
                         <span className="pl-header-title">Tiêu đề</span>
@@ -923,11 +973,22 @@ export function YouTubePlaylistsPage({
                           const isDropAfter = canReorderCustom && dropSlot === playlist.videos.length && originalIndex === playlist.videos.length - 1;
                           const isMenuOpen = rowMenu?.video.id === video.id;
                           const durationText = formatTrackDuration(video.duration_ms);
+                          const rowYtId = resolveOfficialYouTubeId(video.youtube_id || video.id);
+                          const isCurrentRow = Boolean(
+                            activeTrackId && (
+                              activeTrackId === video.id
+                              || activeTrackId === `yt-${video.id}`
+                              || (normalizedActiveYtId && rowYtId === normalizedActiveYtId)
+                            )
+                          );
+                          const isRowPlaying = isCurrentRow && activePlaying;
 
                           return (
                             <li
                               key={video.id}
-                              className={`pl-track-row sp-row${viewMode === 'compact' ? ' is-compact' : ''}${canReorderCustom ? ' is-draggable' : ''}${isDragging ? ' is-dragging' : ''}${isDropBefore ? ' is-drop-before' : ''}${isDropAfter ? ' is-drop-after' : ''}`}
+                              className={`pl-track-row sp-row${viewMode === 'compact' ? ' is-compact' : ''}${canReorderCustom ? ' is-draggable' : ''}${isDragging ? ' is-dragging' : ''}${isDropBefore ? ' is-drop-before' : ''}${isDropAfter ? ' is-drop-after' : ''}${isCurrentRow ? ' is-playing' : ''}`}
+                              data-playing={isRowPlaying ? 'true' : undefined}
+                              data-current={isCurrentRow ? 'true' : undefined}
                               data-menu-open={isMenuOpen ? 'true' : undefined}
                               draggable={canReorderCustom}
                               onContextMenu={(event) => openRowMenuAtPoint(event, video)}
@@ -964,7 +1025,11 @@ export function YouTubePlaylistsPage({
                                     <GripVertical size={14} />
                                   </span>
                                 )}
-                                <span className="pl-track-num" aria-hidden="true">{visibleIndex + 1}</span>
+                                {isCurrentRow ? (
+                                  <EqualizerBars playing={isRowPlaying} className="track-index-eq" />
+                                ) : (
+                                  <span className="pl-track-num" aria-hidden="true">{visibleIndex + 1}</span>
+                                )}
                                 <button
                                   type="button"
                                   className="track-index-play"
@@ -1019,7 +1084,7 @@ export function YouTubePlaylistsPage({
                           );
                         })}
                       </ol>
-                    </>
+                    </div>
                   ) : (
                     <div className="pl-filter-empty">
                       <p>Không có bài hát khớp với “{trackFilter.trim()}”.</p>

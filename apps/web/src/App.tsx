@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useState, useEffect, useSyncExternalStore, useMemo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Suspense, lazy, useCallback, useLayoutEffect, useRef, useState, useEffect, useMemo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { NavLink, Route, Routes, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowUpDown,
   AudioLines,
   ChevronLeft,
@@ -25,7 +26,6 @@ import {
   CheckCircle,
   Trash2,
   X,
-  BarChart3,
   ListMusic,
   Maximize2,
   Minimize2,
@@ -34,26 +34,41 @@ import {
 } from 'lucide-react';
 import type { EndReason, Track, PlaybackContext } from '@swmusic/contracts';
 import { player } from './player/engine';
+import { playbackProgressStore, useDiscretePlayerState } from './player/playbackProgressStore';
 import { PlayerBar } from './components/PlayerBar';
 import { QueuePanel } from './components/QueuePanel';
-import { AuthPage } from './components/AuthPage';
-import { AccountPage } from './components/AccountPage';
-import { DemoFavoritesImport } from './components/DemoFavoritesImport';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
+import { NowPlayingPanel } from './components/NowPlayingPanel';
+import { EqualizerBars } from './components/EqualizerBars';
 import { SyncedLyricsView } from './components/SyncedLyricsView';
-import { LocalLibraryPage } from './components/LocalLibraryPage';
-import { FavoritesPage } from './components/FavoritesPage';
-import { AnalyticsStudioView } from './components/AnalyticsStudioView';
-import { AlbumDetailView, type AlbumDetailData } from './components/AlbumDetailView';
-import { AlbumsPage } from './components/AlbumsPage';
 import { DiscoveryView } from './components/DiscoveryView';
-import { YouTubePlaylistsPage, type ToastInput } from './components/YouTubePlaylistsPage';
+import type { AlbumDetailData } from './components/AlbumDetailView';
+import type { ToastInput } from './components/YouTubePlaylistsPage';
 import { AddToPlaylistPanel } from './components/AddToPlaylistPanel';
 import { computeFloatingMenuCoords, PlaylistCoverArtwork } from './components/PlaylistArtwork';
 import { YouTubeEmbedPlayer, type YouTubeControls, type YouTubePlayback } from './components/YouTubeEmbedPlayer';
 import { CommandPaletteSearch } from './components/CommandPaletteSearch';
 import { TopbarSearch } from './components/TopbarSearch';
-import { SearchResultsPage } from './components/SearchResultsPage';
+import {
+  AlbumsGridSkeleton,
+  AuthRouteSkeleton,
+  DetailHeroTracksSkeleton,
+  SearchSkeleton,
+  SidebarLibrarySkeleton,
+  TopbarAccountSkeleton,
+} from './components/PageSkeletons';
+
+const AuthPage = lazy(() => import('./components/AuthPage').then((m) => ({ default: m.AuthPage })));
+const AccountPage = lazy(() => import('./components/AccountPage').then((m) => ({ default: m.AccountPage })));
+const DemoFavoritesImport = lazy(() => import('./components/DemoFavoritesImport').then((m) => ({ default: m.DemoFavoritesImport })));
+const LocalLibraryPage = lazy(() => import('./components/LocalLibraryPage').then((m) => ({ default: m.LocalLibraryPage })));
+const FavoritesPage = lazy(() => import('./components/FavoritesPage').then((m) => ({ default: m.FavoritesPage })));
+const AnalyticsStudioView = lazy(() => import('./components/AnalyticsStudioView').then((m) => ({ default: m.AnalyticsStudioView })));
+const AlbumDetailView = lazy(() => import('./components/AlbumDetailView').then((m) => ({ default: m.AlbumDetailView })));
+const AlbumsPage = lazy(() => import('./components/AlbumsPage').then((m) => ({ default: m.AlbumsPage })));
+const YouTubePlaylistsPage = lazy(() => import('./components/YouTubePlaylistsPage').then((m) => ({ default: m.YouTubePlaylistsPage })));
+const SearchResultsPage = lazy(() => import('./components/SearchResultsPage').then((m) => ({ default: m.SearchResultsPage })));
+const SettingsPage = lazy(() => import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 import {
   buildSearchableCatalogTracks,
   RECENT_SEARCH_KEY,
@@ -197,14 +212,15 @@ export default function App() {
   const urlSearchQuery = useMemo(() => (pathname === '/search' ? new URLSearchParams(search).get('q') ?? '' : ''), [pathname, search]);
 
   // Auth & UI state
-  type RightPanelMode = 'none' | 'queue' | 'lyrics' | 'playlist-add';
-  type RightPanelDirection = 'none' | 'forward' | 'backward';
-  const RIGHT_PANEL_ORDER: readonly Exclude<RightPanelMode, 'none'>[] = ['queue', 'lyrics', 'playlist-add'];
-  const [rightPanelState, setRightPanelState] = useState<{ mode: RightPanelMode; direction: RightPanelDirection }>({
-    mode: 'none',
-    direction: 'none',
-  });
-  const rightPanelMode = rightPanelState.mode;
+  type DesktopPanelId = 'now-playing' | 'queue' | 'lyrics' | 'playlist-add';
+  type RightPanelMode = 'none' | DesktopPanelId;
+  type ClosingDesktopPanel = { id: DesktopPanelId; zIndex: number };
+  const [desktopPanelStack, setDesktopPanelStack] = useState<DesktopPanelId[]>([]);
+  const [closingDesktopPanels, setClosingDesktopPanels] = useState<ClosingDesktopPanel[]>([]);
+  const [enteredDesktopPanels, setEnteredDesktopPanels] = useState<Partial<Record<DesktopPanelId, boolean>>>({});
+  const desktopPanelStackRef = useRef<DesktopPanelId[]>(desktopPanelStack);
+  desktopPanelStackRef.current = desktopPanelStack;
+  const desktopCloseTimersRef = useRef<Partial<Record<DesktopPanelId, number>>>({});
   const [addPanelPlaylistId, setAddPanelPlaylistId] = useState<string | null>(null);
   type SidebarMode = 'collapsed' | 'default' | 'expanded';
   type SidebarCategory = 'all' | 'playlists' | 'favorites' | 'local';
@@ -238,8 +254,8 @@ export default function App() {
   const [isResizingSidebar, setIsResizingSidebar] = useState(false);
   const sidebarModeRef = useRef<SidebarMode>(sidebarPrefs.mode);
   sidebarModeRef.current = sidebarPrefs.mode;
-  const rightPanelModeRef = useRef<RightPanelMode>(rightPanelState.mode);
-  rightPanelModeRef.current = rightPanelState.mode;
+  const rightPanelModeRef = useRef<RightPanelMode>(desktopPanelStack[desktopPanelStack.length - 1] ?? 'none');
+  rightPanelModeRef.current = desktopPanelStack[desktopPanelStack.length - 1] ?? 'none';
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const lastLoggedTrackRef = useRef<{ trackId: string; userId: string | null } | null>(null);
   const [recentPlayedState, setRecentPlayedState] = useState<{ ownerId: string | null; tracks: Track[] }>(() => ({
@@ -399,6 +415,7 @@ export default function App() {
 
     const nextCount = (finalQueue?.length ?? 0) || 1;
     const nextIndex = selection.playlist ? 0 : youtubeQueueStateRef.current.index;
+    playbackProgressStore.reset();
     setYoutubePlayback({
       video: finalSelection,
       playing: false,
@@ -427,19 +444,49 @@ export default function App() {
     setYoutubeShuffle(false);
     setYoutubeSelection(null);
     setYoutubePlayback(null);
+    const snap = player.getSnapshot();
+    if (snap.track) {
+      playbackProgressStore.setProgress({ position: snap.position, duration: snap.duration });
+    } else {
+      playbackProgressStore.reset();
+    }
   }, []);
 
   const updateYouTubePlayback = useCallback((patch: Partial<YouTubePlayback>) => {
     if (!youtubeActiveRef.current) return;
+    if (patch.position !== undefined || patch.duration !== undefined) {
+      playbackProgressStore.setProgress({
+        position: patch.position,
+        duration: patch.duration,
+      });
+    }
     setYoutubePlayback((prev) => {
-      const nextState = prev ? { ...prev, ...patch } : null;
-      if (nextState) {
+      if (!prev) return null;
+      const hasDiscreteChange =
+        (patch.video !== undefined && patch.video !== prev.video) ||
+        (patch.playing !== undefined && patch.playing !== prev.playing) ||
+        (patch.ready !== undefined && patch.ready !== prev.ready) ||
+        (patch.loading !== undefined && patch.loading !== prev.loading) ||
+        (patch.volume !== undefined && patch.volume !== prev.volume) ||
+        (patch.count !== undefined && patch.count !== prev.count) ||
+        (patch.index !== undefined && patch.index !== prev.index) ||
+        (patch.canContinue !== undefined && patch.canContinue !== prev.canContinue) ||
+        (patch.error !== undefined && patch.error !== prev.error) ||
+        (patch.errorCode !== undefined && patch.errorCode !== prev.errorCode) ||
+        (patch.blockedUrl !== undefined && patch.blockedUrl !== prev.blockedUrl) ||
+        (patch.queue !== undefined && patch.queue !== prev.queue);
+
+      if (patch.queue !== undefined || patch.index !== undefined) {
         youtubeQueueStateRef.current = {
-          queue: nextState.queue ?? youtubeQueueStateRef.current.queue,
-          index: typeof nextState.index === 'number' ? nextState.index : youtubeQueueStateRef.current.index,
+          queue: patch.queue ?? youtubeQueueStateRef.current.queue,
+          index: typeof patch.index === 'number' ? patch.index : youtubeQueueStateRef.current.index,
         };
       }
-      return nextState;
+      if (!hasDiscreteChange) {
+        return prev;
+      }
+      const { position: _pos, duration: _dur, ...discretePatch } = patch;
+      return { ...prev, ...discretePatch };
     });
   }, []);
 
@@ -717,13 +764,126 @@ export default function App() {
     ?? (track.provider === 'youtube' ? localByIdentity.get(trackIdentity(track)) : undefined), [audioById, localByIdentity]);
   const [localLibraryLoading, setLocalLibraryLoading] = useState(true);
   const [localLibraryError, setLocalLibraryError] = useState('');
-  const playerState = useSyncExternalStore(player.subscribe, player.getSnapshot);
-  const effectiveRightPanelMode = isAuthScreen ? 'none' : rightPanelMode;
-  const effectiveRightPanelDirection = isAuthScreen ? 'none' : rightPanelState.direction;
+  const playerState = useDiscretePlayerState();
+  const effectiveDesktopStack = isAuthScreen ? [] : desktopPanelStack;
+  const effectiveRightPanelMode: RightPanelMode = effectiveDesktopStack[effectiveDesktopStack.length - 1] ?? 'none';
+  const canGoBackDesktopPanel = effectiveDesktopStack.length >= 2;
+  const nowPlayingPanelOpen = effectiveRightPanelMode === 'now-playing';
   const queueOpen = effectiveRightPanelMode === 'queue' || mobileSheetStack.includes('queue');
   const showLyricsRail = effectiveRightPanelMode === 'lyrics' || mobileSheetStack.includes('lyrics');
   const isPlaylistAddOpen = effectiveRightPanelMode === 'playlist-add' || mobileSheetStack.includes('playlist-add');
   const [extendedPlayer, setExtendedPlayer] = useState(false);
+
+  const clearDesktopCloseTimer = useCallback((id: DesktopPanelId) => {
+    const timer = desktopCloseTimersRef.current[id];
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      delete desktopCloseTimersRef.current[id];
+    }
+  }, []);
+
+  useEffect(() => () => {
+    (Object.keys(desktopCloseTimersRef.current) as DesktopPanelId[]).forEach(clearDesktopCloseTimer);
+  }, [clearDesktopCloseTimer]);
+
+  useEffect(() => {
+    const pending = desktopPanelStack.filter((id) => !enteredDesktopPanels[id]);
+    if (pending.length === 0) return;
+    let done = false;
+    const markEntered = () => {
+      if (done) return;
+      done = true;
+      setEnteredDesktopPanels((prev) => {
+        const next = { ...prev };
+        for (const id of pending) next[id] = true;
+        return next;
+      });
+    };
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(markEntered);
+    });
+    const timer = window.setTimeout(markEntered, 24);
+    return () => {
+      done = true;
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [desktopPanelStack, enteredDesktopPanels]);
+
+  const pushDesktopPanel = useCallback((id: DesktopPanelId) => {
+    clearDesktopCloseTimer(id);
+    setClosingDesktopPanels((prev) => {
+      if (prev.some((item) => item.id === id)) {
+        setEnteredDesktopPanels((e) => ({ ...e, [id]: true }));
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+    const nextStack = [...desktopPanelStackRef.current.filter((item) => item !== id), id];
+    desktopPanelStackRef.current = nextStack;
+    setDesktopPanelStack(nextStack);
+  }, [clearDesktopCloseTimer]);
+
+  const popDesktopPanel = useCallback(() => {
+    const current = desktopPanelStackRef.current;
+    if (current.length === 0) return;
+    const topId = current[current.length - 1];
+    const topZIndex = 10 + (current.length - 1) * 10;
+    const nextStack = current.slice(0, -1);
+    desktopPanelStackRef.current = nextStack;
+    setDesktopPanelStack(nextStack);
+    if (topId === 'lyrics' && document.activeElement?.closest('#desktop-lyrics')) {
+      document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
+    } else if (topId === 'queue' && document.activeElement?.closest('#playback-queue')) {
+      document.querySelector<HTMLButtonElement>('.player-queue-toggle')?.focus();
+    } else if (topId === 'now-playing' && document.activeElement?.closest('#desktop-now-playing')) {
+      document.querySelector<HTMLButtonElement>('.player-now-playing-toggle')?.focus();
+    }
+    clearDesktopCloseTimer(topId);
+    setClosingDesktopPanels((prev) => [...prev.filter((item) => item.id !== topId), { id: topId, zIndex: topZIndex }]);
+    desktopCloseTimersRef.current[topId] = window.setTimeout(() => {
+      delete desktopCloseTimersRef.current[topId];
+      setClosingDesktopPanels((prev) => prev.filter((item) => item.id !== topId));
+      setEnteredDesktopPanels((prev) => {
+        if (!prev[topId]) return prev;
+        const next = { ...prev };
+        delete next[topId];
+        return next;
+      });
+    }, 200);
+  }, [clearDesktopCloseTimer]);
+
+  const closeAllDesktopPanels = useCallback(() => {
+    (Object.keys(desktopCloseTimersRef.current) as DesktopPanelId[]).forEach(clearDesktopCloseTimer);
+    if (document.activeElement?.closest('#desktop-lyrics')) {
+      document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
+    } else if (document.activeElement?.closest('#playback-queue')) {
+      document.querySelector<HTMLButtonElement>('.player-queue-toggle')?.focus();
+    } else if (document.activeElement?.closest('#desktop-now-playing')) {
+      document.querySelector<HTMLButtonElement>('.player-now-playing-toggle')?.focus();
+    }
+    desktopPanelStackRef.current = [];
+    setDesktopPanelStack([]);
+    setClosingDesktopPanels([]);
+    setEnteredDesktopPanels({});
+  }, [clearDesktopCloseTimer]);
+
+  const removeDesktopPanel = useCallback((id: DesktopPanelId) => {
+    clearDesktopCloseTimer(id);
+    const nextStack = desktopPanelStackRef.current.filter((item) => item !== id);
+    if (nextStack.length !== desktopPanelStackRef.current.length) {
+      desktopPanelStackRef.current = nextStack;
+      setDesktopPanelStack(nextStack);
+    }
+    setClosingDesktopPanels((prev) => prev.filter((item) => item.id !== id));
+    setEnteredDesktopPanels((prev) => {
+      if (!prev[id]) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }, [clearDesktopCloseTimer]);
 
   useEffect(() => {
     try {
@@ -742,9 +902,9 @@ export default function App() {
     const nextMode: SidebarMode = sidebarModeRef.current === 'expanded' ? 'default' : 'expanded';
     setSidebarPrefs((prev) => ({ ...prev, mode: nextMode }));
     if (nextMode === 'expanded' && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600) {
-      setRightPanelState({ mode: 'none', direction: 'none' });
+      closeAllDesktopPanels();
     }
-  }, []);
+  }, [closeAllDesktopPanels]);
 
   const handleSidebarResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -869,27 +1029,52 @@ export default function App() {
       if (savedPlayback) {
         const parsed = JSON.parse(savedPlayback);
         if (parsed?.track && !playerState.track && !youtubeSelection) {
-          player.restoreTrack(parsed.track, parsed.position || 0);
+          const initialPos = parsed.position || 0;
+          const initialDur = parsed.duration || (parsed.track.duration_ms ? parsed.track.duration_ms / 1000 : 0);
+          player.restoreTrack(parsed.track, initialPos);
+          playbackProgressStore.setProgress({ position: initialPos, duration: initialDur });
         }
       }
     } catch {}
   }, []);
 
-  // Persist playback state on track / position changes
+  // Bridge native HTMLAudioEngine progress to playbackProgressStore and throttle persistence
+  // without storing position/duration inside App React state (60fps zero-tree-rerender).
   useEffect(() => {
-    if (!playerState.track) return;
-    try {
-      localStorage.setItem(lastPlaybackKey, JSON.stringify({
-        track: {
-          ...playerState.track,
-          localFile: undefined,
-          lyricLines: undefined
-        },
-        position: playerState.position,
-        duration: playerState.duration
-      }));
-    } catch {}
-  }, [playerState.track?.id, Math.floor(playerState.position / 5)]);
+    let lastPersistedBucket = -1;
+    let lastPersistedTrackId: string | undefined;
+
+    const syncNativeProgress = () => {
+      const snap = player.getSnapshot();
+      if (!youtubeActiveRef.current) {
+        playbackProgressStore.setProgress({
+          position: snap.position,
+          duration: snap.duration,
+        });
+      }
+      if (snap.track) {
+        const bucket = Math.floor(snap.position / 5);
+        if (lastPersistedTrackId !== snap.track.id || lastPersistedBucket !== bucket) {
+          lastPersistedTrackId = snap.track.id;
+          lastPersistedBucket = bucket;
+          try {
+            localStorage.setItem(lastPlaybackKey, JSON.stringify({
+              track: {
+                ...snap.track,
+                localFile: undefined,
+                lyricLines: undefined,
+              },
+              position: snap.position,
+              duration: snap.duration,
+            }));
+          } catch {}
+        }
+      }
+    };
+
+    syncNativeProgress();
+    return player.subscribe(syncNativeProgress);
+  }, []);
 
   const showToast = useCallback((notice: ToastInput) => {
     const id = ++toastSeqRef.current;
@@ -915,7 +1100,7 @@ export default function App() {
 
   useEffect(() => {
     const current: Track | null = youtubeSelection && youtubePlayback?.video
-      ? toYouTubeTrack(youtubePlayback.video, youtubePlayback.duration)
+      ? toYouTubeTrack(youtubePlayback.video, playbackProgressStore.getSnapshot().duration)
       : playerState.track && playerState.playing ? playerState.track : null;
 
     if (!current) return;
@@ -1221,15 +1406,10 @@ export default function App() {
       popMobileSheet();
       return;
     }
-    setRightPanelState((prev) => {
-      if (prev.mode === 'lyrics' && document.activeElement?.closest('.lyrics-rail')) {
-        document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
-      }
-      return { mode: 'none', direction: 'none' };
-    });
-  }, [isMobileViewport, popMobileSheet]);
+    closeAllDesktopPanels();
+  }, [closeAllDesktopPanels, isMobileViewport, popMobileSheet]);
 
-  const toggleRightPanel = useCallback((mode: 'queue' | 'lyrics' | 'playlist-add') => {
+  const toggleRightPanel = useCallback((mode: DesktopPanelId) => {
     if (isMobileViewport || checkMobileViewport()) {
       const current = mobileSheetStackRef.current;
       if (current[current.length - 1] === mode) {
@@ -1239,25 +1419,21 @@ export default function App() {
       }
       return;
     }
-    const willClose = rightPanelModeRef.current === mode;
-    if (!willClose && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600 && sidebarModeRef.current === 'expanded') {
+    const current = desktopPanelStackRef.current;
+    const isTop = current[current.length - 1] === mode;
+    if (!isTop && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600 && sidebarModeRef.current === 'expanded') {
       setSidebarPrefs((prev) => (prev.mode === 'expanded' ? { ...prev, mode: 'default' } : prev));
     }
-    setRightPanelState((prev) => {
-      if (prev.mode === mode) return { mode: 'none', direction: 'none' };
-      if (prev.mode === 'none') return { mode, direction: 'none' };
-      const prevIdx = RIGHT_PANEL_ORDER.indexOf(prev.mode);
-      const nextIdx = RIGHT_PANEL_ORDER.indexOf(mode);
-      return {
-        mode,
-        direction: nextIdx >= prevIdx ? 'forward' : 'backward',
-      };
-    });
-  }, [isMobileViewport, popMobileSheet, pushMobileSheet]);
+    if (isTop) {
+      popDesktopPanel();
+    } else {
+      pushDesktopPanel(mode);
+    }
+  }, [isMobileViewport, popDesktopPanel, popMobileSheet, pushDesktopPanel, pushMobileSheet]);
 
   useEffect(() => {
     if (!pathname.startsWith('/playlists')) {
-      setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+      removeDesktopPanel('playlist-add');
       const filtered = mobileSheetStackRef.current.filter((id) => id !== 'playlist-add');
       if (filtered.length !== mobileSheetStackRef.current.length) {
         mobileSheetStackRef.current = filtered;
@@ -1266,26 +1442,27 @@ export default function App() {
     }
     if (isAuthScreen) {
       closeAllMobileSheets();
+      closeAllDesktopPanels();
     }
-  }, [closeAllMobileSheets, isAuthScreen, pathname]);
+  }, [closeAllDesktopPanels, closeAllMobileSheets, isAuthScreen, pathname, removeDesktopPanel]);
 
   useEffect(() => {
-    if (effectiveRightPanelMode === 'none' && mobileSheetStack.length === 0) return;
+    if (effectiveDesktopStack.length === 0 && mobileSheetStack.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || paletteOpen) return;
       const activeEl = document.activeElement;
       if (activeEl?.closest('.pl-edit-card, .pl-hero-edit-form')) return;
-      if (document.querySelector('.pl-edit-backdrop, .sp-ctx-menu, .sp-ctx-submenu, dialog[open]')) return;
+      if (document.querySelector('.pl-edit-backdrop, .sheet-action-backdrop, .sp-ctx-menu, .sp-ctx-submenu, dialog[open]')) return;
       event.preventDefault();
       if (mobileSheetStackRef.current.length > 0) {
         popMobileSheet();
-      } else {
-        closeRightPanel();
+      } else if (desktopPanelStackRef.current.length > 0) {
+        popDesktopPanel();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeRightPanel, effectiveRightPanelMode, mobileSheetStack.length, paletteOpen, popMobileSheet]);
+  }, [effectiveDesktopStack.length, mobileSheetStack.length, paletteOpen, popDesktopPanel, popMobileSheet]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
@@ -1400,8 +1577,7 @@ export default function App() {
     if (youtubeSelection) {
       if (!youtubeControls.current) return;
       if (youtubePlayback?.video) {
-        const curTime = youtubePlayback.position ?? 0;
-        const dur = youtubePlayback.duration ?? 0;
+        const { position: curTime, duration: dur } = playbackProgressStore.getSnapshot();
         const ratio = dur > 0 ? curTime / dur : 0;
         const sigType = ratio >= 0.8
           ? 'completed'
@@ -1416,14 +1592,13 @@ export default function App() {
     } else {
       advance(false);
     }
-  }, [advance, user?.id, youtubePlayback?.duration, youtubePlayback?.position, youtubePlayback?.video, youtubeSelection]);
+  }, [advance, user?.id, youtubePlayback?.video, youtubeSelection]);
 
   const handlePrev = useCallback(() => {
     if (youtubeSelection) {
       if (!youtubeControls.current) return;
       if (youtubePlayback?.video) {
-        const curTime = youtubePlayback.position ?? 0;
-        const dur = youtubePlayback.duration ?? 0;
+        const { position: curTime, duration: dur } = playbackProgressStore.getSnapshot();
         const ratio = dur > 0 ? curTime / dur : 0;
         const sigType = ratio >= 0.8
           ? 'completed'
@@ -1438,7 +1613,7 @@ export default function App() {
     } else {
       prev();
     }
-  }, [prev, user?.id, youtubePlayback?.duration, youtubePlayback?.position, youtubePlayback?.video, youtubeSelection]);
+  }, [prev, user?.id, youtubePlayback?.video, youtubeSelection]);
 
   const togglePlayback = useCallback(() => {
     if (youtubeSelection) {
@@ -1501,6 +1676,61 @@ export default function App() {
 
   const allSearchableTracks: Track[] = useMemo(() => buildSearchableCatalogTracks(), []);
 
+  const catalogMetaMaps = useMemo(() => {
+    const byId = new Map<string, { duration_ms: number; artwork_url: string | null }>();
+    const byYt = new Map<string, { duration_ms: number; artwork_url: string | null }>();
+    for (const item of [...allSearchableTracks, ...licensedAudio]) {
+      if (item.duration_ms > 0 || item.artwork_url) {
+        byId.set(item.id, { duration_ms: item.duration_ms, artwork_url: item.artwork_url ?? null });
+      }
+      const rawYt = item.youtube_id || (item.id.startsWith('yt-') ? item.id.slice(3) : (item.provider === 'youtube' ? item.id : ''));
+      const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
+      if (normYt && !byYt.has(normYt)) {
+        byYt.set(normYt, {
+          duration_ms: item.duration_ms,
+          artwork_url: item.artwork_url ?? `https://i.ytimg.com/vi/${normYt}/hqdefault.jpg`,
+        });
+      }
+    }
+    for (const v of fullAutoplayPool) {
+      const normYt = resolveOfficialYouTubeId(v.id);
+      if (normYt && (!byYt.has(normYt) || (byYt.get(normYt)!.duration_ms <= 0 && (v.duration_ms ?? 0) > 0))) {
+        byYt.set(normYt, {
+          duration_ms: v.duration_ms ?? 0,
+          artwork_url: v.artwork_url ?? `https://i.ytimg.com/vi/${normYt}/hqdefault.jpg`,
+        });
+      }
+    }
+    return { byId, byYt };
+  }, [allSearchableTracks]);
+
+  const enrichTrackMeta = useCallback((track: Track): Track => {
+    const rawYt = track.youtube_id
+      || (track.id.startsWith('yt-') ? track.id.slice(3) : (track.provider === 'youtube' ? track.id : ''))
+      || youtubeTrackSelection(track)?.id
+      || '';
+    const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
+    const found = catalogMetaMaps.byId.get(track.id)
+      ?? (normYt ? (catalogMetaMaps.byYt.get(normYt) ?? catalogMetaMaps.byId.get(`yt-${normYt}`)) : undefined);
+    const nextDuration = track.duration_ms > 0 ? track.duration_ms : (found?.duration_ms ?? 0);
+    const nextArtwork = track.artwork_url
+      || found?.artwork_url
+      || (normYt && /^[a-zA-Z0-9_-]{11}$/.test(normYt) ? `https://i.ytimg.com/vi/${normYt}/hqdefault.jpg` : null);
+    if (nextDuration === track.duration_ms && nextArtwork === (track.artwork_url ?? null)) {
+      return track;
+    }
+    return {
+      ...track,
+      duration_ms: nextDuration,
+      artwork_url: nextArtwork,
+    };
+  }, [catalogMetaMaps]);
+
+  const enrichedFavorites = useMemo(
+    () => favorites.map(enrichTrackMeta),
+    [enrichTrackMeta, favorites],
+  );
+
   const saveRecentSearch = useCallback((entry: RichRecentSearch) => {
     setRecentSearches((previous) => upsertRichRecentSearch(previous, entry));
   }, []);
@@ -1519,15 +1749,20 @@ export default function App() {
       return;
     }
     let targetTrack = track;
-    if (!favorites.some((fav) => fav.id === track.id)) {
+    const isDirectMatch = favorites.some((fav) => fav.id === track.id);
+    if (!isDirectMatch) {
       const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : (track.provider === 'youtube' ? track.id : ''));
       const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
-      if (normYt) {
-        const matchedFav = favorites.find((fav) => {
-          const favRaw = fav.youtube_id || (fav.id.startsWith('yt-') ? fav.id.slice(3) : (fav.provider === 'youtube' ? fav.id : ''));
-          return favRaw ? resolveOfficialYouTubeId(favRaw) === normYt : false;
-        });
-        if (matchedFav) targetTrack = matchedFav;
+      const matchedFav = normYt
+        ? favorites.find((fav) => {
+            const favRaw = fav.youtube_id || (fav.id.startsWith('yt-') ? fav.id.slice(3) : (fav.provider === 'youtube' ? fav.id : ''));
+            return favRaw ? resolveOfficialYouTubeId(favRaw) === normYt : false;
+          })
+        : undefined;
+      if (matchedFav) {
+        targetTrack = matchedFav;
+      } else {
+        targetTrack = enrichTrackMeta(track);
       }
     }
     void account.toggleFavorite(targetTrack).then((result) => {
@@ -1597,14 +1832,15 @@ export default function App() {
   const activeTrack: Track | null = useMemo(() => {
     if (youtubeSelection) {
       return youtubePlayback?.video
-        ? toYouTubeTrack(youtubePlayback.video, youtubePlayback.duration)
+        ? toYouTubeTrack(
+            youtubePlayback.video,
+            youtubePlayback.video.duration_ms ? youtubePlayback.video.duration_ms / 1000 : undefined,
+          )
         : toYouTubeTrack({ id: youtubeSelection.id, title: youtubeSelection.title, artist: youtubeSelection.artist }, 0);
     }
     return playerState.track;
-  }, [youtubeSelection, youtubePlayback?.video, youtubePlayback?.duration, playerState.track]);
+  }, [youtubeSelection, youtubePlayback?.video, playerState.track]);
   const activePlaying = youtubeSelection ? Boolean(youtubePlayback?.playing) : playerState.playing;
-  const activePosition = youtubeSelection ? (youtubePlayback?.position ?? 0) : playerState.position;
-  const activeDuration = youtubeSelection ? (youtubePlayback?.duration ?? 0) : playerState.duration;
   const activeSeek = youtubeSelection ? ((sec: number) => youtubeControls.current?.seek(sec)) : ((sec: number) => player.seek(sec));
 
   const currentTrack = activeTrack;
@@ -1730,7 +1966,21 @@ export default function App() {
     });
   }, [currentTrack, favorites]);
   const favoriteCurrent = currentTrack && !('localFile' in currentTrack && Boolean((currentTrack as { localFile?: unknown }).localFile))
-    ? () => toggleFavorite(currentTrack)
+    ? () => {
+        let trackToSave = currentTrack;
+        if (trackToSave.duration_ms <= 0 || !trackToSave.artwork_url) {
+          const liveDurationMs = Math.round(playbackProgressStore.getSnapshot().duration * 1000);
+          const enriched = enrichTrackMeta(trackToSave);
+          const resolvedDurationMs = trackToSave.duration_ms > 0
+            ? trackToSave.duration_ms
+            : (liveDurationMs > 0 ? liveDurationMs : enriched.duration_ms);
+          trackToSave = {
+            ...enriched,
+            duration_ms: resolvedDurationMs,
+          };
+        }
+        toggleFavorite(trackToSave);
+      }
     : undefined;
   const toggleQueue = () => {
     toggleRightPanel('queue');
@@ -1738,67 +1988,100 @@ export default function App() {
 
   // Render individual track row
   const renderTrackRow = (
-    track: Track,
+    rawTrack: Track,
     index: number,
     context: PlaybackContext = { context_type: 'home_shelf' }
   ) => {
+    const track = enrichTrackMeta(rawTrack);
     const audio = resolveAudio(track);
     const ytSelection = youtubeTrackSelection(track);
     const canPlay = Boolean(audio || ytSelection);
     const isCurrent = youtubeSelection
-      ? Boolean(ytSelection && resolveOfficialYouTubeId(youtubeSelection.id) === ytSelection.id)
+      ? Boolean(ytSelection && resolveOfficialYouTubeId(youtubeSelection.id) === resolveOfficialYouTubeId(ytSelection.id))
       : Boolean(audio && playerState.track?.id === audio.id);
     const isPlaying = youtubeSelection
       ? isCurrent && Boolean(youtubePlayback?.playing)
       : isCurrent && playerState.playing;
     const failed = !youtubeSelection && isCurrent && playerState.phase === 'error';
     const isLiked = favorites.some((t) => t.id === track.id);
-    const durationMin = Math.floor(track.duration_ms / 60000);
-    const durationSec = String(Math.floor((track.duration_ms / 1000) % 60)).padStart(2, '0');
+    const effectiveDurationMs = track.duration_ms > 0
+      ? track.duration_ms
+      : (isCurrent ? Math.round(playbackProgressStore.getSnapshot().duration * 1000) : 0);
+    const durationMin = Math.floor(effectiveDurationMs / 60000);
+    const durationSec = String(Math.floor((effectiveDurationMs / 1000) % 60)).padStart(2, '0');
+    const thumbUrl = track.artwork_url;
+    const isYtThumb = Boolean(thumbUrl && thumbUrl.includes('i.ytimg.com'));
 
     const handleRowPlay = () => {
       if (audio) {
-        playTrack(track, { ...context, rank: index + 1 });
+        playTrack(
+          track,
+          { ...context, rank: index + 1 },
+          'track_switched',
+          context.context_id === 'favorites' ? enrichedFavorites : undefined,
+        );
       } else if (ytSelection) {
+        if (context.context_id === 'favorites') {
+          const allFavVideos = enrichedFavorites.flatMap((t): YouTubeVideo[] => {
+            const v = youtubeTrackSelection(t);
+            return v ? [{ ...v, artwork_url: t.artwork_url, duration_ms: t.duration_ms, fromCollection: true }] : [];
+          });
+          const clickedNormId = resolveOfficialYouTubeId(ytSelection.id);
+          const clickedIdx = allFavVideos.findIndex((v) => resolveOfficialYouTubeId(v.id) === clickedNormId);
+          const favQueue = clickedIdx >= 0
+            ? allFavVideos.slice(clickedIdx)
+            : [{ ...ytSelection, artwork_url: thumbUrl, duration_ms: effectiveDurationMs, fromCollection: true }];
+          openYouTube({
+            ...(favQueue[0] ?? ytSelection),
+            queue: favQueue,
+            queueName: 'Bài hát yêu thích',
+            replaceQueue: true,
+            deferAutoplay: true,
+            collectionIds: allFavVideos.map((v) => resolveOfficialYouTubeId(v.id)),
+          });
+          return;
+        }
         openYouTube({
           ...ytSelection,
+          artwork_url: thumbUrl,
+          duration_ms: effectiveDurationMs,
           queue: [ytSelection],
-          queueName: context.context_id === 'favorites' ? 'Bài hát yêu thích' : undefined,
           replaceQueue: false,
         });
       }
     };
 
     return (
-      <article className={`track-row ${isPlaying ? 'is-playing' : ''}`} key={track.id}>
+      <article className={`track-row ${isPlaying ? 'is-playing' : ''}${isCurrent ? ' is-current' : ''}`} key={track.id}>
         <div className="track-index-col">
-          {isPlaying ? (
-            <div className="equalizer-wave">
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-              <span className="eq-bar" />
-            </div>
+          {isCurrent ? (
+            <EqualizerBars playing={isPlaying} className="track-index-eq" />
           ) : (
-            <>
-              <span className="track-index-num">{String(index + 1).padStart(2, '0')}</span>
-              {canPlay && (
-                <button
-                  type="button"
-                  className="track-index-play"
-                  aria-label={`Phát ${track.title}`}
-                  onClick={handleRowPlay}
-                >
-                  <Play size={14} fill="currentColor" aria-hidden="true" />
-                </button>
-              )}
-            </>
+            <span className="track-index-num">{index + 1}</span>
+          )}
+          {canPlay && (
+            <button
+              type="button"
+              className="track-index-play"
+              aria-label={`Phát ${track.title}`}
+              onClick={handleRowPlay}
+            >
+              <Play size={14} fill="currentColor" aria-hidden="true" />
+            </button>
           )}
         </div>
 
         <div className="track-artwork-thumb">
           <Music size={18} color="var(--accent)" aria-hidden="true" />
-          {track.artwork_url && <img src={track.artwork_url} alt="" loading="lazy"
-            onError={(event) => { event.currentTarget.hidden = true; }} />}
+          {thumbUrl && (
+            <img
+              src={thumbUrl}
+              alt=""
+              loading="lazy"
+              className={isYtThumb ? 'is-yt-crop' : undefined}
+              onError={(event) => { event.currentTarget.hidden = true; }}
+            />
+          )}
         </div>
 
         <button
@@ -1851,7 +2134,7 @@ export default function App() {
         </div>
 
         <span className="track-duration-col">
-          {track.duration_ms > 0 ? `${durationMin}:${durationSec}` : '—'}
+          {effectiveDurationMs > 0 ? `${durationMin}:${durationSec}` : '—'}
         </span>
 
       </article>
@@ -1906,12 +2189,26 @@ export default function App() {
     seek: activeSeek,
   };
 
+  const mediaSessionMetaRef = useRef({
+    track: activeTrack,
+    playing: activePlaying,
+    hasNext,
+    hasPrev: hasPrevious,
+  });
+  mediaSessionMetaRef.current = {
+    track: activeTrack,
+    playing: activePlaying,
+    hasNext,
+    hasPrev: hasPrevious,
+  };
+
   useEffect(() => {
+    const snap = playbackProgressStore.getSnapshot();
     syncMediaSession({
       track: activeTrack,
       playing: activePlaying,
-      position: activePosition,
-      duration: activeDuration,
+      position: snap.position,
+      duration: snap.duration,
       hasNext,
       hasPrev: hasPrevious,
       onPlay: () => mediaSessionActionsRef.current.play(),
@@ -1927,11 +2224,36 @@ export default function App() {
     activeTrack?.album,
     activeTrack?.artwork_url,
     activePlaying,
-    activeDuration,
-    Math.floor(activePosition / 5),
     hasNext,
     hasPrevious,
   ]);
+
+  useEffect(() => {
+    let lastSyncedPosition = -1;
+    let lastSyncedDuration = -1;
+    return playbackProgressStore.subscribe(() => {
+      const snap = playbackProgressStore.getSnapshot();
+      const durChanged = Math.abs(snap.duration - lastSyncedDuration) >= 0.5;
+      const posStep = Math.abs(snap.position - lastSyncedPosition) >= 1;
+      if (!durChanged && !posStep) return;
+      lastSyncedPosition = snap.position;
+      lastSyncedDuration = snap.duration;
+      const meta = mediaSessionMetaRef.current;
+      syncMediaSession({
+        track: meta.track,
+        playing: meta.playing,
+        position: snap.position,
+        duration: snap.duration,
+        hasNext: meta.hasNext,
+        hasPrev: meta.hasPrev,
+        onPlay: () => mediaSessionActionsRef.current.play(),
+        onPause: () => mediaSessionActionsRef.current.pause(),
+        onPrev: () => mediaSessionActionsRef.current.prev(),
+        onNext: () => mediaSessionActionsRef.current.next(),
+        onSeekTo: (seconds) => mediaSessionActionsRef.current.seek(seconds),
+      });
+    });
+  }, []);
 
   useEffect(() => () => clearMediaSession(), []);
 
@@ -2327,13 +2649,13 @@ export default function App() {
   const handleActivePlaylistChange = useCallback((playlistId: string | null) => {
     setAddPanelPlaylistId(playlistId);
     if (!playlistId) {
-      setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+      removeDesktopPanel('playlist-add');
     }
-  }, []);
+  }, [removeDesktopPanel]);
 
   const handlePlaylistDeleted = useCallback(() => {
-    setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
-  }, []);
+    removeDesktopPanel('playlist-add');
+  }, [removeDesktopPanel]);
 
   const activeAddPlaylist = useMemo(() => {
     if (!sidebarPlaylists.length) return null;
@@ -2344,32 +2666,46 @@ export default function App() {
   }, [addPanelPlaylistId, sidebarPlaylists]);
 
   const playlistsRouteElement = (
-    <YouTubePlaylistsPage
-      user={user}
-      favorites={favorites}
-      onOpenAuth={goToLogin}
-      onPlayNext={(track) => playNextInQueue(track, { context_type: 'playlist' })}
-      onToggleFavorite={toggleFavorite}
-      onAddPlaylistToQueue={handleAddPlaylistToQueue}
-      onNotify={showToast}
-      isAddPanelOpen={isPlaylistAddOpen}
-      onToggleAddPanel={handleToggleAddPanel}
-      onActivePlaylistChange={handleActivePlaylistChange}
-      onPlaylistDeleted={handlePlaylistDeleted}
-      onPlayTracks={handlePlayPlaylistTracks}
-      onPlayYouTubeVideo={(video, queue, queueName, replaceQueue = true) => {
-        const taggedQueue = replaceQueue ? queue.map((v) => ({ ...v, fromCollection: true })) : queue;
-        const collectionIds = taggedQueue.map((v) => resolveOfficialYouTubeId(v.id));
-        openYouTube({
-          ...(replaceQueue ? { ...video, fromCollection: true } : video),
-          queue: taggedQueue.length ? taggedQueue : [replaceQueue ? { ...video, fromCollection: true } : video],
-          queueName,
-          replaceQueue,
-          ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
-        });
-      }}
-    />
+    <Suspense fallback={<DetailHeroTracksSkeleton label="Đang tải danh sách phát" />}>
+      <YouTubePlaylistsPage
+        user={user}
+        favorites={favorites}
+        onOpenAuth={goToLogin}
+        onPlayNext={(track) => playNextInQueue(track, { context_type: 'playlist' })}
+        onToggleFavorite={toggleFavorite}
+        onAddPlaylistToQueue={handleAddPlaylistToQueue}
+        onNotify={showToast}
+        isAddPanelOpen={isPlaylistAddOpen}
+        onToggleAddPanel={handleToggleAddPanel}
+        onActivePlaylistChange={handleActivePlaylistChange}
+        onPlaylistDeleted={handlePlaylistDeleted}
+        onPlayTracks={handlePlayPlaylistTracks}
+        activeTrackId={activeTrack?.id ?? null}
+        activeQueueName={youtubeSelection?.queueName}
+        activePlaying={activePlaying}
+        onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+        onPlayYouTubeVideo={(video, queue, queueName, replaceQueue = true) => {
+          const taggedQueue = replaceQueue ? queue.map((v) => ({ ...v, fromCollection: true })) : queue;
+          const collectionIds = taggedQueue.map((v) => resolveOfficialYouTubeId(v.id));
+          openYouTube({
+            ...(replaceQueue ? { ...video, fromCollection: true } : video),
+            queue: taggedQueue.length ? taggedQueue : [replaceQueue ? { ...video, fromCollection: true } : video],
+            queueName,
+            replaceQueue,
+            ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+          });
+        }}
+      />
+    </Suspense>
   );
+
+  const routeStageKey = isAuthScreen
+    ? 'auth'
+    : pathname === '/'
+      ? 'home'
+      : pathname.startsWith('/album/')
+        ? pathname
+        : `/${pathname.split('/')[1] || ''}`;
 
   const routeTint = pathname === '/'
     ? 'discovery'
@@ -2391,7 +2727,7 @@ export default function App() {
       className={
         'app'
         + (isAuthScreen ? ' app-auth-screen' : '')
-        + (effectiveRightPanelMode !== 'none' ? ' app-with-right-panel' : '')
+        + (effectiveDesktopStack.length > 0 ? ' app-with-right-panel' : '')
         + (showLyricsRail ? ' app-with-lyrics' : '')
         + (queueOpen ? ' app-with-queue' : '')
         + (isResizingSidebar ? ' is-resizing' : '')
@@ -2477,6 +2813,8 @@ export default function App() {
               </span>
               <span className="account-trigger-name">{user.displayName}</span>
             </Link>
+          ) : account.sessionLoading ? (
+            <TopbarAccountSkeleton />
           ) : (
             <Link
               to="/login"
@@ -2794,7 +3132,11 @@ export default function App() {
             <p className="sidebar-pl-empty">Không tìm thấy mục phù hợp.</p>
           )}
 
-          {!user && showPlaylistItems && !sidebarPlFilter.trim() && (
+          {account.sessionLoading && !user && showPlaylistItems && !sidebarPlFilter.trim() && (
+            <SidebarLibrarySkeleton rows={3} />
+          )}
+
+          {!account.sessionLoading && !user && showPlaylistItems && !sidebarPlFilter.trim() && (
             <div className="sidebar-pl-guest-card">
               <strong>Tạo danh sách phát đầu tiên</strong>
               <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
@@ -2823,55 +3165,70 @@ export default function App() {
         <main id="main" ref={main} tabIndex={-1}>
 
           {/* Routes */}
+          <div key={routeStageKey} className="route-stage-enter">
           <Routes>
             <Route path="/" element={<DiscoveryView tracks={licensedAudio} user={user} favorites={favorites} recentPlayed={recentPlayed} onPlayRadio={localLibraryLoading ? undefined : playRadio}
               onPlayAudio={(track) => playTrack(track, licensedAudioContext, 'track_switched', licensedAudio)}
               onPlayYouTube={openYouTube}
+              onPlayAlbum={handlePlayAlbum}
               activeQueueName={youtubeSelection?.queueName}
               activeTrackId={youtubeSelection ? resolveOfficialYouTubeId(youtubePlayback?.video?.id ?? youtubeSelection.id) : null}
+              activeArtworkUrl={activeTrack?.artwork_url ?? null}
               activePlaying={activePlaying}
               onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback} />} />
 
             <Route
               path="/search"
               element={
-                <SearchResultsPage
-                  albums={CURATED_ALBUMS}
-                  curatedTracks={allSearchableTracks}
-                  libraryTracks={libraryTracksList}
-                  favorites={favorites}
-                  onToggleFavorite={toggleFavorite}
-                  onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
-                  onPlayYouTube={openYouTube}
-                  onPlayAlbum={handlePlayAlbum}
-                  onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
-                  onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
-                />
+                <Suspense fallback={<SearchSkeleton />}>
+                  <SearchResultsPage
+                    albums={CURATED_ALBUMS}
+                    curatedTracks={allSearchableTracks}
+                    libraryTracks={libraryTracksList}
+                    favorites={favorites}
+                    onToggleFavorite={toggleFavorite}
+                    onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+                    onPlayYouTube={openYouTube}
+                    onPlayAlbum={handlePlayAlbum}
+                    onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+                    onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+                  />
+                </Suspense>
               }
             />
 
             <Route path="/favorites" element={
-              <FavoritesPage tracks={favorites} hasProfile={Boolean(user)} checkingAvailability={false}
-                canPlayTrack={(track) => Boolean(resolveAudio(track) || youtubeTrackSelection(track))}
-                loading={account.sessionLoading || Boolean(user && !account.favoritesReady && !account.favoritesError)}
-                loadError={account.favoritesError} onRetry={account.retryFavorites}
-                onOpenProfile={goToLogin}
-                onPlay={(track, context, queue, replaceQueue) => {
-                  const audio = resolveAudio(track);
-                  const ytVideo = youtubeTrackSelection(track);
-                  if (!audio && ytVideo) {
-                    const ytQueue = (queue ?? [track]).map((t) => youtubeTrackSelection(t)).filter((v): v is YouTubeVideo => v !== null);
-                    openYouTube({
-                      ...ytVideo,
-                      queue: ytQueue.length ? ytQueue : [ytVideo],
-                      queueName: 'Bài hát yêu thích',
-                      replaceQueue: replaceQueue ?? false,
-                    });
-                    return;
-                  }
-                  playTrack(track, context, 'track_switched', queue);
-                }}
-                renderTrack={renderTrackRow} />
+              <Suspense fallback={<DetailHeroTracksSkeleton label="Đang tải bài hát yêu thích" />}>
+                <FavoritesPage tracks={enrichedFavorites} hasProfile={Boolean(user)} checkingAvailability={false}
+                  canPlayTrack={(track) => Boolean(resolveAudio(track) || youtubeTrackSelection(track))}
+                  loading={account.sessionLoading || Boolean(user && !account.favoritesReady && !account.favoritesError)}
+                  loadError={account.favoritesError} onRetry={account.retryFavorites}
+                  onOpenProfile={goToLogin}
+                  onPlay={(track, context, queue, replaceQueue = true) => {
+                    const audio = resolveAudio(track);
+                    const ytVideo = youtubeTrackSelection(track);
+                    if (!audio && ytVideo) {
+                      const ytQueue = (queue ?? [track]).flatMap((t): YouTubeVideo[] => {
+                        const v = youtubeTrackSelection(t);
+                        return v ? [{ ...v, artwork_url: t.artwork_url, duration_ms: t.duration_ms, ...(replaceQueue ? { fromCollection: true } : {}) }] : [];
+                      });
+                      const collectionIds = ytQueue.map((v) => resolveOfficialYouTubeId(v.id));
+                      openYouTube({
+                        ...(ytQueue[0] ?? ytVideo),
+                        queue: ytQueue.length ? ytQueue : [ytVideo],
+                        queueName: 'Bài hát yêu thích',
+                        replaceQueue,
+                        ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+                      });
+                      return;
+                    }
+                    playTrack(track, context, 'track_switched', queue);
+                  }}
+                  renderTrack={renderTrackRow}
+                  activeQueueName={youtubeSelection?.queueName}
+                  activePlaying={activePlaying}
+                  onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback} />
+              </Suspense>
             } />
             <Route path="/playlists" element={playlistsRouteElement} />
             <Route path="/playlists/:id" element={playlistsRouteElement} />
@@ -2879,40 +3236,46 @@ export default function App() {
             <Route
               path="/login"
               element={
-                <AuthPage
-                  mode="login"
-                  user={user}
-                  onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
-                  onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
-                />
+                <Suspense fallback={<AuthRouteSkeleton />}>
+                  <AuthPage
+                    mode="login"
+                    user={user}
+                    onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
+                    onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
+                  />
+                </Suspense>
               }
             />
             <Route
               path="/register"
               element={
-                <AuthPage
-                  mode="register"
-                  user={user}
-                  onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
-                  onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
-                />
+                <Suspense fallback={<AuthRouteSkeleton />}>
+                  <AuthPage
+                    mode="register"
+                    user={user}
+                    onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
+                    onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
+                  />
+                </Suspense>
               }
             />
 
             <Route path="/account" element={user ? (
-              <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
-                onDeleteTelemetry={async () => {
-                  await telemetry.erase();
-                  clearInteractionSignals(user.id);
-                  clearInteractionSignals('guest');
-                }}
-                onLogout={async () => {
-                  clearInteractionSignals(user.id);
-                  await account.logout();
-                  showToast('Đã đăng xuất.');
-                }}>
-                <DemoFavoritesImport onImport={account.importFavorites} />
-              </AccountPage>
+              <Suspense fallback={<DetailHeroTracksSkeleton rows={4} label="Đang tải tài khoản" />}>
+                <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
+                  onDeleteTelemetry={async () => {
+                    await telemetry.erase();
+                    clearInteractionSignals(user.id);
+                    clearInteractionSignals('guest');
+                  }}
+                  onLogout={async () => {
+                    clearInteractionSignals(user.id);
+                    await account.logout();
+                    showToast('Đã đăng xuất.');
+                  }}>
+                  <DemoFavoritesImport onImport={account.importFavorites} />
+                </AccountPage>
+              </Suspense>
             ) : (
               <section className="account-page" aria-labelledby="signed-out-account-title">
                 <header className="account-page-header"><h1 id="signed-out-account-title">Tài khoản</h1></header>
@@ -2924,13 +3287,12 @@ export default function App() {
             <Route
               path="/library"
               element={
-                <>
+                <Suspense fallback={<DetailHeroTracksSkeleton rows={5} label="Đang tải thư viện" />}>
                   <LocalLibraryPage tracks={localTracks} onChange={replaceLocalTracks} activeId={playerState.track?.id} playing={playerState.playing}
                     loading={localLibraryLoading} loadError={localLibraryError} onTogglePlayback={togglePlayback}
                     onPlayTrack={(track, context, tracks) => playTrack(track, context, 'track_switched', tracks)}
-                    onAddToQueue={appendToQueue} onTrackRemoved={removeLibraryTrackFromQueue} />
-                  <Link className="chip local-favorites-link" to="/favorites">Bài hát yêu thích</Link>
-                </>
+                    onAddToQueue={appendToQueue} onTrackRemoved={removeLibraryTrackFromQueue} onNotify={showToast} />
+                </Suspense>
               }
             />
 
@@ -2938,63 +3300,38 @@ export default function App() {
             <Route
               path="/settings"
               element={
-                <>
-                  <h1 style={{ fontSize: '28px', fontWeight: 700, margin: '0 0 20px' }}>Cài đặt & Quyền riêng tư</h1>
-                  <section className="settings-panel">
-                    <h2>Đo lường chất lượng phát</h2>
-                    <p>
-                      Nếu bạn đồng ý, SW Music lưu nguồn nhạc, mã bài, thời gian phát và lỗi phát bằng mã đo lường riêng của tài khoản.
-                      Tắt tùy chọn để ngừng thu thập, hoặc xóa sự kiện đã lưu trong mục Tài khoản.
-                    </p>
-                    {!user && <p>Đăng nhập để quản lý tùy chọn của tài khoản.</p>}
-                    {user && telemetry.pending && <p role="status">Đang kiểm tra tùy chọn đo lường…</p>}
-                    {telemetry.error && (
-                      <p role="alert">{telemetry.error} <button type="button" onClick={telemetry.refresh}>Kiểm tra lại</button></p>
-                    )}
-                    {telemetry.consent && (telemetry.consent.eligible || telemetry.consent.enabled) && (
-                      <label>
-                        <input type="checkbox" checked={telemetry.consent.enabled && !telemetry.error}
-                          disabled={telemetry.pending || Boolean(telemetry.error)}
-                          onChange={(event) => {void telemetry.setEnabled(event.currentTarget.checked).catch(() => {});}} />
-                        {' '}Tôi đồng ý gửi dữ liệu đo lường ({telemetry.consent.policyVersion})
-                      </label>
-                    )}
-                    {telemetry.consent && !telemetry.consent.eligible && <p>Máy chủ hiện tạm dừng đo lường cho tài khoản này.</p>}
-                    <Link className="chip settings-studio-link" to="/analytics">
-                      <BarChart3 size={16} aria-hidden="true" /> Analytics Studio
-                    </Link>
-                  </section>
-                  <section className="settings-panel">
-                    <h2>Trình phát</h2>
-                    <p>Phát nền và điều khiển từ màn hình khóa phụ thuộc thiết bị và trình duyệt.</p>
-                    <p>Khi nghe audio trực tiếp, dùng <kbd>Space</kbd> để phát hoặc tạm dừng, <kbd>Ctrl + ←</kbd> và <kbd>Ctrl + →</kbd> để đổi bài, <kbd>Ctrl + ↑</kbd> và <kbd>Ctrl + ↓</kbd> để chỉnh âm lượng, <kbd>M</kbd> để bật hoặc tắt tiếng.</p>
-                    <label><input type="checkbox" checked={extendedPlayer} onChange={(event) => {
-                      setExtendedPlayer(event.currentTarget.checked);
-                      if (!event.currentTarget.checked) {
-                        setRightPanelState((prev) => (prev.mode === 'lyrics' ? { mode: 'none', direction: 'none' } : prev));
+                <Suspense fallback={<DetailHeroTracksSkeleton rows={4} label="Đang tải cài đặt" />}>
+                  <SettingsPage
+                    hasUser={Boolean(user)}
+                    telemetry={telemetry}
+                    extendedPlayer={extendedPlayer}
+                    onExtendedPlayerChange={(checked) => {
+                      setExtendedPlayer(checked);
+                      if (!checked) {
+                        removeDesktopPanel('lyrics');
                         closeAllMobileSheets();
                       }
-                    }} /> Hiện màn hình đang phát và lời bài hát</label>
-                  </section>
-                  <section className="settings-panel">
-                    <h2>Liên hệ dự án</h2>
-                    {supportLink ? <p><a href={supportLink}>Yêu cầu gỡ nội dung hoặc xóa dữ liệu nghe</a></p> : <p>Địa chỉ tiếp nhận yêu cầu gỡ nội dung và xóa dữ liệu đang chờ cấu hình.</p>}
-                  </section>
-                </>
+                    }}
+                    supportLink={supportLink}
+                  />
+                </Suspense>
               }
             />
 
-            <Route path="/analytics" element={<AnalyticsStudioView />} />
-            <Route path="/studio" element={<AnalyticsStudioView />} />
-            <Route path="/albums" element={<AlbumsPage onPlayAlbum={handlePlayAlbum} onAddToQueue={(track, context) => appendToQueue(track, context)} />} />
+            <Route path="/analytics" element={<Suspense fallback={<DetailHeroTracksSkeleton rows={6} label="Đang tải Analytics Studio" />}><AnalyticsStudioView /></Suspense>} />
+            <Route path="/studio" element={<Suspense fallback={<DetailHeroTracksSkeleton rows={6} label="Đang tải Analytics Studio" />}><AnalyticsStudioView /></Suspense>} />
+            <Route path="/albums" element={<Suspense fallback={<AlbumsGridSkeleton />}><AlbumsPage onPlayAlbum={handlePlayAlbum} onAddToQueue={(track, context) => appendToQueue(track, context)} /></Suspense>} />
             <Route path="/album/:id" element={
-              <AlbumDetailView
-                onPlayTrack={handlePlayAlbumTrack}
-                onPlayQueue={(track, context, queue, replaceQueue) => handlePlayAlbumTrack(track, context, queue, replaceQueue)}
-                onAddToQueue={(track, context) => appendToQueue(track, context)}
-                activeTrackId={activeTrack?.id ?? null}
-                activePlaying={activePlaying}
-              />
+              <Suspense fallback={<DetailHeroTracksSkeleton label="Đang tải album" />}>
+                <AlbumDetailView
+                  onPlayTrack={handlePlayAlbumTrack}
+                  onPlayQueue={(track, context, queue, replaceQueue) => handlePlayAlbumTrack(track, context, queue, replaceQueue)}
+                  onAddToQueue={(track, context) => appendToQueue(track, context)}
+                  onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                  activeTrackId={activeTrack?.id ?? null}
+                  activePlaying={activePlaying}
+                />
+              </Suspense>
             } />
 
             {/* 404 CATCH-ALL */}
@@ -3012,6 +3349,7 @@ export default function App() {
               }
             />
           </Routes>
+          </div>
         </main>
       </div>
 
@@ -3026,6 +3364,8 @@ export default function App() {
         queueOpen={queueOpen}
         onToggleQueue={toggleQueue}
         onOpenMobileSheet={() => pushMobileSheet('now-playing')}
+        nowPlayingOpen={nowPlayingPanelOpen}
+        onToggleNowPlaying={() => toggleRightPanel('now-playing')}
         onToggleLyrics={() => toggleRightPanel('lyrics')}
         lyricsOpen={showLyricsRail}
         liked={currentLiked}
@@ -3067,7 +3407,7 @@ export default function App() {
       {/* Unified Right Panel Shell (Queue · Lyrics · Add to Playlist) */}
       <div
         className="right-panel-backdrop"
-        data-open={effectiveRightPanelMode !== 'none' ? 'true' : 'false'}
+        data-open={effectiveDesktopStack.length > 0 ? 'true' : 'false'}
         aria-hidden="true"
         onClick={closeRightPanel}
       />
@@ -3075,18 +3415,19 @@ export default function App() {
         ref={rightPanelRef}
         className="right-panel-shell"
         data-mode={effectiveRightPanelMode}
-        data-direction={effectiveRightPanelDirection}
-        data-open={effectiveRightPanelMode !== 'none' ? 'true' : 'false'}
+        data-open={effectiveDesktopStack.length > 0 ? 'true' : 'false'}
         aria-label={
-          effectiveRightPanelMode === 'queue'
-            ? 'Hàng đợi'
-            : effectiveRightPanelMode === 'lyrics'
-              ? 'Lời bài hát'
-              : effectiveRightPanelMode === 'playlist-add'
-                ? 'Thêm vào danh sách phát'
-                : 'Khung phụ'
+          effectiveRightPanelMode === 'now-playing'
+            ? 'Đang phát'
+            : effectiveRightPanelMode === 'queue'
+              ? 'Hàng đợi'
+              : effectiveRightPanelMode === 'lyrics'
+                ? 'Lời bài hát'
+                : effectiveRightPanelMode === 'playlist-add'
+                  ? 'Thêm vào danh sách phát'
+                  : 'Khung phụ'
         }
-        inert={effectiveRightPanelMode === 'none' ? true : undefined}
+        inert={effectiveDesktopStack.length === 0 ? true : undefined}
       >
         <div className="right-panel-inner">
           <button
@@ -3145,76 +3486,132 @@ export default function App() {
           >
             <span aria-hidden="true" />
           </button>
-          {!isMobileViewport && effectiveRightPanelMode !== 'none' && (
-            <div className="right-panel-stage" data-direction={effectiveRightPanelDirection} key={effectiveRightPanelMode}>
-              {effectiveRightPanelMode === 'queue' && (
-                <QueuePanel
-                  embedded
-                  isMobile={false}
-                  current={currentTrack}
-                  upcoming={activeUpcoming}
-                  playing={activePlaying}
-                  collectionName={youtubeSelection?.queueName}
-                  userId={user?.id ?? null}
-                  onRequireAuth={goToLogin}
-                  onClose={closeQueuePanel}
-                  onPlay={handleQueuePlay}
-                  onReorder={reorderQueuedTrack}
-                  onRemove={removeQueuedTrack}
-                  onPlayRecent={handleQueuePlayRecent}
-                  recentPlayed={recentPlayed}
-                  favorites={favorites}
-                  onToggleFavorite={toggleFavorite}
-                  onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
-                  onNavigate={(to) => navigate(to)}
-                  onNotify={showToast}
-                  onResolvePlay={handleBotPlay}
-                  onResolveQueue={handleBotQueue}
-                  onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
-                  shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
-                  onToggleShuffle={toggleShuffle}
-                  repeat={repeat}
-                  onCycleRepeat={handleCycleRepeat}
-                />
-              )}
+          {!isMobileViewport && !isAuthScreen && [
+            ...effectiveDesktopStack.map((id, idx) => ({
+              id,
+              state: 'open' as const,
+              depth: effectiveDesktopStack.length - 1 - idx,
+              zIndex: 10 + idx * 10,
+            })),
+            ...closingDesktopPanels
+              .filter((item) => !effectiveDesktopStack.includes(item.id))
+              .map((item) => ({
+                id: item.id,
+                state: 'closing' as const,
+                depth: 0,
+                zIndex: item.zIndex,
+              })),
+          ].map((panel) => {
+            const isTop = panel.state === 'open' && panel.depth === 0;
+            return (
+              <div
+                key={panel.id}
+                className="desktop-panel-layer"
+                data-panel-id={panel.id}
+                data-sheet-state={panel.state}
+                data-entered={panel.state === 'closing' || enteredDesktopPanels[panel.id] ? 'true' : 'false'}
+                data-stack-depth={panel.depth}
+                style={{ zIndex: panel.zIndex }}
+                inert={!isTop ? true : undefined}
+                aria-hidden={!isTop ? true : undefined}
+              >
+                {panel.id === 'now-playing' && (
+                  <NowPlayingPanel
+                    track={activeTrack}
+                    sourceName={youtubeSelection?.queueName || activeTrack?.album || 'Đang phát'}
+                    liked={currentLiked}
+                    onToggleFavorite={favoriteCurrent}
+                    nextEntry={activeUpcoming[0] ?? null}
+                    onPlayNextEntry={handleQueuePlay}
+                    onOpenQueue={() => pushDesktopPanel('queue')}
+                    onOpenLyrics={() => pushDesktopPanel('lyrics')}
+                    onBack={canGoBackDesktopPanel ? popDesktopPanel : undefined}
+                    onClose={closeAllDesktopPanels}
+                  />
+                )}
 
-              {effectiveRightPanelMode === 'lyrics' && (
-                <section className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
-                  <header className="lyrics-rail-header">
-                    <div className="lyrics-rail-title-wrap">
-                      <h2 id="lyrics-rail-heading">Lời bài hát</h2>
-                      {activeTrack && (
-                        <p title={`${activeTrack.title}${activeTrack.artist ? ` • ${activeTrack.artist}` : ''}`}>
-                          {activeTrack.title}{activeTrack.artist ? ` • ${activeTrack.artist}` : ''}
-                        </p>
+                {panel.id === 'queue' && (
+                  <QueuePanel
+                    embedded
+                    isMobile={false}
+                    current={currentTrack}
+                    upcoming={activeUpcoming}
+                    playing={activePlaying}
+                    collectionName={youtubeSelection?.queueName}
+                    userId={user?.id ?? null}
+                    onRequireAuth={goToLogin}
+                    onBack={canGoBackDesktopPanel ? popDesktopPanel : undefined}
+                    onClose={closeAllDesktopPanels}
+                    onPlay={handleQueuePlay}
+                    onReorder={reorderQueuedTrack}
+                    onRemove={removeQueuedTrack}
+                    onPlayRecent={handleQueuePlayRecent}
+                    recentPlayed={recentPlayed}
+                    favorites={favorites}
+                    onToggleFavorite={toggleFavorite}
+                    onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
+                    onNavigate={(to) => navigate(to)}
+                    onNotify={showToast}
+                    onResolvePlay={handleBotPlay}
+                    onResolveQueue={handleBotQueue}
+                    onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                    shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+                    onToggleShuffle={toggleShuffle}
+                    repeat={repeat}
+                    onCycleRepeat={handleCycleRepeat}
+                  />
+                )}
+
+                {panel.id === 'lyrics' && (
+                  <section className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
+                    <header className="lyrics-rail-header">
+                      {canGoBackDesktopPanel && (
+                        <button
+                          type="button"
+                          className="rp-back-btn"
+                          aria-label="Quay lại bảng trước"
+                          title="Quay lại"
+                          onClick={popDesktopPanel}
+                        >
+                          <ArrowLeft size={16} aria-hidden="true" />
+                        </button>
                       )}
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-icon sp-queue-close-btn"
-                      onClick={closeRightPanel}
-                      aria-label="Đóng lời bài hát"
-                      title="Đóng (Esc)"
-                    >
-                      <X size={18} aria-hidden="true" />
-                    </button>
-                  </header>
-                  <SyncedLyricsView embedded track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
-                </section>
-              )}
+                      <div className="lyrics-rail-title-wrap">
+                        <h2 id="lyrics-rail-heading">Lời bài hát</h2>
+                        {activeTrack && (
+                          <p title={`${activeTrack.title}${activeTrack.artist ? ` • ${activeTrack.artist}` : ''}`}>
+                            {activeTrack.title}{activeTrack.artist ? ` • ${activeTrack.artist}` : ''}
+                          </p>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-icon sp-queue-close-btn"
+                        onClick={closeAllDesktopPanels}
+                        aria-label="Đóng lời bài hát"
+                        title="Đóng (Esc)"
+                      >
+                        <X size={18} aria-hidden="true" />
+                      </button>
+                    </header>
+                    <SyncedLyricsView embedded track={activeTrack} onSeek={activeSeek} />
+                  </section>
+                )}
 
-              {effectiveRightPanelMode === 'playlist-add' && (
-                <AddToPlaylistPanel
-                  userId={currentOwnerId}
-                  playlist={activeAddPlaylist}
-                  favorites={favorites}
-                  onClose={closeRightPanel}
-                  onNotify={showToast}
-                  onPlaylistUpdated={() => setSidebarPlaylists(readPersonalPlaylists(currentOwnerId))}
-                />
-              )}
-            </div>
-          )}
+                {panel.id === 'playlist-add' && (
+                  <AddToPlaylistPanel
+                    userId={currentOwnerId}
+                    playlist={activeAddPlaylist}
+                    favorites={favorites}
+                    onBack={canGoBackDesktopPanel ? popDesktopPanel : undefined}
+                    onClose={closeAllDesktopPanels}
+                    onNotify={showToast}
+                    onPlaylistUpdated={() => setSidebarPlaylists(readPersonalPlaylists(currentOwnerId))}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       </aside>
 
@@ -3512,7 +3909,11 @@ export default function App() {
               <p className="sidebar-pl-empty">Không tìm thấy mục phù hợp.</p>
             )}
 
-            {!user && showMobilePlaylistItems && !mobileLibQuery.trim() && (
+            {account.sessionLoading && !user && showMobilePlaylistItems && !mobileLibQuery.trim() && (
+              <SidebarLibrarySkeleton rows={3} />
+            )}
+
+            {!account.sessionLoading && !user && showMobilePlaylistItems && !mobileLibQuery.trim() && (
               <div className="sidebar-pl-guest-card mobile-lib-guest-card">
                 <strong>Tạo danh sách phát đầu tiên</strong>
                 <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
@@ -3638,10 +4039,13 @@ export default function App() {
                 onFavorite={favoriteCurrent}
                 currentTrack={activeTrack}
                 playing={activePlaying}
-                position={activePosition}
-                duration={activeDuration}
                 onSeek={activeSeek}
                 nextTrack={activeUpcoming[0]?.track ?? null}
+                onPlayNextTrack={
+                  activeUpcoming[0]
+                    ? () => handleQueuePlay(activeUpcoming[0].id)
+                    : (hasNext ? handleNext : undefined)
+                }
                 loading={youtubeSelection ? Boolean(youtubePlayback?.loading) : playerState.phase === 'loading'}
                 error={youtubeSelection ? (youtubePlayback?.error ?? null) : playerState.error}
                 onRetry={youtubeSelection ? () => youtubeControls.current?.toggle() : () => player.toggle()}
@@ -3652,6 +4056,19 @@ export default function App() {
                 sourceLabel={youtubeSelection?.queueName}
                 onOpenLyrics={() => pushMobileSheet('lyrics')}
                 onOpenQueue={() => pushMobileSheet('queue')}
+                userId={currentOwnerId}
+                playlists={sidebarPlaylists}
+                onRequireAuth={goToLogin}
+                onOpenPlaylists={(plId) => {
+                  closeAllMobileSheets();
+                  navigate(plId ? `/playlists?id=${encodeURIComponent(plId)}` : '/playlists');
+                }}
+                onOpenAlbum={(albumId) => {
+                  closeAllMobileSheets();
+                  navigate(`/album/${albumId}`);
+                }}
+                onNotify={showToast}
+                onPlaylistChanged={() => setSidebarPlaylists(readPersonalPlaylists(currentOwnerId))}
               />
             )}
 
@@ -3722,7 +4139,7 @@ export default function App() {
                     </button>
                   </div>
                 </header>
-                <SyncedLyricsView embedded track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
+                <SyncedLyricsView embedded track={activeTrack} onSeek={activeSeek} />
               </section>
             )}
 

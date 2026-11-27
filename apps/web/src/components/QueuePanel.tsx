@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronRight,
   Disc3,
@@ -46,6 +47,7 @@ import {
   type UserPlaylist,
 } from '../player/personalPlaylists';
 import { PlaylistCoverArtwork } from './PlaylistArtwork';
+import { EqualizerBars } from './EqualizerBars';
 
 export type QueueEntry = {
   id: string;
@@ -309,6 +311,7 @@ export interface QueuePanelProps {
   repeat?: RepeatMode;
   onCycleRepeat?: () => void;
   onOpenLyrics?: () => void;
+  onBack?: () => void;
   isMobile?: boolean;
   embedded?: boolean;
 }
@@ -338,6 +341,7 @@ export const QueuePanel = memo(function QueuePanel({
   repeat = 'off',
   onCycleRepeat,
   onOpenLyrics,
+  onBack,
   isMobile: isMobileProp,
   embedded = false,
 }: QueuePanelProps) {
@@ -1032,7 +1036,7 @@ export const QueuePanel = memo(function QueuePanel({
           <TrackThumb key={current.id} track={current} />
           <TrackInfo track={current} active />
           <div className="sp-row-tail">
-            {playing && <span className="sp-playing-waves" aria-hidden="true"><span /><span /><span /></span>}
+            <EqualizerBars playing={playing} className="sp-playing-waves" />
             {onTogglePlayback && (
               <button
                 type="button"
@@ -1067,6 +1071,20 @@ export const QueuePanel = memo(function QueuePanel({
     <div className="sp-queue-root">
       <nav className="sp-queue-nav" aria-label="Chế độ xem hàng đợi">
         <div className="sp-queue-nav-top">
+          {onBack && (
+            <button
+              type="button"
+              className="rp-back-btn"
+              aria-label="Quay lại bảng trước"
+              title="Quay lại"
+              onClick={() => {
+                closeMenu(false);
+                onBack();
+              }}
+            >
+              <ArrowLeft size={16} aria-hidden="true" />
+            </button>
+          )}
           <div className="sp-queue-mobile-head">
             <h2 className="sp-queue-mobile-title">{activeTab === 'queue' ? 'Hàng đợi' : 'Gần đây'}</h2>
             <p className="sp-queue-mobile-sub">{mobileSourceSubtitle}</p>
@@ -1411,7 +1429,7 @@ export const QueuePanel = memo(function QueuePanel({
             closeMenu(true);
             return;
           }
-          onClose();
+          (onBack ?? onClose)();
         }
       }}
     >

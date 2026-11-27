@@ -239,13 +239,13 @@ export function UnifiedSearchResultsBody({
       ) : (
         <>
           {isSearchingOnline && results.length === 0 && (
-            <div className="cp-list" role="status" aria-label="Đang tìm kiếm nhạc trực tuyến">
+            <div className="cp-list" role="status" aria-busy="true" aria-label="Đang tìm kiếm nhạc trực tuyến">
               {[0, 1, 2, 3].map((slot) => (
                 <div key={slot} className="cmd-palette-skeleton-row" aria-hidden="true">
-                  <span className="cp-sk-thumb" />
+                  <span className="cp-sk-thumb sw-skeleton" />
                   <span className="cp-sk-lines">
-                    <span className="cp-sk-line" />
-                    <span className="cp-sk-line is-short" />
+                    <span className="cp-sk-line sw-skeleton" />
+                    <span className="cp-sk-line is-short sw-skeleton" />
                   </span>
                 </div>
               ))}
@@ -323,13 +323,13 @@ export function UnifiedSearchResultsBody({
               })}
 
               {isSearchingOnline && (
-                <div className="cp-list" role="status" aria-label="Đang tìm thêm kết quả trực tuyến">
+                <div className="cp-list" role="status" aria-busy="true" aria-label="Đang tìm thêm kết quả trực tuyến">
                   {[0, 1].map((slot) => (
                     <div key={slot} className="cmd-palette-skeleton-row" aria-hidden="true">
-                      <span className="cp-sk-thumb" />
+                      <span className="cp-sk-thumb sw-skeleton" />
                       <span className="cp-sk-lines">
-                        <span className="cp-sk-line" />
-                        <span className="cp-sk-line is-short" />
+                        <span className="cp-sk-line sw-skeleton" />
+                        <span className="cp-sk-line is-short sw-skeleton" />
                       </span>
                     </div>
                   ))}
