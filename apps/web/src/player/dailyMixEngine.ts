@@ -11,7 +11,37 @@ import {
   KPOP_HITS_SHELF,
   POP_DANCE_ENERGY_SHELF
 } from '../data/curatedTracks';
+import { CURATED_ALBUMS } from '../data/curatedAlbums';
 import { youtubeTrackSelection, youtubeWatchUrl } from './trackSources';
+
+const YOUTUBE_ID_TO_ALBUM_COVER = (() => {
+  const map = new Map<string, string>();
+  for (const album of CURATED_ALBUMS) {
+    if (!album.cover_url || album.cover_url.includes('i.ytimg.com')) continue;
+    for (const trk of album.tracks) {
+      if (trk.provider === 'youtube' && trk.provider_track_id && !map.has(trk.provider_track_id)) {
+        map.set(trk.provider_track_id, album.cover_url);
+      }
+    }
+  }
+  return map;
+})();
+
+function resolveMixCoverImage(tracks: Track[]): string | undefined {
+  const first = tracks[0];
+  if (first) {
+    const firstYtId = first.youtube_id ?? youtubeTrackSelection(first)?.id;
+    const firstAlbumCover = firstYtId ? YOUTUBE_ID_TO_ALBUM_COVER.get(firstYtId) : undefined;
+    if (firstAlbumCover) return firstAlbumCover;
+    if (first.artwork_url && !first.artwork_url.includes('i.ytimg.com')) return first.artwork_url;
+  }
+  for (const track of tracks) {
+    const ytId = track.youtube_id ?? youtubeTrackSelection(track)?.id;
+    const albumCover = ytId ? YOUTUBE_ID_TO_ALBUM_COVER.get(ytId) : undefined;
+    if (albumCover) return albumCover;
+  }
+  return tracks.find((track) => track.artwork_url)?.artwork_url ?? undefined;
+}
 
 export interface DailyMix {
   id: string;
@@ -89,8 +119,8 @@ const mixThemes = [
     title: 'Daily Mix 1',
     subtitle: 'V-Pop nhẹ nhàng & sâu lắng',
     recommendationReason: 'Những bản ballad êm dịu từ Hoàng Dũng, Phùng Khánh Linh, Vũ',
-    gradient: 'linear-gradient(135deg, #e11d48 0%, #be123c 50%, #4c0519 100%)',
-    accentColor: '#f43f5e',
+    gradient: 'linear-gradient(135deg, #0284c7 0%, #0369a1 52%, #082f49 100%)',
+    accentColor: '#38bdf8',
     mood: 'vpop',
     pool: [...SPOTIFY_VPOP_HITS.tracks, ...PHUNG_KHANH_LINH_SHELF.tracks],
   },
@@ -100,8 +130,8 @@ const mixThemes = [
     title: 'Daily Mix 2',
     subtitle: 'V-Pop & nhịp điệu Gen Z',
     recommendationReason: 'Giai điệu bắt tai và năng lượng từ Sơn Tùng M-TP, Wren Evans, MONO',
-    gradient: 'linear-gradient(135deg, #0284c7 0%, #0369a1 50%, #082f49 100%)',
-    accentColor: '#38bdf8',
+    gradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 52%, #2e1065 100%)',
+    accentColor: '#a78bfa',
     mood: 'genz',
     pool: [...VPOP_HOT_TREND_SHELF.tracks],
   },
@@ -111,8 +141,8 @@ const mixThemes = [
     title: 'Daily Mix 3',
     subtitle: 'Pop quốc tế & Top Hits',
     recommendationReason: 'Bảng xếp hạng US-UK sôi động từ The Weeknd, Bruno Mars, Lady Gaga',
-    gradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 50%, #2e1065 100%)',
-    accentColor: '#a78bfa',
+    gradient: 'linear-gradient(135deg, #059669 0%, #047857 52%, #022c22 100%)',
+    accentColor: '#34d399',
     mood: 'international',
     pool: [...GLOBAL_HOT_TREND_SHELF.tracks, ...THE_WEEKND_SHELF.tracks, ...DOJA_CAT_SHELF.tracks, ...POP_DANCE_ENERGY_SHELF.tracks],
   },
@@ -122,8 +152,8 @@ const mixThemes = [
     title: 'Daily Mix 4',
     subtitle: 'K-Pop & Asian Wave',
     recommendationReason: 'Giai điệu K-Pop hiện đại kết hợp Indie Việt mộc mạc từ BLACKPINK, Chillies, Vũ',
-    gradient: 'linear-gradient(135deg, #059669 0%, #047857 50%, #022c22 100%)',
-    accentColor: '#34d399',
+    gradient: 'linear-gradient(135deg, #e11d48 0%, #be123c 52%, #4c0519 100%)',
+    accentColor: '#fb7185',
     mood: 'asian',
     pool: [...KPOP_HITS_SHELF.tracks, ...INDIE_VIET_SHELF.tracks],
   },
@@ -187,7 +217,7 @@ export function generateDailyMixes(
       id: theme.id,
       title: theme.title,
       mixNumber,
-      coverImage: tracks.find((track) => track.artwork_url)?.artwork_url ?? undefined,
+      coverImage: resolveMixCoverImage(tracks),
       tracks,
       date: dateStr,
     };

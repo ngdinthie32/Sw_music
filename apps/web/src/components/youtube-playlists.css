@@ -666,14 +666,14 @@
   .pl-mobile-switcher select {
     flex: 1;
     min-width: 0;
-    height: 40px;
+    height: 44px;
     padding: 0 12px;
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
   }
 
   .pl-mobile-new-btn {
-    min-height: 40px;
+    min-height: 44px;
     padding: 0 14px;
     flex: none;
   }
@@ -687,8 +687,8 @@
   }
 
   .pl-hero-cover {
-    width: 168px;
-    height: 168px;
+    width: 184px;
+    height: 184px;
   }
 
   .pl-hero-title {
@@ -718,22 +718,48 @@
     width: 100%;
   }
 
+  .pl-track-filter input {
+    font-size: 16px;
+    height: 42px;
+  }
+
   .pl-toolbar-controls {
     width: 100%;
     justify-content: space-between;
   }
 
-  :is(.pl-tracks-header, .pl-track-row).is-compact {
-    grid-template-columns: 32px minmax(0, 1fr) 52px 36px;
-    gap: 6px;
+  .pl-tracks-header:not(.is-compact) .pl-track-index,
+  .pl-track-row:not(.is-compact) .pl-track-index {
+    display: none;
   }
 
+  .pl-track-row {
+    padding-inline: 4px;
+    gap: 8px;
+  }
+
+  .pl-track-thumb {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pl-track-duration {
+    min-width: 0;
+  }
+
+  :is(.pl-tracks-header, .pl-track-row).is-compact {
+    grid-template-columns: minmax(0, 1fr) 48px 44px;
+    gap: 8px;
+  }
+
+  .pl-tracks-header.is-compact .pl-track-index,
+  .pl-track-row.is-compact .pl-track-index,
   .pl-header-artist {
     display: none;
   }
 
   .pl-track-row.is-compact .pl-track-main {
-    grid-column: 2;
+    grid-column: 1;
   }
 
   .pl-track-info.is-compact {
@@ -742,27 +768,37 @@
   }
 
   :is(.pl-tracks-header, .pl-track-row).is-compact .pl-track-duration {
-    grid-column: 3;
+    grid-column: 2;
   }
 
   :is(.pl-tracks-header, .pl-track-row).is-compact :is(.pl-header-more, .pl-row-more-btn) {
-    grid-column: 4;
+    grid-column: 3;
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 600px) {
+  .pl-edit-card {
+    width: calc(100vw - 24px);
+    padding: 18px;
+  }
+
   .pl-edit-body {
     grid-template-columns: 1fr;
   }
 
   .pl-edit-artwork {
-    width: 128px;
-    height: 128px;
+    width: 140px;
+    height: 140px;
     margin-inline: auto;
   }
 
   .pl-edit-fields {
     min-height: 0;
+  }
+
+  .pl-edit-input,
+  .pl-edit-textarea {
+    font-size: 16px;
   }
 
   .pl-edit-textarea {

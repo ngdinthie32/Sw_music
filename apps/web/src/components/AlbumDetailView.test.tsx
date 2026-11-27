@@ -248,6 +248,15 @@ describe('AlbumDetailView', () => {
         expectedFourth: 'toxic till the end',
         expectedSeventh: 'gameboy',
       },
+      {
+        id: 'album_giua_mot_van_nguoi',
+        title: 'Giữa Một Vạn Người (Mở Rộng)',
+        artist: 'Phùng Khánh Linh',
+        expectedCount: 17,
+        expectedFirst: 'GRIEF IS THE PRICE YOU PAY FOR LOVE',
+        expectedFourth: 'ANH LÀ THẰNG TỒI',
+        expectedSeventh: 'ƯỚC ANH TAN NÁT CON TIM',
+      },
     ];
 
     for (const c of cases) {

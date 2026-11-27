@@ -37,10 +37,10 @@ This project is indexed by GitNexus as **Sw_music**.
 ## Design System & UI Skills
 
 - Read [`DESIGN.md`](DESIGN.md) as the visual design specification before creating or modifying UI, CSS, tokens, or motion. Validate edits with `npx -y -p @google/design.md designmd lint DESIGN.md`.
-- Available UI, animation, and critique skills in `.agents/skills/`:
-  - **Product guardrails:** `sw-music-project`
-  - **Design & critique (`pbakaus/impeccable`):** `impeccable` (24 commands including `critique`, `audit`, `polish`, `harden`, `document`, and detector CLI)
-  - **Motion & UI craft (`emilkowalski/skills`):** `emil-design-eng`, `animate`, `choreograph`, `review-animations`, `improve-animations`, `animation-performance`, `gestures`, `break-ui`, `mobile-native`, `learn-taste`, and related skills
+- Available project, UI, and motion skills in `.agents/skills/` (6 installed):
+  - **Product & catalog guardrails:** `sw-music-project`
+  - **Design critique & polish (`pbakaus/impeccable`):** `impeccable` (`critique`, `audit`, `polish`, `harden`, `document`, and detector CLI)
+  - **Motion & UI craft (`emilkowalski/skills`):** `emil-design-eng`, `animation-performance`, `review-animations`
   - **Design system spec (`google-labs-code/design.md`):** `design-md`
 
 

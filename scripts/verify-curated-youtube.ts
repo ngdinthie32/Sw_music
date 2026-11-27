@@ -9,6 +9,21 @@ export interface VideoCheckItem {
   resolvedId: string;
   declaredTitle: string;
   declaredArtist: string;
+  declaredDurationMs?: number;
+}
+
+export type VerificationCategory =
+  | 'matched'
+  | 'mismatch_artist'
+  | 'mismatch_title'
+  | 'dead'
+  | 'embed_disabled'
+  | 'error';
+
+export interface VideoMetadataCheckResult {
+  match: boolean;
+  category?: 'mismatch_artist' | 'mismatch_title';
+  reason: string;
 }
 
 export function normalizeText(text: string): string {
@@ -18,7 +33,7 @@ export function normalizeText(text: string): string {
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
     .toLowerCase()
-    .replace(/['’`]/g, '')
+    .replace(/['’`"“”]/g, '')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -34,7 +49,7 @@ function stripNoiseSuffixes(title: string): string {
 
 const STOPWORDS = new Set([
   'official', 'music', 'video', 'audio', 'lyric', 'lyrics', 'mv', 'visualizer',
-  'ft', 'feat', 'featuring', 'x', 'the', 'a', 'an', 'and', 'of', 'in', 'to', 'Topic'
+  'ft', 'feat', 'featuring', 'x', 'the', 'a', 'an', 'and', 'of', 'in', 'to', 'topic'
 ]);
 
 function significantTokens(str: string): string[] {
@@ -45,65 +60,176 @@ function significantTokens(str: string): string[] {
 }
 
 function primaryArtistVariants(artist: string): string[] {
-  const parts = artist.split(/\s*(?:ft\.?|feat\.?|x|&|,)\s*/i).map((p) => normalizeText(p)).filter(Boolean);
-  return parts;
+  return artist
+    .split(/\s*(?:ft\.?|feat\.?|x|&|,)\s*/i)
+    .map((p) => normalizeText(p))
+    .filter(Boolean);
 }
 
-// Known official labels / movie / channel aliases or exact matches where channel != artist name
+// Known official labels, showcase channels, and artist aliases accepted as authoritative channels
 const ARTIST_ALIASES: Record<string, string[]> = {
-  'son tung m tp': ['son tung', 'mtp', 'm tp'],
-  'vũ.': ['vu', 'thai vu', 'vuofficial'],
-  'vu': ['vu', 'thai vu'],
+  'son tung m tp': ['son tung m tp', 'son tung mtp', 'son tung', 'mtp', 'm tp', 'm tp entertainment', 'mtp entertainment'],
+  'vũ.': ['vu', 'vu official', 'thai vu', 'vuofficial'],
+  'vu': ['vu', 'vu official', 'thai vu'],
   'tlinh': ['tlinh'],
-  'rpt mck': ['mck', 'nghin', 'rpt mck'],
+  'rpt mck': ['mck', 'nger', 'rpt mck'],
   'hieuthuhai': ['hieuthuhai', 'gerdnang'],
-  'grey d': ['grey d', 'st319'],
-  'erik': ['erik', 'st319', 'st 319'],
-  'duc phuc': ['duc phuc'],
-  'hoang dung': ['hoang dung'],
-  'phung khanh linh': ['phung khanh linh', 'times records', 'hang dia thoi dai', 'tizh'],
-  'phan manh quynh': ['phan manh quynh', 'mat biec', 'galaxy', 'gala'],
-  'soobin hoang son': ['soobin', 'spaceboiz', 'spacespeakers', '1989s'],
+  'grey d': ['grey d', 'st319', 'st 319', 'st 319 entertainment'],
+  'erik': ['erik', 'erik official', 'st319', 'st 319', 'st 319 entertainment'],
+  'duc phuc': ['duc phuc', 'duc phuc official'],
+  'hoang dung': ['hoang dung', 'hoang dung official'],
+  'phung khanh linh': ['phung khanh linh', 'phung khanh linh official', 'times records', 'hang dia thoi dai', 'tizh', 'black swan label'],
+  'truc nhan': ['truc nhan', 'truc nhan official', 'trucnhanchannel', 'kim entertainment', 'umusic vietnam'],
+  'phan manh quynh': ['phan manh quynh', 'phan manh quynh official', 'mat biec', 'galaxy', 'gala'],
+  'soobin hoang son': ['soobin', 'soobin official', 'spaceboiz', 'spacespeakers', '1989s'],
   'chillies': ['chillies', 'warner music vietnam'],
-  'da lab': ['da lab'],
-  'den': ['den', 'den vau'],
+  'da lab': ['da lab', 'da lab official', 'dalabvevo'],
+  'den': ['den', 'den vau', 'den vau official'],
   'thinh suy': ['thinh suy'],
-  'jung kook': ['jungkook', 'jung kook', 'bangtantv', 'hybe'],
-  'bts': ['bts', 'bangtantv', 'hybe', 'bighit'],
-  'blackpink': ['blackpink', 'yg'],
-  'newjeans': ['newjeans', 'hybe', 'ador'],
-  'rose': ['rose', 'roses_are_rosie', 'rosie'],
-  'le sserafim': ['le sserafim', 'hybe'],
+  'jung kook': ['jungkook', 'jung kook', 'bangtantv', 'hybe', 'hybe labels', 'bighit'],
+  'bts': ['bts', 'bangtantv', 'hybe', 'hybe labels', 'bighit'],
+  'blackpink': ['blackpink', 'yg', 'yg entertainment'],
+  'newjeans': ['newjeans', 'newjeansvevo', 'hybe', 'hybe labels', 'ador'],
+  'rose': ['rose', 'roses_are_rosie', 'rosie', 'the black label'],
+  'le sserafim': ['le sserafim', 'hybe', 'hybe labels', 'source music'],
   'aespa': ['aespa', 'smtown'],
   'iu': ['iu', 'dlwlrma', '1thek', 'edam'],
-  'lady gaga': ['lady gaga'],
-  'the weeknd': ['the weeknd', 'theweeknd'],
-  'taylor swift': ['taylor swift', 'taylorswift'],
-  'sabrina carpenter': ['sabrina carpenter', 'sabrinacarpenter'],
-  'billie eilish': ['billie eilish', 'billieeilish'],
-  'doja cat': ['doja cat', 'dojacat'],
+  'lady gaga': ['lady gaga', 'ladygagavevo'],
+  'the weeknd': ['the weeknd', 'theweeknd', 'theweekndvevo'],
+  'taylor swift': ['taylor swift', 'taylorswift', 'taylorswiftvevo'],
+  'sabrina carpenter': ['sabrina carpenter', 'sabrinacarpenter', 'sabrinacarpentervevo'],
+  'billie eilish': ['billie eilish', 'billieeilish', 'billieeilishvevo'],
+  'doja cat': ['doja cat', 'dojacat', 'dojacatvevo'],
   'dua lipa': ['dua lipa', 'dualipa'],
   'bruno mars': ['bruno mars', 'brunomars'],
   'charlie puth': ['charlie puth', 'charlieputh'],
-  'the chainsmokers': ['chainsmokers', 'the chainsmokers'],
+  'the chainsmokers': ['chainsmokers', 'the chainsmokers', 'chainsmokersvevo'],
   'alan walker': ['alan walker', 'alanwalker'],
-  'avicii': ['avicii'],
-  'calvin harris': ['calvin harris', 'calvinharris'],
+  'avicii': ['avicii', 'aviciiofficialvevo'],
+  'calvin harris': ['calvin harris', 'calvinharris', 'calvinharrisvevo'],
   'ed sheeran': ['ed sheeran', 'edsheeran'],
   'madihu': ['madihu'],
-  'mono': ['mono', 'mmusic'],
-  'jaykii': ['jaykii'],
-  'lyly': ['lyly'],
-  'vu cat tuong': ['vu cat tuong'],
+  'mono': ['mono', 'mono official', 'mmusic'],
+  'jaykii': ['jaykii', 'jaykii official'],
+  'lyly': ['lyly', 'lyly official'],
+  'vu cat tuong': ['vu cat tuong', 'vu cat tuong official'],
   'hoang ton': ['hoang ton'],
+  'min': ['min', 'min official'],
+  'wren evans': ['wren evans', 'wren evans official', 'itsnk'],
+  'rhymastic': ['rhymastic', 'spacespeakers'],
+  'thanh luke': ['thanh luke'],
+  'hong dao': ['hong dao'],
+};
+
+const SHORT_AMBIGUOUS_ARTISTS = new Set(['mono', 'vu', 'iu', 'den', 'rose', 'min']);
+
+const KNOWN_COLLAB_SHOWCASE_CHANNELS = new Set([
+  'musique de salon',
+  'may saigon official',
+  'genfest',
+  '1thek',
+  '1thek 원더케이',
+  'smtown',
+  'hybe labels',
+  'st 319 entertainment',
+  'bangtantv',
+]);
+
+// Known metadata for legacy redirect targets in OFFICIAL_YOUTUBE_ID_MAP
+const LEGACY_MAP_METADATA: Record<string, { title: string; artist: string }> = {
+  'FM7Z-Xq8Drc': { title: 'Something Just Like This', artist: 'The Chainsmokers & Coldplay' },
+  '8BAdhoeabUM': { title: 'Em Không Sai Chúng Ta Sai', artist: 'ERIK' },
+  'UbhxtQybTFo': { title: 'Nhạt', artist: 'Phan Mạnh Quỳnh' },
+  'A6_qaXmFzT8': { title: 'Vệ Tinh', artist: 'HIEUTHUHAI' },
+  'HVxVVfPRlf0': { title: 'cô gái nhân ái', artist: 'Phùng Khánh Linh' },
+  'Vqj3uN9rEUs': { title: 'Người Bình Thường', artist: 'Vũ Cát Tường' },
+  's1X3u7-6ZzA': { title: 'Yêu Em Rất Nhiều', artist: 'Hoàng Tôn' },
+  'F6vF8lVd0_0': { title: 'căn gác mùa hè', artist: 'Phùng Khánh Linh' },
+  'Y8h7Q-jZ5zU': { title: 'Die With A Smile', artist: 'Lady Gaga & Bruno Mars' },
+  'x3bfa3DZ8JM': { title: 'Từng Quen', artist: 'Wren Evans' },
+  'YT1PnluF_qQ': { title: 'Yếu Đuối', artist: 'Hoàng Dũng' },
+  'rSqOhVonfiY': { title: 'Yếu Đuối', artist: 'Hoàng Dũng' },
+  'd44UTUSTYKU': { title: 'Tháng Năm', artist: 'Soobin Hoàng Sơn' },
+  'hMwJggT9WSY': { title: 'Nếu Lúc Đó', artist: 'tlinh ft. 2pillz' },
+  'cgCA-jP5QSY': { title: 'Chìm Sâu', artist: 'RPT MCK ft. Trung Trần' },
+  'gyBVKtowcXA': { title: 'Có Em', artist: 'Madihu ft. Low G' },
+  'e7kL01wE4oI': { title: 'Bao Nhiêu', artist: 'Chillies' },
+  '__kGJZ-kPno': { title: 'Hơn Cả Yêu', artist: 'Đức Phúc' },
+  'B3kL09wE8iU': { title: 'Ném Câu Yêu Vào Không Trung', artist: 'Hoàng Dũng' },
+  '3xM1kL0C3xY': { title: 'Cơn Mưa Ngang Qua', artist: 'Sơn Tùng M-TP' },
+  '8WVtg-89uc8': { title: 'Cơn Mưa Ngang Qua', artist: 'Sơn Tùng M-TP' },
+  'NmWpWPPnSJM': { title: 'L.I.E', artist: 'MONO' },
+  'e6kL01wE3oI': { title: 'Future Nostalgia', artist: 'Dua Lipa' },
+  'b8kL01wE3oU': { title: 'tỉnh thức sau giấc ngủ đông', artist: 'GREY D' },
+  'h8kL01wE9jU': { title: 'Chúng Ta Của Tương Lai', artist: 'Sơn Tùng M-TP' },
+  'lldGddG7H8I': { title: 'Chúng Ta Của Tương Lai', artist: 'Sơn Tùng M-TP' },
 };
 
 const COVER_JUNK_REGEX = /\b(cover|karaoke|beat\s*chu[aâ]n|instrumental\s*cover|guitar\s*cover|piano\s*cover|speed\s*up|sped\s*up|slowed|reverb|nightcore|remix\s*\d+|1\s*hour|tuy[eể]n\s*t[aậ]p|li[eê]n\s*kh[uú]c|mashup|choreography|dance\s*by|dance\s*cover|lofi\s*ver|8[-\s]?bit|emulation|arcade)\b/i;
 
-function containsWholePhrase(haystack: string, phrase: string): boolean {
+const DURATION_WARNING_THRESHOLD_SEC = 35;
+
+export function containsWholePhrase(haystack: string, phrase: string): boolean {
   if (!phrase) return false;
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`).test(haystack);
+}
+
+function isArtistAliasMatch(
+  alias: string,
+  normActualTitle: string,
+  normActualAuthor: string
+): boolean {
+  const actualCombined = `${normActualTitle} ${normActualAuthor}`.trim();
+  const compactAuthor = normActualAuthor.replace(/\s+/g, '');
+  const compactAlias = alias.replace(/\s+/g, '');
+
+  // Explicit false-positive guards for overloaded names
+  if (alias === 'rose' && (normActualAuthor.includes('rose noir') || normActualAuthor.includes('jennie'))) {
+    return false;
+  }
+  if (
+    alias === 'mono' &&
+    (actualCombined.includes('planet mono') ||
+      actualCombined.includes('monochrome') ||
+      actualCombined.includes('mono audio') ||
+      normActualAuthor.includes('suite 610') ||
+      actualCombined.includes('loulou'))
+  ) {
+    return false;
+  }
+
+  // 1. Direct match in channel author_name (artist channel, - Topic, VEVO, label alias)
+  if (
+    containsWholePhrase(normActualAuthor, alias) ||
+    (compactAlias.length >= 4 && compactAuthor.includes(compactAlias))
+  ) {
+    return true;
+  }
+
+  // 2. Match in video title (e.g. "Artist - Title" or showcase channel)
+  const titleHasAlias =
+    containsWholePhrase(normActualTitle, alias) ||
+    (compactAlias.length >= 5 && normActualTitle.replace(/\s+/g, '').includes(compactAlias));
+
+  if (!titleHasAlias) return false;
+
+  // For short/ambiguous artist names (mono, vu, iu, den, rose, min), require either
+  // a known showcase/label channel OR explicit "artist - title" / "ft. artist" framing
+  if (SHORT_AMBIGUOUS_ARTISTS.has(alias)) {
+    const isKnownShowcase = [...KNOWN_COLLAB_SHOWCASE_CHANNELS].some((ch) =>
+      normActualAuthor.includes(ch)
+    );
+    if (isKnownShowcase) return true;
+    // Allow if the channel name itself isn't an unrelated artist (at least shares a token or title explicitly prefixes/features)
+    return (
+      new RegExp(`(?:^|\\s)(?:${alias}|feat\\s+${alias}|ft\\s+${alias}|trinh bay\\s+${alias})(?:$|\\s)`).test(
+        normActualTitle
+      ) && !/\b(?:cover|remix|karaoke)\b/.test(normActualTitle)
+    );
+  }
+
+  return true;
 }
 
 export function matchesDeclaredMetadata(
@@ -111,13 +237,16 @@ export function matchesDeclaredMetadata(
   declaredArtist: string,
   actualTitle: string,
   actualAuthor: string
-): { match: boolean; reason: string } {
-  const actualCombined = normalizeText(`${actualTitle} ${actualAuthor}`);
+): VideoMetadataCheckResult {
   const normActualTitle = normalizeText(actualTitle);
   const normActualAuthor = normalizeText(actualAuthor);
 
   if (COVER_JUNK_REGEX.test(actualTitle) && !COVER_JUNK_REGEX.test(declaredTitle)) {
-    return { match: false, reason: `cover/junk detected in actual title "${actualTitle}"` };
+    return {
+      match: false,
+      category: 'mismatch_title',
+      reason: `cover/junk detected in actual title "${actualTitle}"`
+    };
   }
 
   // Extract main title and alternative parenthetical parts (e.g. "căn gác mùa hè (sweet summer)")
@@ -136,42 +265,47 @@ export function matchesDeclaredMetadata(
 
   let titleMatched = false;
   for (const candidate of titleCandidates) {
-    if (normActualTitle.includes(candidate)) {
+    // Use whole-phrase matching so short titles like "L.I.E", "Style", "24H", "Intro", "Buông", "Naked"
+    // cannot accidentally match substrings inside unrelated words (e.g. "believe", "lifestyle", "introvert")
+    if (containsWholePhrase(normActualTitle, candidate)) {
       titleMatched = true;
       break;
     }
     const tokens = significantTokens(candidate);
     if (tokens.length > 0) {
-      const matchedCount = tokens.filter((tok) => normActualTitle.includes(tok)).length;
-      if (matchedCount / tokens.length >= 0.75 || (tokens.length <= 2 && matchedCount === tokens.length)) {
+      const matchedCount = tokens.filter((tok) => containsWholePhrase(normActualTitle, tok)).length;
+      if (
+        (tokens.length > 2 && matchedCount / tokens.length >= 0.75) ||
+        (tokens.length <= 2 && matchedCount === tokens.length)
+      ) {
         titleMatched = true;
         break;
       }
     }
   }
 
-  // Edge case for album titles with exact single-word symbols like "ΔĐĐ", "3D", "24H"
   if (!titleMatched) {
     const normDeclFull = normalizeText(declaredTitle);
-    if (normDeclFull && normActualTitle.includes(normDeclFull)) {
+    if (normDeclFull && containsWholePhrase(normActualTitle, normDeclFull)) {
       titleMatched = true;
     }
   }
 
   if (!titleMatched) {
-    return { match: false, reason: `title mismatch: expected "${declaredTitle}", got "${actualTitle}"` };
+    return {
+      match: false,
+      category: 'mismatch_title',
+      reason: `title mismatch: expected "${declaredTitle}", got "${actualTitle}" (author="${actualAuthor}")`
+    };
   }
 
-  // Check artist match in either actualAuthor or actualTitle using whole-word phrase matching
-  // Also guard against false author matches like "Rose Noir", "Jennie", "Planet Mono", "Loulou*di"
+  // Strict artist/channel match: primary artist or featured artist must appear in author_name or title
   const artists = primaryArtistVariants(declaredArtist);
-  let artistMatched = artists.length === 0;
+  let artistMatched = false;
   for (const art of artists) {
     const aliases = ARTIST_ALIASES[art] ?? [art];
     for (const alias of aliases) {
-      if (alias === 'rose' && (normActualAuthor.includes('rose noir') || normActualAuthor.includes('jennie'))) continue;
-      if (alias === 'mono' && (actualCombined.includes('planet mono') || normActualAuthor.includes('suite 610') || actualCombined.includes('loulou'))) continue;
-      if (containsWholePhrase(actualCombined, alias) || (alias.length >= 5 && actualCombined.replace(/\s+/g, '').includes(alias.replace(/\s+/g, '')))) {
+      if (isArtistAliasMatch(alias, normActualTitle, normActualAuthor)) {
         artistMatched = true;
         break;
       }
@@ -180,14 +314,28 @@ export function matchesDeclaredMetadata(
   }
 
   if (!artistMatched) {
-    return { match: false, reason: `artist mismatch: expected "${declaredArtist}", got title="${actualTitle}" author="${actualAuthor}"` };
+    return {
+      match: false,
+      category: 'mismatch_artist',
+      reason: `artist mismatch: expected "${declaredArtist}", got title="${actualTitle}" author="${actualAuthor}"`
+    };
   }
 
   return { match: true, reason: 'ok' };
 }
 
-async function checkVideo(item: VideoCheckItem) {
-  const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${item.resolvedId}&format=json`;
+interface RawYouTubeFetch {
+  ok: boolean;
+  category?: 'dead' | 'embed_disabled' | 'error';
+  status: number;
+  actualTitle: string;
+  actualAuthor: string;
+  actualDurationSec: number | null;
+  error?: string;
+}
+
+async function fetchYouTubeVideoFacts(videoId: string): Promise<RawYouTubeFetch> {
+  const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`;
   try {
     const res = await fetch(oembedUrl, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
@@ -195,77 +343,161 @@ async function checkVideo(item: VideoCheckItem) {
     });
     if (!res.ok) {
       return {
-        item,
         ok: false,
         category: res.status === 401 || res.status === 403 ? 'embed_disabled' : 'dead',
         status: res.status,
+        actualTitle: '',
+        actualAuthor: '',
+        actualDurationSec: null,
         error: `oEmbed HTTP ${res.status}`
       };
     }
-    const data = await res.json() as { title?: string; author_name?: string };
+    const data = (await res.json()) as { title?: string; author_name?: string };
     const actualTitle = data.title ?? '';
     const actualAuthor = data.author_name ?? '';
 
-    // Secondary check on watch page for explicit playableInEmbed === false
-    let playableInEmbed = true;
+    let actualDurationSec: number | null = null;
     try {
-      const watchRes = await fetch(`https://www.youtube.com/watch?v=${item.resolvedId}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Accept-Language': 'en-US,en;q=0.9' },
+      const playerRes = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20240101.00.00' } },
+          videoId
+        }),
         signal: AbortSignal.timeout(7000)
       });
-      if (watchRes.ok) {
-        const html = await watchRes.text();
-        if (/"playableInEmbed"\s*:\s*false/.test(html) || /"status"\s*:\s*"UNPLAYABLE"/.test(html) || /"status"\s*:\s*"ERROR"/.test(html)) {
-          playableInEmbed = false;
+      if (playerRes.ok) {
+        const playerJson = (await playerRes.json()) as {
+          playabilityStatus?: { playableInEmbed?: boolean; status?: string };
+          videoDetails?: { lengthSeconds?: string };
+        };
+        if (playerJson.videoDetails?.lengthSeconds) {
+          const parsed = Number(playerJson.videoDetails.lengthSeconds);
+          if (Number.isFinite(parsed) && parsed > 0) actualDurationSec = parsed;
+        }
+        if (
+          playerJson.playabilityStatus?.playableInEmbed === false ||
+          playerJson.playabilityStatus?.status === 'ERROR'
+        ) {
+          return {
+            ok: false,
+            category: 'embed_disabled',
+            status: 150,
+            actualTitle,
+            actualAuthor,
+            actualDurationSec,
+            error: 'Player API indicates playableInEmbed=false or ERROR (101/150)'
+          };
         }
       }
     } catch {
-      // ignore timeout on watch page check, rely on oembed
+      // Fallback gracefully if player API times out
     }
 
-    if (!playableInEmbed) {
-      return {
-        item,
-        ok: false,
-        category: 'embed_disabled' as const,
-        status: 150,
-        actualTitle,
-        actualAuthor,
-        error: 'Watch page indicates playableInEmbed=false or UNPLAYABLE (101/150)'
-      };
-    }
-
-    if (item.source.startsWith('OFFICIAL_YOUTUBE_ID_MAP')) {
-      return { item, ok: true, category: 'matched' as const, status: 200, actualTitle, actualAuthor };
-    }
-
-    const metaCheck = matchesDeclaredMetadata(item.declaredTitle, item.declaredArtist, actualTitle, actualAuthor);
-    if (!metaCheck.match) {
-      return {
-        item,
-        ok: false,
-        category: 'mismatch' as const,
-        status: 200,
-        actualTitle,
-        actualAuthor,
-        error: metaCheck.reason
-      };
-    }
-
-    return { item, ok: true, category: 'matched' as const, status: 200, actualTitle, actualAuthor };
+    return {
+      ok: true,
+      status: 200,
+      actualTitle,
+      actualAuthor,
+      actualDurationSec
+    };
   } catch (err) {
     return {
-      item,
       ok: false,
-      category: 'error' as const,
+      category: 'error',
       status: 0,
+      actualTitle: '',
+      actualAuthor: '',
+      actualDurationSec: null,
       error: (err as Error).message
     };
   }
 }
 
+export interface VideoCheckResult {
+  item: VideoCheckItem;
+  ok: boolean;
+  category: VerificationCategory;
+  status: number;
+  actualTitle?: string;
+  actualAuthor?: string;
+  actualDurationSec?: number | null;
+  durationWarning?: string;
+  error?: string;
+}
+
+export async function checkVideo(
+  item: VideoCheckItem,
+  factsCache?: Map<string, RawYouTubeFetch>
+): Promise<VideoCheckResult> {
+  let facts = factsCache?.get(item.resolvedId);
+  if (!facts) {
+    facts = await fetchYouTubeVideoFacts(item.resolvedId);
+    factsCache?.set(item.resolvedId, facts);
+  }
+
+  if (!facts.ok) {
+    return {
+      item,
+      ok: false,
+      category: facts.category ?? 'error',
+      status: facts.status,
+      actualTitle: facts.actualTitle,
+      actualAuthor: facts.actualAuthor,
+      actualDurationSec: facts.actualDurationSec,
+      error: facts.error
+    };
+  }
+
+  const metaCheck = matchesDeclaredMetadata(
+    item.declaredTitle,
+    item.declaredArtist,
+    facts.actualTitle,
+    facts.actualAuthor
+  );
+
+  if (!metaCheck.match) {
+    return {
+      item,
+      ok: false,
+      category: metaCheck.category ?? 'mismatch_title',
+      status: 200,
+      actualTitle: facts.actualTitle,
+      actualAuthor: facts.actualAuthor,
+      actualDurationSec: facts.actualDurationSec,
+      error: metaCheck.reason
+    };
+  }
+
+  let durationWarning: string | undefined;
+  if (
+    item.declaredDurationMs &&
+    item.declaredDurationMs > 0 &&
+    facts.actualDurationSec !== null
+  ) {
+    const expectedSec = Math.round(item.declaredDurationMs / 1000);
+    const diffSec = Math.abs(facts.actualDurationSec - expectedSec);
+    if (diffSec > DURATION_WARNING_THRESHOLD_SEC) {
+      durationWarning = `duration diff ${diffSec}s (> ${DURATION_WARNING_THRESHOLD_SEC}s): metadata=${expectedSec}s vs youtube=${facts.actualDurationSec}s`;
+    }
+  }
+
+  return {
+    item,
+    ok: true,
+    category: 'matched',
+    status: 200,
+    actualTitle: facts.actualTitle,
+    actualAuthor: facts.actualAuthor,
+    actualDurationSec: facts.actualDurationSec,
+    durationWarning
+  };
+}
+
 async function run() {
   const items: VideoCheckItem[] = [];
+  let unplayableCount = 0;
 
   for (const shelf of ALL_CURATED_SHELVES) {
     for (const track of shelf.tracks) {
@@ -275,7 +507,8 @@ async function run() {
           originalId: track.youtube_id,
           resolvedId: resolveOfficialYouTubeId(track.youtube_id),
           declaredTitle: track.title,
-          declaredArtist: track.artist
+          declaredArtist: track.artist,
+          declaredDurationMs: track.duration_ms
         });
       }
     }
@@ -289,66 +522,83 @@ async function run() {
           originalId: track.provider_track_id,
           resolvedId: resolveOfficialYouTubeId(track.provider_track_id),
           declaredTitle: track.title,
-          declaredArtist: track.artist
+          declaredArtist: track.artist,
+          declaredDurationMs: track.duration_ms
         });
+      } else if (!track.provider_track_id) {
+        unplayableCount++;
       }
     }
   }
 
   for (const [key, mappedId] of Object.entries(OFFICIAL_YOUTUBE_ID_MAP)) {
+    const meta = LEGACY_MAP_METADATA[key];
     items.push({
       source: `OFFICIAL_YOUTUBE_ID_MAP [${key}]`,
       originalId: key,
       resolvedId: mappedId,
-      declaredTitle: `[Mapped: ${key}]`,
-      declaredArtist: ''
+      declaredTitle: meta?.title ?? `[Mapped: ${key}]`,
+      declaredArtist: meta?.artist ?? ''
     });
   }
 
-  console.log(`Checking ${items.length} YouTube catalog entries (oEmbed + title/artist match + embeddable)...\n`);
+  console.log(
+    `Checking ${items.length} YouTube catalog entries (strict title + artist/channel + embeddable + duration >${DURATION_WARNING_THRESHOLD_SEC}s)...\n`
+  );
 
-  const cache = new Map<string, Awaited<ReturnType<typeof checkVideo>>>();
-  const results: Awaited<ReturnType<typeof checkVideo>>[] = [];
+  const factsCache = new Map<string, RawYouTubeFetch>();
+  const results: VideoCheckResult[] = [];
 
   const batchSize = 8;
   for (let i = 0; i < items.length; i += batchSize) {
     const batch = items.slice(i, i + batchSize);
-    const batchRes = await Promise.all(
-      batch.map(async (item) => {
-        // Deduplicate network check per (resolvedId + declaredTitle + declaredArtist)
-        const key = `${item.resolvedId}::${item.declaredTitle}::${item.declaredArtist}`;
-        const existing = cache.get(key);
-        if (existing) {
-          return { ...existing, item };
-        }
-        const r = await checkVideo(item);
-        cache.set(key, r);
-        return r;
-      })
-    );
+    const batchRes = await Promise.all(batch.map((item) => checkVideo(item, factsCache)));
     results.push(...batchRes);
   }
 
   const matched = results.filter((r) => r.ok);
   const dead = results.filter((r) => !r.ok && r.category === 'dead');
   const embedDisabled = results.filter((r) => !r.ok && r.category === 'embed_disabled');
-  const mismatch = results.filter((r) => !r.ok && r.category === 'mismatch');
+  const mismatchArtist = results.filter((r) => !r.ok && r.category === 'mismatch_artist');
+  const mismatchTitle = results.filter((r) => !r.ok && r.category === 'mismatch_title');
   const errors = results.filter((r) => !r.ok && r.category === 'error');
+  const durationWarnings = results.filter((r) => r.ok && Boolean(r.durationWarning));
 
-  for (const r of [...dead, ...embedDisabled, ...mismatch, ...errors]) {
-    console.log(`❌ [${r.category.toUpperCase()} / ${r.status}] ${r.item.resolvedId} | ${r.item.source} | "${r.item.declaredTitle}" - ${r.item.declaredArtist} -> ${r.error}`);
+  for (const r of [...dead, ...embedDisabled, ...mismatchArtist, ...mismatchTitle, ...errors]) {
+    console.log(
+      `❌ [${r.category.toUpperCase()} / ${r.status}] ${r.item.resolvedId} | ${r.item.source} | "${r.item.declaredTitle}" - ${r.item.declaredArtist} -> ${r.error}`
+    );
+  }
+
+  if (durationWarnings.length > 0) {
+    console.log(`\n--- DURATION ANOMALY WARNINGS (> ${DURATION_WARNING_THRESHOLD_SEC}s) ---`);
+    for (const r of durationWarnings) {
+      console.log(
+        `⚠️ [DURATION_WARN] ${r.item.resolvedId} | ${r.item.source} | "${r.item.declaredTitle}" (${r.item.declaredArtist}) -> ${r.durationWarning}`
+      );
+    }
   }
 
   console.log(`\n==================== SUMMARY ====================`);
-  console.log(`Total Checked       : ${results.length}`);
-  console.log(`Matched (Clean OK)  : ${matched.length}`);
-  console.log(`Mismatch (Wrong Song): ${mismatch.length}`);
-  console.log(`Dead (404/Removed)  : ${dead.length}`);
-  console.log(`Embed Blocked (101/150): ${embedDisabled.length}`);
-  console.log(`Network/Other Errors: ${errors.length}`);
+  console.log(`Total Checked            : ${results.length}`);
+  console.log(`Unplayable (No YT ID)    : ${unplayableCount}`);
+  console.log(`Matched (Clean OK)       : ${matched.length}`);
+  console.log(`MISMATCH_ARTIST          : ${mismatchArtist.length}`);
+  console.log(`MISMATCH_TITLE           : ${mismatchTitle.length}`);
+  console.log(`Dead (404/Removed)       : ${dead.length}`);
+  console.log(`Embed Blocked (101/150)  : ${embedDisabled.length}`);
+  console.log(`Network/Other Errors     : ${errors.length}`);
+  console.log(`Duration Warnings (>35s) : ${durationWarnings.length}`);
   console.log(`=================================================\n`);
 
-  if (dead.length + embedDisabled.length + mismatch.length + errors.length > 0) {
+  if (
+    dead.length +
+      embedDisabled.length +
+      mismatchArtist.length +
+      mismatchTitle.length +
+      errors.length >
+    0
+  ) {
     process.exitCode = 1;
   }
 }

@@ -23,7 +23,9 @@ export const OFFICIAL_YOUTUBE_ID_MAP: Readonly<Record<string, string>> = {
   'e7kL01wE4oI': 'QZHJi2NKcag', // Bao Nhiêu (Chillies) - official lyric video (fixes 101/150 embed blocked)
   '__kGJZ-kPno': 'YeiaMdi4uiw', // Hơn Cả Yêu (Đức Phúc) - official lyrics video (fixes 101/150 embed blocked)
   'B3kL09wE8iU': '4vmq4HpozPA', // Ném Câu Yêu Vào Không Trung (Hoàng Dũng) - official audio (fixes 404)
-  '3xM1kL0C3xY': '8WVtg-89uc8', // Cơn Mưa Ngang Qua (Sơn Tùng M-TP) - official audio (fixes 404)
+  '3xM1kL0C3xY': 'hO4X_mJSqPI', // Cơn Mưa Ngang Qua (Sơn Tùng M-TP) - official MV (replaces 404 & unofficial reupload)
+  '8WVtg-89uc8': 'hO4X_mJSqPI', // Cơn Mưa Ngang Qua (Sơn Tùng M-TP) - official MV (replaces CVmedia reupload)
+  'NmWpWPPnSJM': 'KLZgIuTQDA4', // L.I.E (MONO) - official Album 22 Track No.11 video
   'e6kL01wE3oI': '8EJ-vZyBzOQ', // Future Nostalgia (Dua Lipa) - official lyric video
   'b8kL01wE3oU': '3Foh5paZVV8', // tỉnh thức sau giấc ngủ đông (GREY D) - official performance
   'h8kL01wE9jU': 'UoXllQoqEBY', // Chúng Ta Của Tương Lai (Official Topic Audio - replaces karaoke lldGddG7H8I)

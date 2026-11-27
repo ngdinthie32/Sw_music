@@ -1,5 +1,6 @@
 .albums-page {
   max-width: 84rem;
+  min-width: 0;
   margin: 0 auto;
   padding: 0 0 40px;
 }
@@ -22,11 +23,15 @@
 .albums-controls {
   flex-wrap: wrap;
   gap: 12px;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 28px;
 }
 
 .albums-filter-tabs {
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
@@ -93,7 +98,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   height: 100%;
+  overflow: hidden;
   border-radius: 10px;
   padding: 12px;
   border: 0;
@@ -104,17 +111,20 @@
 
 .album-card-media {
   position: relative;
+  min-width: 0;
 }
 
 .album-card-art-link,
 .album-card-link {
   display: block;
+  min-width: 0;
 }
 
 .album-card-link {
   flex: 1;
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .album-quick-play {

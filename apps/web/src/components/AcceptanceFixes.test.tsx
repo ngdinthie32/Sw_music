@@ -1985,8 +1985,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       }
     }
 
-    // Verify all 24 albums in CURATED_ALBUMS match exact sum(duration_ms) and tracks.length
-    expect(DETAIL_ALBUMS.length).toBe(24);
+    // Verify all 26 albums in CURATED_ALBUMS match exact sum(duration_ms) and tracks.length
+    expect(DETAIL_ALBUMS.length).toBe(26);
     for (const album of DETAIL_ALBUMS) {
       expect(album.total_tracks).toBe(album.tracks.length);
       expect(album.total_duration_ms).toBe(album.tracks.reduce((sum, t) => sum + t.duration_ms, 0));
@@ -2427,23 +2427,32 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       'Zebra Chill',
     ]);
 
-    // Filter chips narrow items & show reset (X) chip (compact labels: Playlist, Yêu thích, Cục bộ)
-    const chipTexts = [...container.querySelectorAll<HTMLButtonElement>('.sidebar-chip')].map((b) => b.textContent?.trim());
+    // Filter chips narrow items & show reset (X) chip + hide unselected chips (single-chip Spotify behavior)
+    const chipTexts = [...container.querySelectorAll<HTMLButtonElement>('.sidebar .sidebar-chip')].map((b) => b.textContent?.trim());
     expect(chipTexts).toEqual(['Playlist', 'Yêu thích', 'Cục bộ']);
-    const favChip = [...container.querySelectorAll<HTMLButtonElement>('.sidebar-chip')].find((b) =>
+    expect(container.querySelector('.sidebar-chips-scroll-btn')).toBeNull();
+    const favChip = [...container.querySelectorAll<HTMLButtonElement>('.sidebar .sidebar-chip')].find((b) =>
       b.textContent?.includes('Yêu thích')
     )!;
     await act(async () => favChip.click());
     expect(favChip.classList.contains('is-active')).toBe(true);
-    expect(container.querySelector('.sidebar-chip-reset')).not.toBeNull();
+    expect(container.querySelector('.sidebar .sidebar-chip-reset')).not.toBeNull();
+    expect([...container.querySelectorAll<HTMLButtonElement>('.sidebar .sidebar-chip')].map((b) => b.textContent?.trim())).toEqual([
+      'Yêu thích',
+    ]);
     expect(container.querySelector('.sidebar a[href="/favorites"]')).not.toBeNull();
     expect(container.querySelector('.sidebar a[href="/library"]')).toBeNull();
-    expect(container.querySelectorAll('.sidebar-pl-row')).toHaveLength(0);
+    expect(container.querySelectorAll('.sidebar .sidebar-pl-row')).toHaveLength(0);
 
-    // Reset chip restores all items
-    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-chip-reset')!.click());
-    expect(container.querySelector('.sidebar-chip-reset')).toBeNull();
-    expect(container.querySelectorAll('.sidebar-pl-row')).toHaveLength(2);
+    // Reset chip restores all 3 chips and all items
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar .sidebar-chip-reset')!.click());
+    expect(container.querySelector('.sidebar .sidebar-chip-reset')).toBeNull();
+    expect([...container.querySelectorAll<HTMLButtonElement>('.sidebar .sidebar-chip')].map((b) => b.textContent?.trim())).toEqual([
+      'Playlist',
+      'Yêu thích',
+      'Cục bộ',
+    ]);
+    expect(container.querySelectorAll('.sidebar .sidebar-pl-row')).toHaveLength(2);
 
     // Inline search opens on click and closes on Escape
     const searchToggle = container.querySelector<HTMLButtonElement>('.sidebar-pl-search-btn')!;
@@ -2454,5 +2463,74 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       filterInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(container.querySelector('.sidebar-pl-filter')).toBeNull();
+  });
+
+  it('Test 22 (Polish 4B): Locks sidebar width >= 284px / < 230px collapse snap, renders 4-item mobile bottom nav + library drawer, and exposes NowPlayingSheet controls', async () => {
+    window.localStorage.clear();
+    // Old persisted sidebar width < 284 should normalize up to 284px
+    window.localStorage.setItem('sw_sidebar_state_v1', JSON.stringify({ mode: 'default', width: 240 }));
+    const AUTH_USER = { id: 'usr_polish_4b', email: '4b@example.com', displayName: 'Polish 4B' };
+    window.localStorage.setItem(
+      `swmusic.youtube-playlists.v1.${AUTH_USER.id}`,
+      JSON.stringify([{ id: 'pl_4b', name: 'Đêm Hà Nội', videos: [] }]),
+    );
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const appEl = container.querySelector<HTMLElement>('.app')!;
+    expect(appEl.style.getPropertyValue('--sidebar-w')).toBe('284px');
+
+    // Dragging < 230px snaps to collapsed; double-click resets to 284px
+    const resizer = container.querySelector<HTMLDivElement>('.sidebar-resizer')!;
+    await act(async () => {
+      resizer.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 284 }));
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 210 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 210 }));
+    });
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('collapsed');
+
+    await act(async () => {
+      resizer.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('default');
+    expect(appEl.style.getPropertyValue('--sidebar-w')).toBe('284px');
+
+    // Mobile Bottom Nav has exactly 4 items: Khám phá, Tìm kiếm, Album, Thư viện
+    const mobileNavItems = [...container.querySelectorAll('.mobile-nav > *')].map((el) => el.textContent?.trim());
+    expect(mobileNavItems).toEqual(['Khám phá', 'Tìm kiếm', 'Album', 'Thư viện']);
+
+    // Clicking Thư viện opens Mobile Library Sheet with single-chip filter and playlists
+    const libBtn = container.querySelector<HTMLButtonElement>('.mobile-nav-lib-btn')!;
+    await act(async () => libBtn.click());
+    const libSheet = container.querySelector('#mobile-library-sheet')!;
+    expect(libSheet).not.toBeNull();
+    expect(libSheet.textContent).toContain('Bài hát yêu thích');
+    expect(libSheet.textContent).toContain('Thư viện cục bộ');
+    expect(libSheet.textContent).toContain('Đêm Hà Nội');
+
+    // NowPlayingSheet exposes Shuffle, Prev, Play/Pause, Next, Repeat, Lời bài hát, and Hàng đợi
+    const openSheetBtn = container.querySelector<HTMLButtonElement>('.player-track-open')!;
+    await act(async () => openSheetBtn.click());
+    const sheet = container.querySelector('.mobile-now-playing-sheet')!;
+    expect(sheet).not.toBeNull();
+    expect(sheet.querySelector('[aria-label="Xáo trộn"]')).not.toBeNull();
+    expect(sheet.querySelector('[aria-label="Bài trước"]')).not.toBeNull();
+    expect(sheet.querySelector('[aria-label="Bài tiếp theo"]')).not.toBeNull();
+    expect(sheet.querySelector('[aria-label^="Lặp lại"]')).not.toBeNull();
+    expect(sheet.textContent).toContain('Lời bài hát');
+    expect(sheet.textContent).toContain('Hàng đợi');
   });
 });

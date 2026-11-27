@@ -356,6 +356,10 @@ dialog.cmd-palette,
 }
 
 /* Search Results Page (/search) */
+.sr-mobile-search-form {
+  display: none;
+}
+
 .sr-sections {
   display: grid;
   min-width: 0;
@@ -465,6 +469,49 @@ dialog.cmd-palette,
 @media (max-width: 840px) {
   .sr-top {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 768px) {
+  .sr-mobile-search-form {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 46px;
+    padding: 0 12px 0 14px;
+    border-radius: 10px;
+    background: var(--surface-card);
+    box-shadow: var(--glass-edge);
+    color: var(--text-muted);
+  }
+
+  .sr-mobile-search-form input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    color: #f4f4f5;
+    font-size: 16px;
+  }
+
+  .sr-mobile-search-form input:focus {
+    outline: 0;
+  }
+
+  .sr-mobile-search-clear {
+    width: 36px;
+    height: 36px;
+    color: var(--text-secondary);
+  }
+
+  .sr-song-actions :is(.track-action-btn, .cp-add) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .cmd-palette-row.sr-song-row {
+    padding: 0 4px;
   }
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Disc3, Heart, Music, Play, Plus, Search, User } from 'lucide-react';
+import { Disc3, Heart, Music, Play, Plus, Search, User, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { PlaybackContext, Track } from '@swmusic/contracts';
 import type { AlbumDetailData } from './AlbumDetailView';
@@ -61,7 +61,12 @@ export function SearchResultsPage({
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const rawQuery = searchParams.get('q') ?? '';
+  const [mobileQuery, setMobileQuery] = useState(rawQuery);
   const [tab, setTab] = useState<SearchResultTab>('all');
+
+  useEffect(() => {
+    setMobileQuery(rawQuery);
+  }, [rawQuery]);
 
   const { searchTerm, results, isSearchingOnline } = useUnifiedSearch({
     active: Boolean(rawQuery.trim()),
@@ -216,12 +221,54 @@ export function SearchResultsPage({
     );
   }
 
+  const mobileSearchForm = (
+    <form
+      className="sr-mobile-search-form"
+      role="search"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const trimmed = mobileQuery.trim();
+        navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : '/search');
+      }}
+    >
+      <Search size={18} aria-hidden="true" />
+      <input
+        type="search"
+        value={mobileQuery}
+        placeholder="Bạn muốn nghe gì?"
+        aria-label="Tìm bài hát, nghệ sĩ trên điện thoại"
+        autoComplete="off"
+        maxLength={512}
+        onChange={(event) => {
+          const nextValue = event.currentTarget.value;
+          setMobileQuery(nextValue);
+          const trimmed = nextValue.trim();
+          navigate(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : '/search', { replace: true });
+        }}
+      />
+      {mobileQuery && (
+        <button
+          type="button"
+          className="sr-mobile-search-clear"
+          aria-label="Xóa từ khóa tìm kiếm"
+          onClick={() => {
+            setMobileQuery('');
+            navigate('/search', { replace: true });
+          }}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      )}
+    </form>
+  );
+
   if (!searchTerm) {
     return (
       <div className="sr-page">
+        {mobileSearchForm}
         <header className="sr-header">
           <h1>Tìm kiếm</h1>
-          <p>Khám phá theo thể loại hoặc nhập từ khóa ở thanh tìm kiếm phía trên.</p>
+          <p>Khám phá theo thể loại hoặc nhập từ khóa bạn muốn nghe.</p>
         </header>
         <BrowseGenres onSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)} />
       </div>
@@ -230,6 +277,7 @@ export function SearchResultsPage({
 
   return (
     <div className="sr-page">
+      {mobileSearchForm}
       <header className="sr-header">
         <h1>Kết quả cho “{searchTerm}”</h1>
         <div className="albums-filter-tabs" role="tablist" aria-label="Lọc loại kết quả">

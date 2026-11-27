@@ -369,7 +369,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
     hit_concentration_ratio_pct: 14.5,
     concentration_tier: 'Phân bổ đều',
     tracks: [
-      albTrk('mtp', 1, 'Cơn Mưa Ngang Qua', 'Sơn Tùng M-TP', 230000, '8WVtg-89uc8', 410000),
+      albTrk('mtp', 1, 'Cơn Mưa Ngang Qua', 'Sơn Tùng M-TP', 231000, 'hO4X_mJSqPI', 410000),
       albTrk('mtp', 2, 'Anh Sai Rồi', 'Sơn Tùng M-TP', 255000, '0zdaS6qvmWY', 280000),
       albTrk('mtp', 3, 'Nắng Ấm Xa Dần', 'Sơn Tùng M-TP', 235000, '488ceQWoGGw', 360000),
       albTrk('mtp', 4, 'Em Của Ngày Hôm Qua', 'Sơn Tùng M-TP', 232000, 'I_U4mU7Dq_4', 520000),
@@ -477,7 +477,7 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('mono22', 8, 'Do You', 'MONO', 198000, 'mhaUUGz--cw', 150000),
       albTrk('mono22', 9, 'Cô nương Ahhhh~', 'MONO', 56000, '4XWcclXoLa0', 155000),
       albTrk('mono22', 10, 'Waiting For You', 'MONO', 265000, 'okz5RIZRT0U', 490000),
-      albTrk('mono22', 11, 'L.I.E', 'MONO', 205000, 'NmWpWPPnSJM', 180000)
+      albTrk('mono22', 11, 'L.I.E', 'MONO', 226000, 'KLZgIuTQDA4', 180000)
     ]
   },
 
@@ -896,6 +896,82 @@ const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('jungkook', 9, 'Too Sad to Dance', 'Jung Kook', 175000, 'uQ9A0xF7lAM', 360000),
       albTrk('jungkook', 10, 'Shot Glass of Tears', 'Jung Kook', 167000, 'vpnQilFlc_4', 340000),
       albTrk('jungkook', 11, 'Seven (Clean Ver.)', 'Jung Kook ft. Latto', 184000, '1QYBiNRu1ok', 450000)
+    ]
+  },
+
+  // 25. Phùng Khánh Linh - Giữa Một Vạn Người (Mở Rộng)
+  {
+    release_id: 'album_giua_mot_van_nguoi',
+    release_title: 'Giữa Một Vạn Người (Mở Rộng)',
+    artist_name: 'Phùng Khánh Linh',
+    release_type: 'album',
+    release_date: '2026-08-11',
+    cover_url: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/b9/b6/c8/b9b6c8c8-5456-8040-fde4-d40fa36dae4f/cover.jpg/600x600bb.jpg',
+    dominant_color_hex: '#be123c',
+    category: 'vpop',
+    total_tracks: 17,
+    swmusic_tracks_count: 17,
+    total_duration_ms: 3910000,
+    total_album_plays: 3315000,
+    max_track_plays: 420000,
+    top_track_title: 'ANH LÀ THẰNG TỒI',
+    hit_concentration_ratio_pct: 12.7,
+    concentration_tier: 'Phân bổ đều',
+    tracks: [
+      albTrk('gmvg', 1, 'GRIEF IS THE PRICE YOU PAY FOR LOVE', 'Phùng Khánh Linh', 170000, 'qzZ7abgRmk4', 185000),
+      albTrk('gmvg', 2, 'HIỆN THỰC PHŨ PHÀNG', 'Phùng Khánh Linh', 210000, 'nuz3bXKbRXY', 210000),
+      albTrk('gmvg', 3, 'CỜ NGƯỜI', 'Phùng Khánh Linh', 234000, 'gZ3oDcF9njE', 240000),
+      albTrk('gmvg', 4, 'ANH LÀ THẰNG TỒI', 'Phùng Khánh Linh', 206000, 'sxQCA_k_PcM', 420000),
+      albTrk('gmvg', 5, 'LINH CẢM', 'Phùng Khánh Linh', 256000, 'XmOf78r-VO8', 175000),
+      albTrk('gmvg', 6, 'ÁM ẢNH VỀ ANH', 'Phùng Khánh Linh', 186000, 'WgYFdIOw2fs', 165000),
+      albTrk('gmvg', 7, 'ƯỚC ANH TAN NÁT CON TIM', 'Phùng Khánh Linh', 234000, 'LcAUEaVt5UY', 260000),
+      albTrk('gmvg', 8, 'ĐIỀU EM KHÔNG MUỐN', 'Phùng Khánh Linh', 231000, 'AK7zL-6L_Vo', 155000),
+      albTrk('gmvg', 9, 'HÃY NÓI ANH SAI RỒI', 'Phùng Khánh Linh', 194000, 'BkF5tAg2lYs', 160000),
+      albTrk('gmvg', 10, 'KHÓC BLÓCK', 'Phùng Khánh Linh', 183000, 'O_hXg9JPo7o', 190000),
+      albTrk('gmvg', 11, 'TÂM SỰ VỚI ĐÊM MỘT MÌNH', 'Phùng Khánh Linh', 183000, 'mYWpxOYsjeo', 145000),
+      albTrk('gmvg', 12, 'EM ĐAU', 'Phùng Khánh Linh ft. Thành Luke', 307000, 'tCFjvCKe13s', 235000),
+      albTrk('gmvg', 13, 'GIẢ VỜ', 'Phùng Khánh Linh', 254000, 'w1kNjd9aW5s', 215000),
+      albTrk('gmvg', 14, 'PHẢI LÒNG CÔ ĐƠN', 'Phùng Khánh Linh', 212000, 'utPLvI1u9BI', 195000),
+      albTrk('gmvg', 15, 'HẸN GẶP LẠI ANH Ở MỘT KHUNG TRỜI KHÁC', 'Phùng Khánh Linh', 257000, 'A9dkA3rikeA', 205000),
+      albTrk('gmvg', 16, 'HOÀNG HÔN LẶNG THINH (BEFORE SUNRISE INTERLUDE)', 'Phùng Khánh Linh', 141000, '3i88Q6FrTnU', 140000),
+      albTrk('gmvg', 17, 'CÓ LẼ ANH KHÔNG YÊU TÔI', 'Phùng Khánh Linh', 452000, 'GnhsEPgyOZs', 220000)
+    ]
+  },
+
+  // 26. Trúc Nhân - Tân Mùi
+  {
+    release_id: 'album_tan_mui',
+    release_title: 'Tân Mùi',
+    artist_name: 'Trúc Nhân',
+    release_type: 'album',
+    release_date: '2026-10-31',
+    cover_url: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/4b/82/30/4b82303f-4c45-c9d2-6c33-24d44b22f016/26UM1IM39251.rgb.jpg/600x600bb.jpg',
+    dominant_color_hex: '#d97706',
+    category: 'vpop',
+    total_tracks: 15,
+    swmusic_tracks_count: 15,
+    total_duration_ms: 2543000,
+    total_album_plays: 2890000,
+    max_track_plays: 390000,
+    top_track_title: 'Vì Anh Quá Đẹp Trai',
+    hit_concentration_ratio_pct: 13.5,
+    concentration_tier: 'Phân bổ đều',
+    tracks: [
+      albTrk('tanmui', 1, 'Tâm Sự 1: Vết Thương Nào Cũng Lành', 'Trúc Nhân', 10000, 'RtQOfJ9OBgo', 95000),
+      albTrk('tanmui', 2, 'Ngày Lành Tháng Tốt', 'Trúc Nhân', 284000, 'yQhwD-DbxyU', 240000),
+      albTrk('tanmui', 3, 'Vì Anh Quá Đẹp Trai', 'Trúc Nhân ft. Wren Evans', 199000, 'cnMX-Z3UkZ4', 390000),
+      albTrk('tanmui', 4, 'Cao Bồi Và Con Mồi', 'Trúc Nhân', 261000, 'gz51FqIN7GU', 210000),
+      albTrk('tanmui', 5, 'Tâm Sự 2: Sàn Đấu Võ', 'Trúc Nhân', 17000, 'fQvjafI2WYE', 88000),
+      albTrk('tanmui', 6, 'Đi Đêm Có Ngày Gặp Em', 'Trúc Nhân', 239000, 'W1WhjBokOrs', 270000),
+      albTrk('tanmui', 7, 'Tâm Sự 3: Tình Chênh Phô', 'Trúc Nhân', 44000, 'fyxiWGTQfHo', 92000),
+      albTrk('tanmui', 8, 'Đồng Tình Luyến Tiếc', 'Trúc Nhân', 194000, 'ZrqUglenHzw', 260000),
+      albTrk('tanmui', 9, 'Chia Tay Quá Đã', 'Trúc Nhân', 211000, 'naywCWRQQXE', 225000),
+      albTrk('tanmui', 10, 'Tâm Sự 4: "Anh Đã Cỡ Nào"', 'Trúc Nhân ft. Hồng Đào', 53000, 'uAi2bkSo7t0', 145000),
+      albTrk('tanmui', 11, 'Về Đi Em', 'Trúc Nhân ft. Rhymastic', 282000, '-Ww_TxYfeLA', 310000),
+      albTrk('tanmui', 12, 'Còn Đếm Là Còn Thương', 'Trúc Nhân', 219000, '0ZqaAjNG-pc', 230000),
+      albTrk('tanmui', 13, 'Tâm Sự 5: Đôi Bờ', 'Trúc Nhân', 42000, '127YYo-akq4', 90000),
+      albTrk('tanmui', 14, 'Chuyện Tình Tứ Cứ Từ Từ Tính', 'Trúc Nhân ft. MIN', 215000, 'FCvLCGkkhnk', 340000),
+      albTrk('tanmui', 15, 'Bí Kíp Sinh Tồn Cho Trái Tim Tan Vỡ', 'Trúc Nhân', 272000, 'BDMUE1nftJc', 255000)
     ]
   }
 ];

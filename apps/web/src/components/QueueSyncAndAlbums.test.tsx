@@ -29,8 +29,8 @@ describe('Catalog and Queue Synchronization', () => {
     vi.restoreAllMocks();
   });
 
-  it('validates that all 24 curated albums have complete tracklists, exact sums, max plays, and unique IDs', () => {
-    expect(CURATED_ALBUMS.length).toBe(24);
+  it('validates that all 26 curated albums have complete tracklists, exact sums, max plays, and unique IDs', () => {
+    expect(CURATED_ALBUMS.length).toBe(26);
     const ytPattern = /^[A-Za-z0-9_-]{11}$/;
 
     for (const album of CURATED_ALBUMS) {
@@ -51,6 +51,20 @@ describe('Catalog and Queue Synchronization', () => {
         expect(trk.source_page_url).toBe(`https://www.youtube.com/watch?v=${trk.provider_track_id}`);
       }
     }
+
+    const mono22 = getCuratedAlbumById('album_22_mono');
+    expect(mono22?.tracks[10]?.title).toBe('L.I.E');
+    expect(mono22?.tracks[10]?.provider_track_id).toBe('KLZgIuTQDA4');
+
+    const gmvg = getCuratedAlbumById('album_giua_mot_van_nguoi');
+    expect(gmvg?.artist_name).toBe('Phùng Khánh Linh');
+    expect(gmvg?.release_title).toBe('Giữa Một Vạn Người (Mở Rộng)');
+    expect(gmvg?.release_date.startsWith('2026-')).toBe(true);
+    expect(gmvg?.tracks).toHaveLength(17);
+
+    const tanMui = getCuratedAlbumById('album_tan_mui');
+    expect(tanMui?.artist_name).toBe('Trúc Nhân');
+    expect(tanMui?.tracks).toHaveLength(15);
   });
 
   it('renders CITOPIA with 10 tracks and zero "Chưa có nguồn phát" notices', () => {

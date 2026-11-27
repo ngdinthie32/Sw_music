@@ -4,7 +4,6 @@ import {
   AudioLines,
   ChevronLeft,
   ChevronRight,
-  Compass,
   Home,
   ListFilter,
   ListPlus,
@@ -89,6 +88,7 @@ import {
 } from './player/personalPlaylists';
 import { MAX_HISTORY, MAX_SEEN_HISTORY, TARGET_UPCOMING, shuffleYouTubeQueue, transitionYouTubeQueue } from './player/youtubeAutoplay';
 import { saveInteractionSignal, clearInteractionSignals } from './player/personalRecommender';
+import { clearMediaSession, syncMediaSession } from './player/mediaSession';
 import { useAccountState } from './account/useAccountState';
 
 type ToastNoticeState = {
@@ -207,9 +207,15 @@ export default function App() {
   type SidebarCategory = 'all' | 'playlists' | 'favorites' | 'local';
   type SidebarSortMode = 'recent' | 'alpha';
   const SIDEBAR_STORAGE_KEY = 'sw_sidebar_state_v1';
-  const DEFAULT_SIDEBAR_WIDTH = 288;
-  const MIN_SIDEBAR_WIDTH = 240;
+  const DEFAULT_SIDEBAR_WIDTH = 284;
+  const MIN_SIDEBAR_WIDTH = 284;
   const MAX_SIDEBAR_WIDTH = 420;
+  const SIDEBAR_COLLAPSE_SNAP_WIDTH = 230;
+  const SIDEBAR_FILTER_CHIPS: ReadonlyArray<{ id: Exclude<SidebarCategory, 'all'>; label: string }> = [
+    { id: 'playlists', label: 'Playlist' },
+    { id: 'favorites', label: 'Yêu thích' },
+    { id: 'local', label: 'Cục bộ' },
+  ];
   const [sidebarPrefs, setSidebarPrefs] = useState<{ mode: SidebarMode; width: number }>(() => {
     try {
       const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
@@ -554,8 +560,12 @@ export default function App() {
   const [toastPaused, setToastPaused] = useState(false);
   const toastSeqRef = useRef(0);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
+  const [mobileGuestAuthPrompt, setMobileGuestAuthPrompt] = useState(false);
   const goToLogin = useCallback(() => {
     setIsMobileSheetOpen(false);
+    setMobileLibraryOpen(false);
+    setMobileGuestAuthPrompt(false);
     setPaletteOpen(false);
     const existingFrom = (location.state as { from?: string } | null)?.from;
     const from = isAuthScreen ? (existingFrom ?? '/') : `${pathname}${search}`;
@@ -642,7 +652,7 @@ export default function App() {
       if (pendingX === null) return;
       const clientX = pendingX;
       pendingX = null;
-      if (clientX < 160) {
+      if (clientX < SIDEBAR_COLLAPSE_SNAP_WIDTH) {
         if (!draftCollapsed) {
           draftCollapsed = true;
           appRef.current?.setAttribute('data-sidebar-mode', 'collapsed');
@@ -820,8 +830,10 @@ export default function App() {
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
     setPaletteOpen(false);
+    setMobileLibraryOpen(false);
+    setMobileGuestAuthPrompt(false);
     if (pathname === '/search') setQuery(urlSearchQuery);
-  }, [pathname, urlSearchQuery]);
+  }, [pathname, search, urlSearchQuery]);
 
   useEffect(() => {
     try { localStorage.setItem(RECENT_SEARCH_KEY, JSON.stringify(recentSearches)); } catch { /* Storage is optional. */ }
@@ -1141,10 +1153,9 @@ export default function App() {
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
     const closeHiddenPanels = (event: MediaQueryListEvent) => {
-      if (event.matches) {
-        setRightPanelState((prev) => (prev.mode === 'lyrics' ? { mode: 'none', direction: 'none' } : prev));
-      } else {
+      if (!event.matches) {
         setIsMobileSheetOpen(false);
+        setMobileLibraryOpen(false);
       }
     };
     media.addEventListener('change', closeHiddenPanels);
@@ -1323,13 +1334,13 @@ export default function App() {
       if (event.defaultPrevented || event.isComposing) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === 'k') {
-        if (isAuthScreen || isMobileSheetOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
+        if (isAuthScreen || isMobileSheetOpen || mobileLibraryOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
         return;
       }
       if (document.querySelector('dialog[open]')) return;
-      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || isMobileSheetOpen) return;
+      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || isMobileSheetOpen || mobileLibraryOpen) return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
       if (event.ctrlKey) {
@@ -1343,7 +1354,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAuthScreen, isMobileSheetOpen, togglePlayback, handleNext, handlePrev]);
+  }, [isAuthScreen, isMobileSheetOpen, mobileLibraryOpen, togglePlayback, handleNext, handlePrev]);
 
   const allSearchableTracks: Track[] = useMemo(() => buildSearchableCatalogTracks(), []);
 
@@ -1724,33 +1735,75 @@ export default function App() {
   const [sidebarMenu, setSidebarMenu] = useState<SidebarPlaylistMenuState | null>(null);
   const [sidebarMenuCoords, setSidebarMenuCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
   const sidebarMenuRef = useRef<HTMLDivElement>(null);
-  const sidebarChipsRef = useRef<HTMLDivElement>(null);
-  const [chipsOverflow, setChipsOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
 
-  const updateChipsOverflow = useCallback(() => {
-    const el = sidebarChipsRef.current;
-    if (!el) {
-      setChipsOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
-      return;
-    }
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setChipsOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
+  const mediaSessionActionsRef = useRef({
+    play: () => {},
+    pause: () => {},
+    prev: () => {},
+    next: () => {},
+    seek: (_seconds: number) => {},
+  });
+  mediaSessionActionsRef.current = {
+    play: () => {
+      if (youtubeSelectionRef.current) {
+        if (!youtubePlaybackRef.current?.playing) youtubeControls.current?.toggle();
+      } else if (!player.getSnapshot().playing) {
+        togglePlayback();
+      }
+    },
+    pause: () => {
+      if (youtubeSelectionRef.current) {
+        if (youtubePlaybackRef.current?.playing) youtubeControls.current?.toggle();
+      } else if (player.getSnapshot().playing) {
+        togglePlayback();
+      }
+    },
+    prev: handlePrev,
+    next: handleNext,
+    seek: activeSeek,
+  };
 
   useEffect(() => {
-    updateChipsOverflow();
-    const el = sidebarChipsRef.current;
-    if (!el) return;
-    const onResize = () => updateChipsOverflow();
-    window.addEventListener('resize', onResize);
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
-    observer?.observe(el);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      observer?.disconnect();
+    syncMediaSession({
+      track: activeTrack,
+      playing: activePlaying,
+      position: activePosition,
+      duration: activeDuration,
+      hasNext,
+      hasPrev: hasPrevious,
+      onPlay: () => mediaSessionActionsRef.current.play(),
+      onPause: () => mediaSessionActionsRef.current.pause(),
+      onPrev: () => mediaSessionActionsRef.current.prev(),
+      onNext: () => mediaSessionActionsRef.current.next(),
+      onSeekTo: (seconds) => mediaSessionActionsRef.current.seek(seconds),
+    });
+  }, [
+    activeTrack?.id,
+    activeTrack?.title,
+    activeTrack?.artist,
+    activeTrack?.album,
+    activeTrack?.artwork_url,
+    activePlaying,
+    activeDuration,
+    Math.floor(activePosition / 5),
+    hasNext,
+    hasPrevious,
+  ]);
+
+  useEffect(() => () => clearMediaSession(), []);
+
+  useEffect(() => {
+    if (!mobileLibraryOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileLibraryOpen(false);
+        setMobileGuestAuthPrompt(false);
+      }
     };
-  }, [sidebarCategory, sidebarPrefs.mode, sidebarPrefs.width, updateChipsOverflow]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileLibraryOpen]);
 
   useEffect(() => {
     if (user) setGuestPopoverOpen(false);
@@ -2240,6 +2293,9 @@ export default function App() {
           />
         </div>
         <div className="topbar-actions">
+          <Link to="/search" className="topbar-icon topbar-mobile-search" aria-label="Tìm kiếm" title="Tìm kiếm">
+            <Search size={19} aria-hidden="true" />
+          </Link>
           <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
           {user ? (
             <Link to="/account" className="account-trigger" data-account-trigger aria-label="Tài khoản" title={user.displayName}>
@@ -2357,24 +2413,10 @@ export default function App() {
 
         <div className="sidebar-lib-toolbar">
           <div className="sidebar-lib-chips-wrap">
-            {chipsOverflow.left && (
-              <button
-                type="button"
-                className="sidebar-chips-scroll-btn is-left"
-                aria-label="Cuộn bộ lọc sang trái"
-                onClick={() => sidebarChipsRef.current?.scrollBy({ left: -120, behavior: 'smooth' })}
-              >
-                <ChevronLeft size={13} aria-hidden="true" />
-              </button>
-            )}
             <div
-              ref={sidebarChipsRef}
               className="sidebar-lib-chips"
               role="group"
               aria-label="Lọc mục Thư viện"
-              data-overflow-left={chipsOverflow.left ? 'true' : undefined}
-              data-overflow-right={chipsOverflow.right ? 'true' : undefined}
-              onScroll={updateChipsOverflow}
             >
               {sidebarCategory !== 'all' && (
                 <button
@@ -2387,41 +2429,21 @@ export default function App() {
                   <X size={14} aria-hidden="true" />
                 </button>
               )}
-              <button
-                type="button"
-                className={`sidebar-chip${sidebarCategory === 'playlists' ? ' is-active' : ''}`}
-                aria-pressed={sidebarCategory === 'playlists'}
-                onClick={() => setSidebarCategory((prev) => (prev === 'playlists' ? 'all' : 'playlists'))}
-              >
-                Playlist
-              </button>
-              <button
-                type="button"
-                className={`sidebar-chip${sidebarCategory === 'favorites' ? ' is-active' : ''}`}
-                aria-pressed={sidebarCategory === 'favorites'}
-                onClick={() => setSidebarCategory((prev) => (prev === 'favorites' ? 'all' : 'favorites'))}
-              >
-                Yêu thích
-              </button>
-              <button
-                type="button"
-                className={`sidebar-chip${sidebarCategory === 'local' ? ' is-active' : ''}`}
-                aria-pressed={sidebarCategory === 'local'}
-                onClick={() => setSidebarCategory((prev) => (prev === 'local' ? 'all' : 'local'))}
-              >
-                Cục bộ
-              </button>
+              {SIDEBAR_FILTER_CHIPS.filter((chip) => sidebarCategory === 'all' || sidebarCategory === chip.id).map((chip) => {
+                const isActive = sidebarCategory === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    className={`sidebar-chip${isActive ? ' is-active' : ''}`}
+                    aria-pressed={isActive}
+                    onClick={() => setSidebarCategory((prev) => (prev === chip.id ? 'all' : chip.id))}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
             </div>
-            {chipsOverflow.right && (
-              <button
-                type="button"
-                className="sidebar-chips-scroll-btn is-right"
-                aria-label="Cuộn bộ lọc sang phải"
-                onClick={() => sidebarChipsRef.current?.scrollBy({ left: 120, behavior: 'smooth' })}
-              >
-                <ChevronRight size={13} aria-hidden="true" />
-              </button>
-            )}
           </div>
 
           <div className="sidebar-lib-controls">
@@ -2631,7 +2653,11 @@ export default function App() {
           <Routes>
             <Route path="/" element={<DiscoveryView tracks={licensedAudio} user={user} favorites={favorites} recentPlayed={recentPlayed} onPlayRadio={localLibraryLoading ? undefined : playRadio}
               onPlayAudio={(track) => playTrack(track, licensedAudioContext, 'track_switched', licensedAudio)}
-              onPlayYouTube={openYouTube} />} />
+              onPlayYouTube={openYouTube}
+              activeQueueName={youtubeSelection?.queueName}
+              activeTrackId={youtubeSelection ? resolveOfficialYouTubeId(youtubePlayback?.video?.id ?? youtubeSelection.id) : null}
+              activePlaying={activePlaying}
+              onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback} />} />
 
             <Route
               path="/search"
@@ -2967,29 +2993,228 @@ export default function App() {
         onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
       />
 
-      {/* Mobile Navigation Bar */}
+      {/* Mobile Navigation Bar (4 items) */}
       <nav className="mobile-nav" aria-label="Điều hướng trên điện thoại">
-        <NavLink to="/" end>
-          <Compass size={20} aria-hidden="true" />
+        <NavLink to="/" end onClick={() => setMobileLibraryOpen(false)}>
+          <Home size={22} aria-hidden="true" />
           <span>Khám phá</span>
         </NavLink>
-        <NavLink to="/albums">
-          <Disc3 size={20} aria-hidden="true" />
+        <NavLink to="/search" onClick={() => setMobileLibraryOpen(false)}>
+          <Search size={22} aria-hidden="true" />
+          <span>Tìm kiếm</span>
+        </NavLink>
+        <NavLink
+          to="/albums"
+          className={({ isActive }) => (isActive || pathname.startsWith('/album/') ? 'active' : undefined)}
+          onClick={() => setMobileLibraryOpen(false)}
+        >
+          <Disc3 size={22} aria-hidden="true" />
           <span>Album</span>
         </NavLink>
-        <NavLink to="/favorites">
-          <Heart size={20} aria-hidden="true" />
-          <span>Yêu thích</span>
-        </NavLink>
-        <NavLink to="/library">
-          <Library size={20} aria-hidden="true" />
+        <button
+          type="button"
+          className={`mobile-nav-lib-btn${mobileLibraryOpen || pathname.startsWith('/favorites') || pathname.startsWith('/library') || pathname.startsWith('/playlists') ? ' active' : ''}`}
+          aria-expanded={mobileLibraryOpen}
+          aria-controls="mobile-library-sheet"
+          onClick={() => {
+            setMobileGuestAuthPrompt(false);
+            setMobileLibraryOpen((prev) => !prev);
+          }}
+        >
+          <Library size={22} aria-hidden="true" />
           <span>Thư viện</span>
-        </NavLink>
-        <NavLink to="/playlists" aria-label="Playlist cá nhân">
-          <ListMusic size={20} aria-hidden="true" />
-          <span>Playlist</span>
-        </NavLink>
+        </button>
       </nav>
+
+      {/* Mobile Library Sheet */}
+      {mobileLibraryOpen && (
+        <>
+          <div
+            className="mobile-library-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              setMobileLibraryOpen(false);
+              setMobileGuestAuthPrompt(false);
+            }}
+          />
+          <section
+            id="mobile-library-sheet"
+            className="mobile-library-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Thư viện"
+          >
+            <header className="mobile-library-header">
+              <h2>Thư viện</h2>
+              <div className="mobile-library-actions">
+                <button
+                  type="button"
+                  className="sidebar-pl-add"
+                  aria-label="Tạo danh sách phát"
+                  title="Tạo danh sách phát"
+                  onClick={() => {
+                    if (!user) {
+                      setMobileGuestAuthPrompt((prev) => !prev);
+                      return;
+                    }
+                    setMobileLibraryOpen(false);
+                    handleSidebarCreatePlaylist();
+                  }}
+                >
+                  <Plus size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn-icon sp-queue-close-btn"
+                  aria-label="Đóng Thư viện"
+                  onClick={() => {
+                    setMobileLibraryOpen(false);
+                    setMobileGuestAuthPrompt(false);
+                  }}
+                >
+                  <X size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+
+            {mobileGuestAuthPrompt && !user && (
+              <div className="mobile-library-auth-prompt">
+                <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn.</p>
+                <div className="sidebar-auth-popover-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setMobileGuestAuthPrompt(false)}
+                  >
+                    Để sau
+                  </button>
+                  <button type="button" className="btn-primary" onClick={goToLogin}>
+                    Đăng nhập
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="sidebar-lib-chips mobile-library-chips" role="group" aria-label="Lọc mục Thư viện trên điện thoại">
+              {sidebarCategory !== 'all' && (
+                <button
+                  type="button"
+                  className="sidebar-chip-reset"
+                  aria-label="Xóa bộ lọc Thư viện"
+                  onClick={() => setSidebarCategory('all')}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+              {SIDEBAR_FILTER_CHIPS.filter((chip) => sidebarCategory === 'all' || sidebarCategory === chip.id).map((chip) => {
+                const isActive = sidebarCategory === chip.id;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    className={`sidebar-chip${isActive ? ' is-active' : ''}`}
+                    aria-pressed={isActive}
+                    onClick={() => setSidebarCategory((prev) => (prev === chip.id ? 'all' : chip.id))}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mobile-library-scroll">
+              <ul className="sidebar-pl-list">
+                {(sidebarCategory === 'all' || sidebarCategory === 'favorites') && (
+                  <li className={`sidebar-lib-row${pathname.startsWith('/favorites') ? ' active' : ''}`}>
+                    <NavLink
+                      to="/favorites"
+                      className="sidebar-lib-item"
+                      onClick={() => setMobileLibraryOpen(false)}
+                    >
+                      <span className="sidebar-lib-art is-favorites" aria-hidden="true">
+                        <Heart size={20} fill="#ffffff" color="#ffffff" />
+                      </span>
+                      <span className="sidebar-pl-meta">
+                        <strong className="sidebar-pl-name">Bài hát yêu thích</strong>
+                        <small className="sidebar-pl-count">Danh sách • {favorites.length} bài hát</small>
+                      </span>
+                    </NavLink>
+                  </li>
+                )}
+
+                {(sidebarCategory === 'all' || sidebarCategory === 'local') && (
+                  <li className={`sidebar-lib-row${pathname.startsWith('/library') ? ' active' : ''}`}>
+                    <NavLink
+                      to="/library"
+                      className="sidebar-lib-item"
+                      onClick={() => setMobileLibraryOpen(false)}
+                    >
+                      <span className="sidebar-lib-art is-local" aria-hidden="true">
+                        <Library size={20} strokeWidth={2.2} />
+                      </span>
+                      <span className="sidebar-pl-meta">
+                        <strong className="sidebar-pl-name">Thư viện cục bộ</strong>
+                        <small className="sidebar-pl-count">Tệp của bạn • {localTracks.length} bài hát</small>
+                      </span>
+                    </NavLink>
+                  </li>
+                )}
+
+                {user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && filteredSidebarPlaylists.map((pl) => {
+                  const isActive = activeSidebarPlaylistId
+                    ? activeSidebarPlaylistId === pl.id
+                    : pathname === '/playlists' && sidebarPlaylists[0]?.id === pl.id;
+                  return (
+                    <li key={pl.id} className={`sidebar-pl-row${isActive ? ' active' : ''}`}>
+                      <Link
+                        to={`/playlists?id=${encodeURIComponent(pl.id)}`}
+                        className={`sidebar-pl-item${isActive ? ' active' : ''}`}
+                        onClick={() => setMobileLibraryOpen(false)}
+                      >
+                        <span className="sidebar-pl-art" aria-hidden="true">
+                          <PlaylistCoverArtwork videos={pl.videos} variant="thumb" />
+                        </span>
+                        <span className="sidebar-pl-meta">
+                          <strong className="sidebar-pl-name">{pl.name}</strong>
+                          <small className="sidebar-pl-count">Danh sách phát • {pl.videos.length} bài hát</small>
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+
+                {!user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && (
+                  <li className={`sidebar-lib-row${pathname.startsWith('/playlists') ? ' active' : ''}`}>
+                    <NavLink
+                      to="/playlists"
+                      className="sidebar-lib-item"
+                      onClick={() => setMobileLibraryOpen(false)}
+                    >
+                      <span className="sidebar-lib-art" aria-hidden="true">
+                        <ListMusic size={20} />
+                      </span>
+                      <span className="sidebar-pl-meta">
+                        <strong className="sidebar-pl-name">Danh sách đã lưu</strong>
+                        <small className="sidebar-pl-count">Danh sách phát • Cá nhân</small>
+                      </span>
+                    </NavLink>
+                  </li>
+                )}
+              </ul>
+
+              {!user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && (
+                <div className="sidebar-pl-guest-card">
+                  <strong>Tạo danh sách phát đầu tiên</strong>
+                  <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
+                  <button type="button" className="sidebar-pl-guest-cta" onClick={goToLogin}>
+                    Đăng nhập
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        </>
+      )}
 
       {/* Mobile Full-Screen Now Playing Sheet */}
       <NowPlayingSheet
@@ -3009,6 +3234,19 @@ export default function App() {
         loading={youtubeSelection ? Boolean(youtubePlayback?.loading) : playerState.phase === 'loading'}
         error={youtubeSelection ? (youtubePlayback?.error ?? null) : playerState.error}
         onRetry={youtubeSelection ? () => youtubeControls.current?.toggle() : () => player.toggle()}
+        shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+        onToggleShuffle={toggleShuffle}
+        repeat={repeat}
+        onCycleRepeat={handleCycleRepeat}
+        sourceLabel={youtubeSelection?.queueName}
+        onOpenLyrics={() => {
+          setIsMobileSheetOpen(false);
+          setRightPanelState({ mode: 'lyrics', direction: 'none' });
+        }}
+        onOpenQueue={() => {
+          setIsMobileSheetOpen(false);
+          setRightPanelState({ mode: 'queue', direction: 'none' });
+        }}
       />
 
       {/* Sidebar Playlist Context Menu */}

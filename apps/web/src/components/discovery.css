@@ -473,8 +473,16 @@
 }
 
 @media (max-width: 768px) {
+  .discovery-greeting-section h1 {
+    font-size: clamp(24px, 7vw, 32px);
+  }
+
   .discovery-auth-teaser-text p {
     white-space: normal;
+  }
+
+  .discovery-filter-bar {
+    flex-wrap: nowrap;
   }
 
   .discovery-shelf-grid {
@@ -483,8 +491,8 @@
   }
 
   .discovery-shelf-carousel li {
-    flex: 0 0 154px;
-    width: 154px;
+    flex: 0 0 156px;
+    width: 156px;
   }
 }
 
@@ -495,8 +503,13 @@
     gap: 12px;
   }
 
+  .discovery-radio-actions {
+    width: 100%;
+    gap: 8px;
+  }
+
   .discovery-radio-actions :is(.discovery-radio-play, .discovery-radio-library) {
-    height: 40px;
+    height: 44px;
     padding: 0 16px;
     font-size: 13px;
   }

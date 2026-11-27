@@ -67,10 +67,21 @@ it('renders filter pills and shows teaser banner for guest accounts', () => {
     expect(host.querySelectorAll('.daily-mix-mood-bar')).toHaveLength(0);
     expect(host.querySelectorAll('.discovery-filter-bar')).toHaveLength(1);
 
-    // Daily Mix cards show at most 2 compact text lines (title + subtitle)
+    // Daily Mix Editorial Poster cards: 4 cards with 01-04 numbers, counts, and dynamic artist copy
     expect(host.querySelectorAll('.daily-mix-reason')).toHaveLength(0);
     expect(host.querySelectorAll('.daily-mix-preview')).toHaveLength(0);
-    expect(host.querySelectorAll('.daily-mix-card').length).toBe(4);
+    const mixCards = host.querySelectorAll('.daily-mix-card');
+    expect(mixCards.length).toBe(4);
+    expect([...host.querySelectorAll('.daily-mix-poster-num')].map((el) => el.textContent)).toEqual([
+      '01',
+      '02',
+      '03',
+      '04',
+    ]);
+    expect(host.querySelectorAll('.daily-mix-count')).toHaveLength(4);
+    const firstMixDesc = host.querySelector('.daily-mix-theme')?.textContent ?? '';
+    expect(firstMixDesc.length).toBeGreaterThan(0);
+    expect(firstMixDesc).toContain(',');
 
     // Filter pills rendered
     const pills = host.querySelectorAll('.discovery-filter-pill');
@@ -229,6 +240,29 @@ it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized re
     expect(host.querySelector('header h1')?.textContent).toContain('Ngọc');
     const remountMix = readMix1Queue();
     expect(remountMix).toEqual(mixAfter);
+
+    // Active Mix playing state shows Pause icon and toggles playback on click
+    const onTogglePlayback = vi.fn();
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+        activeQueueName="Daily Mix 1"
+        activeTrackId={mixAfter[0]}
+        activePlaying={true}
+        onTogglePlayback={onTogglePlayback}
+      />
+    </MemoryRouter>));
+    const playingCard = host.querySelector<HTMLButtonElement>('.daily-mix-card.is-playing')!;
+    expect(playingCard).not.toBeNull();
+    expect(playingCard.dataset.playing).toBe('true');
+    expect(playingCard.querySelector('.daily-mix-pause-icon')).not.toBeNull();
+    onPlayYouTube.mockClear();
+    act(() => playingCard.click());
+    expect(onTogglePlayback).toHaveBeenCalledOnce();
+    expect(onPlayYouTube).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

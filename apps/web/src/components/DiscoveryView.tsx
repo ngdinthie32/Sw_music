@@ -42,6 +42,10 @@ export interface DiscoveryViewProps {
   onPlayAudio?: (track: Track) => void;
   onPlayRadio?: () => void;
   onPlayYouTube?: (selection: YouTubeSelection) => void;
+  activeQueueName?: string;
+  activeTrackId?: string | null;
+  activePlaying?: boolean;
+  onTogglePlayback?: () => void;
 }
 
 const ARTIST_SHELF_MATCHERS: Record<string, string[]> = {
@@ -138,7 +142,11 @@ export function DiscoveryView({
   recentPlayed = [],
   onPlayAudio,
   onPlayRadio,
-  onPlayYouTube
+  onPlayYouTube,
+  activeQueueName,
+  activeTrackId,
+  activePlaying = false,
+  onTogglePlayback,
 }: DiscoveryViewProps) {
   const { pathname, search } = useLocation();
   const [filter, setFilter] = useState<DiscoveryFilter>('all');
@@ -380,6 +388,10 @@ export function DiscoveryView({
         <DailyMixesSection
           onPlayYouTube={onPlayYouTube}
           recentTrackIds={recentTrackIds}
+          activeQueueName={activeQueueName}
+          activeTrackId={activeTrackId}
+          activePlaying={activePlaying}
+          onTogglePlayback={onTogglePlayback}
         />
       )}
 

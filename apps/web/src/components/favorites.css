@@ -173,19 +173,26 @@
 
 @container (max-width: 660px) {
   .favorites-hero {
+    flex-direction: column;
     align-items: center;
+    text-align: center;
+    gap: 16px;
   }
 
   .favorites-hero h1 {
-    font-size: clamp(26px, 7cqw, 44px);
+    font-size: clamp(24px, 7cqw, 38px);
   }
 
   .favorites-cover {
-    width: clamp(88px, 26cqw, 140px);
+    width: 180px;
+  }
+
+  .favorites-controls {
+    justify-content: center;
   }
 
   .favorites-tracks .track-row {
-    grid-template-columns: 40px minmax(0, 1fr) 44px 44px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
     gap: 0 4px;
     padding-inline: 2px;
   }
@@ -198,8 +205,8 @@
   .favorites-tracks .track-artwork-thumb {
     grid-column: 1;
     grid-row: 1;
-    width: 38px;
-    height: 38px;
+    width: 42px;
+    height: 42px;
   }
 
   .favorites-tracks .track-main-info {
@@ -219,6 +226,11 @@
   .favorites-tracks .track-save-action {
     grid-column: 4;
     grid-row: 1;
+  }
+
+  .favorites-tracks .track-action-btn {
+    width: 44px;
+    height: 44px;
   }
 
   .favorites-tracks .track-attribution {

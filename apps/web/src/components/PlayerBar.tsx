@@ -108,6 +108,7 @@ export function PlayerBar({
   const audibleVolume = currentMuted ? 0 : currentVolume;
 
   const isYouTube = Boolean(youtube?.video);
+  const hasActiveTrack = Boolean(isYouTube || state.track);
   const isLoading = isYouTube ? Boolean(youtube?.loading) : state.phase === 'loading';
   const isBuffering = isYouTube ? false : state.phase === 'buffering';
   const playing = isYouTube ? Boolean(youtube?.playing) : state.playing;
@@ -190,7 +191,7 @@ export function PlayerBar({
   }, [shortcutsEnabled]);
 
   return (
-    <footer className="player-bar" aria-label="Trình phát nhạc">
+    <footer className={`player-bar${hasActiveTrack ? '' : ' player-bar--empty'}`} aria-label="Trình phát nhạc">
       {/* Left: Track Information */}
       <div className="player-track-info">
         <div className="player-track-summary">
@@ -200,7 +201,7 @@ export function PlayerBar({
                 key={artwork}
                 src={artwork}
                 alt=""
-                className={`player-thumb-img${isYouTube ? ' is-yt' : ''}`}
+                className={`player-thumb-img${isYouTube || artwork.includes('i.ytimg.com') ? ' is-yt' : ''}`}
                 onError={(e) => {
                   const thumbWrap = e.currentTarget.parentElement;
                   if (thumbWrap) thumbWrap.style.display = 'none';
