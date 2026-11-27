@@ -263,7 +263,7 @@
   background: var(--surface-card);
   text-align: start;
   overflow: hidden;
-  transition: background-color var(--tr), box-shadow var(--tr);
+  transition: background-color 160ms var(--ease), box-shadow 160ms var(--ease);
 }
 
 .discovery-track-art {
@@ -431,6 +431,10 @@
   .discovery-radio-actions .discovery-radio-play:hover:not(:disabled) {
     background: #e4e4e7;
     transform: scale(1.02);
+  }
+
+  .discovery-radio-actions .discovery-radio-play:active:not(:disabled) {
+    transform: scale(0.96);
   }
 
   .discovery-radio-actions .discovery-radio-library:hover {

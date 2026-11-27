@@ -68,6 +68,10 @@
 
 .pl-track-duration {
   flex: none;
+  min-width: 68px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   font-size: 12.5px;
 }
 
@@ -196,8 +200,8 @@
   width: min(524px, calc(100vw - 32px));
   background: #242429;
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  border: 0;
+  box-shadow: var(--glass-edge), 0 24px 60px rgba(0, 0, 0, 0.65);
   padding: 24px;
   color: #f4f4f5;
   animation: plEditPopIn 180ms var(--ease);
@@ -339,7 +343,7 @@
 }
 
 .pl-edit-save-btn:active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .pl-mobile-switcher {
@@ -476,30 +480,36 @@
 
 .pl-track-index {
   position: relative;
-  width: 28px;
-  height: 28px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
   flex: none;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
+.pl-track-num {
+  grid-area: 1 / 1;
+}
+
 .pl-tracks-header.is-compact .pl-track-index,
 .pl-track-row.is-compact .pl-track-index {
   width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  height: 36px;
   line-height: 1;
 }
 
 .pl-drag-handle {
-  display: none;
+  display: inline-flex;
   position: absolute;
   left: -14px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
 }
 
 .pl-track-row.is-draggable:is(:hover, :focus-within) .pl-drag-handle {
-  display: inline-flex;
+  opacity: 0.75;
 }
 
 .pl-track-main {
@@ -563,9 +573,11 @@
 .pl-empty-playlist {
   align-items: flex-start;
   text-align: left;
-  padding: 12px 0 4px;
+  padding: 18px 20px;
   border: 0;
-  background: transparent;
+  border-radius: 12px;
+  background: var(--surface-card);
+  box-shadow: var(--glass-edge);
 }
 
 .pl-empty-playlist p {

@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Disc3, ListMusic } from 'lucide-react';
+import { Disc3, Music } from 'lucide-react';
 import { resolveOfficialYouTubeId } from '@swmusic/contracts';
 import type { PlaylistVideoItem } from '../player/personalPlaylists';
 
@@ -23,7 +23,10 @@ export function PlaylistCoverArtwork({
   variant?: 'thumb' | 'hero';
 }) {
   const artworkVideos = useMemo(
-    () => videos.map((v) => ({ item: v, url: getPlaylistVideoArtwork(v), yt: isYouTubeVideoItem(v) })),
+    () => videos.map((v) => {
+      const url = getPlaylistVideoArtwork(v);
+      return { item: v, url, yt: isYouTubeVideoItem(v) || url.includes('i.ytimg.com') };
+    }),
     [videos],
   );
 
@@ -58,7 +61,7 @@ export function PlaylistCoverArtwork({
 
   return (
     <span className="pl-cover-fallback" aria-hidden="true">
-      <ListMusic size={variant === 'hero' ? 48 : 18} strokeWidth={1.75} />
+      <Music size={variant === 'hero' ? 48 : 22} strokeWidth={1.75} />
     </span>
   );
 }

@@ -251,6 +251,10 @@
     transform: translateY(0) scale(1.06);
   }
 
+  .album-quick-play:active:not(:disabled) {
+    transform: translateY(0) scale(0.95);
+  }
+
   .album-card:hover .album-cover-img {
     transform: scale(1.04);
   }

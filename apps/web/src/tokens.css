@@ -33,17 +33,14 @@
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.56);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.72);
 
-  --sidebar-width: 280px;
+  --sidebar-width: 288px;
   --topbar-height: 56px;
   --content-gutter: 28px;
   --content-top: 24px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 
-  --scrollbar-thumb: rgba(255, 255, 255, 0.32);
-  --scrollbar-track: transparent;
-
-  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --tr: 150ms var(--ease);
 }

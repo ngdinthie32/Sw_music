@@ -1929,9 +1929,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('.auth-back-btn')!.click());
     expect(container.querySelector('.pl-guest-page')).not.toBeNull();
 
-    const discoverNav = [...container.querySelectorAll<HTMLAnchorElement>('.sidebar nav a')].find((a) =>
-      a.getAttribute('href') === '/',
-    )!;
+    const discoverNav = container.querySelector<HTMLAnchorElement>('.topbar a[href="/"]')!;
+    expect(discoverNav).not.toBeNull();
     await act(async () => discoverNav.click());
     const firstCard = container.querySelector<HTMLButtonElement>('.discovery-track-card .discovery-track-play, .discovery-track-card')!;
     expect(firstCard).not.toBeNull();
@@ -2276,7 +2275,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(shell.querySelector('.rp-header-text p')?.textContent).toBe('Danh Sách B');
 
     // 5. Navigating away from /playlists auto-closes playlist-add
-    const discoverLink = container.querySelector<HTMLAnchorElement>('.sidebar nav a[href="/"]')!;
+    const discoverLink = container.querySelector<HTMLAnchorElement>('.topbar a[href="/"]')!;
+    expect(discoverLink).not.toBeNull();
     await act(async () => discoverLink.click());
     expect(shell.getAttribute('data-open')).toBe('false');
     expect(shell.getAttribute('data-mode')).toBe('none');
@@ -2372,5 +2372,87 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
     }
+  });
+
+  it('Test 21 (Polish 3C): Topbar hosts Khám phá & Album, and Sidebar renders Spotify Library with chips, sort, inline search, and pinned routes', async () => {
+    window.localStorage.clear();
+    const AUTH_USER = { id: 'usr_polish_3c', email: '3c@example.com', displayName: 'Polish 3C' };
+    window.localStorage.setItem(
+      `swmusic.youtube-playlists.v1.${AUTH_USER.id}`,
+      JSON.stringify([
+        { id: 'pl_z', name: 'Zebra Chill', videos: [] },
+        { id: 'pl_a', name: 'Acoustic Morning', videos: [] },
+      ]),
+    );
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    // Topbar has Khám phá (/) & Album (/albums) next to TopbarSearch
+    const topbarHome = container.querySelector<HTMLAnchorElement>('.topbar .topbar-home-btn');
+    const topbarAlbum = container.querySelector<HTMLAnchorElement>('.topbar .topbar-album-btn');
+    expect(topbarHome?.getAttribute('href')).toBe('/');
+    expect(topbarAlbum?.getAttribute('href')).toBe('/albums');
+    expect(topbarAlbum?.textContent).toContain('Album');
+
+    // Old sidebar nav links are removed; Library header & pinned routes exist
+    expect(container.querySelector('.sidebar nav')).toBeNull();
+    expect(container.querySelector('.sidebar .sidebar-heading')?.textContent).toBe('Thư viện');
+    expect(container.querySelector('.sidebar a[href="/favorites"]')?.textContent).toContain('Bài hát yêu thích');
+    expect(container.querySelector('.sidebar a[href="/library"]')?.textContent).toContain('Thư viện cục bộ');
+
+    // Sort toggles Gần đây <-> Tên A–Z
+    const sortBtn = container.querySelector<HTMLButtonElement>('.sidebar-sort-btn')!;
+    expect(sortBtn.textContent).toContain('Gần đây');
+    expect([...container.querySelectorAll('.sidebar-pl-row .sidebar-pl-name')].map((el) => el.textContent)).toEqual([
+      'Zebra Chill',
+      'Acoustic Morning',
+    ]);
+    await act(async () => sortBtn.click());
+    expect(sortBtn.textContent).toContain('Tên A–Z');
+    expect([...container.querySelectorAll('.sidebar-pl-row .sidebar-pl-name')].map((el) => el.textContent)).toEqual([
+      'Acoustic Morning',
+      'Zebra Chill',
+    ]);
+
+    // Filter chips narrow items & show reset (X) chip (compact labels: Playlist, Yêu thích, Cục bộ)
+    const chipTexts = [...container.querySelectorAll<HTMLButtonElement>('.sidebar-chip')].map((b) => b.textContent?.trim());
+    expect(chipTexts).toEqual(['Playlist', 'Yêu thích', 'Cục bộ']);
+    const favChip = [...container.querySelectorAll<HTMLButtonElement>('.sidebar-chip')].find((b) =>
+      b.textContent?.includes('Yêu thích')
+    )!;
+    await act(async () => favChip.click());
+    expect(favChip.classList.contains('is-active')).toBe(true);
+    expect(container.querySelector('.sidebar-chip-reset')).not.toBeNull();
+    expect(container.querySelector('.sidebar a[href="/favorites"]')).not.toBeNull();
+    expect(container.querySelector('.sidebar a[href="/library"]')).toBeNull();
+    expect(container.querySelectorAll('.sidebar-pl-row')).toHaveLength(0);
+
+    // Reset chip restores all items
+    await act(async () => container.querySelector<HTMLButtonElement>('.sidebar-chip-reset')!.click());
+    expect(container.querySelector('.sidebar-chip-reset')).toBeNull();
+    expect(container.querySelectorAll('.sidebar-pl-row')).toHaveLength(2);
+
+    // Inline search opens on click and closes on Escape
+    const searchToggle = container.querySelector<HTMLButtonElement>('.sidebar-pl-search-btn')!;
+    await act(async () => searchToggle.click());
+    const filterInput = container.querySelector<HTMLInputElement>('.sidebar-pl-filter input')!;
+    expect(filterInput).not.toBeNull();
+    await act(async () => {
+      filterInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('.sidebar-pl-filter')).toBeNull();
   });
 });

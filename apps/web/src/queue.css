@@ -18,19 +18,19 @@
 }
 
 .sp-queue-nav {
-  height: var(--topbar-height);
-  min-height: var(--topbar-height);
-  padding: 0 14px 0 18px;
+  min-height: 76px;
+  padding: 20px 18px 14px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
 .sp-queue-tabs {
   gap: 20px;
-  height: 100%;
+  min-height: 40px;
 }
 
 .sp-queue-tab {
-  height: 100%;
+  height: 40px;
   padding: 0 2px;
   font-size: 14px;
   font-weight: 600;
@@ -38,7 +38,7 @@
 
 .sp-tab-indicator {
   position: absolute;
-  bottom: 0;
+  bottom: -14px;
   left: 0;
   right: 0;
   height: 2px;
@@ -47,8 +47,15 @@
 }
 
 .sp-queue-close-btn {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--text-secondary);
+}
+
+.sp-queue-close-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f4f5;
 }
 
 .sp-inline-notice {
@@ -172,10 +179,10 @@
 }
 
 .sp-thumb {
-  width: 46px;
-  height: 46px;
-  min-width: 46px;
-  border-radius: 6px;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  border-radius: 8px;
 }
 
 .sp-thumb-hover {
@@ -275,7 +282,7 @@
   inset: auto;
   margin: 0;
   transform-origin: top right;
-  transition: opacity var(--tr), transform var(--tr);
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
 }
 
 @starting-style {

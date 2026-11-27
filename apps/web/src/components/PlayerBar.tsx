@@ -100,6 +100,7 @@ export function PlayerBar({
     } catch {}
     return false;
   });
+  const [scrubbingVolume, setScrubbingVolume] = useState(false);
 
   const isControlled = controlledVolume !== undefined;
   const currentVolume = isControlled ? controlledVolume : internalVolume;
@@ -349,7 +350,7 @@ export function PlayerBar({
           {queueCount > 0 && <span className="player-queue-count" aria-hidden="true">{queueCount}</span>}
         </button>
 
-        <div className="volume-control">
+        <div className="volume-control" data-scrubbing={scrubbingVolume ? 'true' : undefined}>
           <button type="button" className="ctrl-btn" onClick={toggleMute} aria-label={audibleVolume === 0 ? 'Bật âm' : 'Tắt âm'}>
             {audibleVolume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
@@ -361,7 +362,16 @@ export function PlayerBar({
             max="1"
             step="0.05"
             value={audibleVolume}
+            data-scrubbing={scrubbingVolume ? 'true' : undefined}
             style={{'--range-progress': `${audibleVolume * 100}%`} as CSSProperties}
+            onPointerDown={(event) => {
+              if (!event.isPrimary || event.button !== 0) return;
+              setScrubbingVolume(true);
+              try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+            }}
+            onPointerUp={() => setScrubbingVolume(false)}
+            onPointerCancel={() => setScrubbingVolume(false)}
+            onLostPointerCapture={() => setScrubbingVolume(false)}
             onChange={(e) => handleVolumeChange(Number(e.target.value))}
           />
         </div>

@@ -4,6 +4,9 @@ import {
   AudioLines,
   ChevronLeft,
   ChevronRight,
+  Compass,
+  Home,
+  ListFilter,
   ListPlus,
   ListStart,
   Disc3,
@@ -11,6 +14,7 @@ import {
   Library,
   MoreHorizontal,
   Pencil,
+  Pin,
   Play,
   Plus,
   Search,
@@ -200,8 +204,10 @@ export default function App() {
   const rightPanelMode = rightPanelState.mode;
   const [addPanelPlaylistId, setAddPanelPlaylistId] = useState<string | null>(null);
   type SidebarMode = 'collapsed' | 'default' | 'expanded';
+  type SidebarCategory = 'all' | 'playlists' | 'favorites' | 'local';
+  type SidebarSortMode = 'recent' | 'alpha';
   const SIDEBAR_STORAGE_KEY = 'sw_sidebar_state_v1';
-  const DEFAULT_SIDEBAR_WIDTH = 280;
+  const DEFAULT_SIDEBAR_WIDTH = 288;
   const MIN_SIDEBAR_WIDTH = 240;
   const MAX_SIDEBAR_WIDTH = 420;
   const [sidebarPrefs, setSidebarPrefs] = useState<{ mode: SidebarMode; width: number }>(() => {
@@ -623,13 +629,20 @@ export default function App() {
     event.preventDefault();
     const resizerEl = event.currentTarget;
     try { resizerEl.setPointerCapture(event.pointerId); } catch {}
+    appRef.current?.setAttribute('data-resizing', 'true');
     setIsResizingSidebar(true);
 
     let draftWidth = sidebarPrefs.width;
     let draftCollapsed = sidebarModeRef.current === 'collapsed';
+    let rafId = 0;
+    let pendingX: number | null = null;
 
-    const onPointerMove = (moveEvent: PointerEvent) => {
-      if (moveEvent.clientX < 160) {
+    const applyResize = () => {
+      rafId = 0;
+      if (pendingX === null) return;
+      const clientX = pendingX;
+      pendingX = null;
+      if (clientX < 160) {
         if (!draftCollapsed) {
           draftCollapsed = true;
           appRef.current?.setAttribute('data-sidebar-mode', 'collapsed');
@@ -640,11 +653,23 @@ export default function App() {
         draftCollapsed = false;
         appRef.current?.setAttribute('data-sidebar-mode', 'default');
       }
-      draftWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(moveEvent.clientX)));
-      appRef.current?.style.setProperty('--sidebar-custom-width', `${draftWidth}px`);
+      draftWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(clientX)));
+      appRef.current?.style.setProperty('--sidebar-w', `${draftWidth}px`);
+    };
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      pendingX = moveEvent.clientX;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(applyResize);
+      }
     };
 
     const onPointerUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        applyResize();
+      }
+      appRef.current?.removeAttribute('data-resizing');
       setIsResizingSidebar(false);
       setSidebarPrefs((prev) => ({
         mode: draftCollapsed ? 'collapsed' : 'default',
@@ -1692,19 +1717,44 @@ export default function App() {
   const sidebarAddBtnRef = useRef<HTMLButtonElement>(null);
   const guestPopoverRef = useRef<HTMLDivElement>(null);
 
+  const [sidebarCategory, setSidebarCategory] = useState<SidebarCategory>('all');
+  const [sidebarSortMode, setSidebarSortMode] = useState<SidebarSortMode>('recent');
   const [sidebarPlFilterOpen, setSidebarPlFilterOpen] = useState(false);
   const [sidebarPlFilter, setSidebarPlFilter] = useState('');
   const [sidebarMenu, setSidebarMenu] = useState<SidebarPlaylistMenuState | null>(null);
   const [sidebarMenuCoords, setSidebarMenuCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
   const sidebarMenuRef = useRef<HTMLDivElement>(null);
+  const sidebarChipsRef = useRef<HTMLDivElement>(null);
+  const [chipsOverflow, setChipsOverflow] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+
+  const updateChipsOverflow = useCallback(() => {
+    const el = sidebarChipsRef.current;
+    if (!el) {
+      setChipsOverflow((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setChipsOverflow((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, []);
+
+  useEffect(() => {
+    updateChipsOverflow();
+    const el = sidebarChipsRef.current;
+    if (!el) return;
+    const onResize = () => updateChipsOverflow();
+    window.addEventListener('resize', onResize);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    observer?.observe(el);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      observer?.disconnect();
+    };
+  }, [sidebarCategory, sidebarPrefs.mode, sidebarPrefs.width, updateChipsOverflow]);
 
   useEffect(() => {
     if (user) setGuestPopoverOpen(false);
-    if (!user || sidebarPlaylists.length < 4) {
-      setSidebarPlFilterOpen(false);
-      setSidebarPlFilter('');
-    }
-  }, [sidebarPlaylists.length, user]);
+  }, [user]);
 
   const closeGuestPopover = useCallback((restoreFocus = false) => {
     if (supportsPopover && guestPopoverRef.current?.matches(':popover-open')) {
@@ -2013,14 +2063,35 @@ export default function App() {
     items[nextIdx]?.focus({ preventScroll: true });
   }
 
-  const filteredSidebarPlaylists = useMemo(() => {
-    if (!sidebarPlFilterOpen || !sidebarPlFilter.trim()) return sidebarPlaylists;
+  const matchesSidebarQuery = useCallback((label: string) => {
+    if (!sidebarPlFilterOpen || !sidebarPlFilter.trim()) return true;
     const normTerm = normalizeMusicQuery(sidebarPlFilter);
     const rawTerm = sidebarPlFilter.trim().toLocaleLowerCase('vi');
-    return sidebarPlaylists.filter((pl) =>
-      normTerm ? normalizeMusicQuery(pl.name).includes(normTerm) : pl.name.toLocaleLowerCase('vi').includes(rawTerm),
-    );
-  }, [sidebarPlFilter, sidebarPlFilterOpen, sidebarPlaylists]);
+    return normTerm
+      ? normalizeMusicQuery(label).includes(normTerm)
+      : label.toLocaleLowerCase('vi').includes(rawTerm);
+  }, [sidebarPlFilter, sidebarPlFilterOpen]);
+
+  const filteredSidebarPlaylists = useMemo(() => {
+    const filtered = sidebarPlaylists.filter((pl) => matchesSidebarQuery(pl.name));
+    if (sidebarSortMode === 'alpha') {
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    }
+    return filtered;
+  }, [matchesSidebarQuery, sidebarPlaylists, sidebarSortMode]);
+
+  const showPinnedFavorites = (sidebarCategory === 'all' || sidebarCategory === 'favorites')
+    && matchesSidebarQuery('Bài hát yêu thích');
+  const showPinnedLocal = (sidebarCategory === 'all' || sidebarCategory === 'local')
+    && matchesSidebarQuery('Thư viện cục bộ');
+  const showPlaylistItems = sidebarCategory === 'all' || sidebarCategory === 'playlists';
+  const showSavedPlaylistsFallback = showPlaylistItems
+    && (!user || sidebarPlaylists.length === 0)
+    && matchesSidebarQuery('Danh sách đã lưu');
+  const hasVisibleSidebarItems = showPinnedFavorites
+    || showPinnedLocal
+    || (Boolean(user) && showPlaylistItems && filteredSidebarPlaylists.length > 0)
+    || showSavedPlaylistsFallback;
 
   const handleToggleAddPanel = useCallback((playlistId?: string) => {
     if (playlistId) setAddPanelPlaylistId(playlistId);
@@ -2100,7 +2171,8 @@ export default function App() {
         + (isResizingSidebar ? ' is-resizing' : '')
       }
       data-sidebar-mode={sidebarPrefs.mode}
-      style={!isAuthScreen ? ({ '--sidebar-custom-width': `${sidebarPrefs.width}px` } as CSSProperties) : undefined}
+      data-resizing={isResizingSidebar ? 'true' : undefined}
+      style={!isAuthScreen ? ({ '--sidebar-w': `${sidebarPrefs.width}px` } as CSSProperties) : undefined}
     >
       <a className="skip-link" href="#main">Đến nội dung chính</a>
 
@@ -2132,25 +2204,41 @@ export default function App() {
             </button>
           </div>
         </div>
-        <TopbarSearch
-          query={query}
-          onQueryChange={setQuery}
-          pathname={pathname}
-          isPaletteOpen={paletteOpen}
-          recentSearches={recentSearches}
-          onSaveRecent={saveRecentSearch}
-          onRemoveRecent={removeRecentSearch}
-          onClearRecentAll={clearRecentSearches}
-          onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
-          albums={CURATED_ALBUMS}
-          curatedTracks={allSearchableTracks}
-          libraryTracks={libraryTracksList}
-          onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
-          onPlayYouTube={openYouTube}
-          onPlayAlbum={handlePlayAlbum}
-          onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
-          onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
-        />
+        <div className="topbar-center">
+          <nav className="topbar-global-nav" aria-label="Điều hướng chính">
+            <NavLink to="/" end className="topbar-home-btn" aria-label="Khám phá" title="Khám phá">
+              <Home size={20} aria-hidden="true" />
+            </NavLink>
+            <NavLink
+              to="/albums"
+              className={({ isActive }) => `topbar-album-btn${isActive || pathname.startsWith('/album/') ? ' active' : ''}`}
+              aria-label="Album"
+              title="Album"
+            >
+              <Disc3 size={18} aria-hidden="true" />
+              <span>Album</span>
+            </NavLink>
+          </nav>
+          <TopbarSearch
+            query={query}
+            onQueryChange={setQuery}
+            pathname={pathname}
+            isPaletteOpen={paletteOpen}
+            recentSearches={recentSearches}
+            onSaveRecent={saveRecentSearch}
+            onRemoveRecent={removeRecentSearch}
+            onClearRecentAll={clearRecentSearches}
+            onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
+            albums={CURATED_ALBUMS}
+            curatedTracks={allSearchableTracks}
+            libraryTracks={libraryTracksList}
+            onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+            onPlayYouTube={openYouTube}
+            onPlayAlbum={handlePlayAlbum}
+            onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+            onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+          />
+        </div>
         <div className="topbar-actions">
           <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
           {user ? (
@@ -2173,208 +2261,345 @@ export default function App() {
         </div>
       </header>
 
-      {/* Desktop Left Sidebar */}
-      <aside className="sidebar">
-        <div className="sidebar-top-row">
-          <span className="sidebar-heading">Không gian nghe</span>
-          <button
-            type="button"
-            className="sidebar-collapse-btn"
-            aria-label={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
-            title={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
-            onClick={toggleSidebarCollapse}
-          >
-            {sidebarPrefs.mode === 'collapsed' ? (
-              <PanelLeftOpen size={17} aria-hidden="true" />
-            ) : (
-              <PanelLeftClose size={17} aria-hidden="true" />
+      {/* Desktop Left Sidebar ("Thư viện") */}
+      <aside className="sidebar" aria-label="Thư viện">
+        <div className="sidebar-lib-header">
+          <div className="sidebar-lib-header-left">
+            <button
+              type="button"
+              className="sidebar-collapse-btn"
+              aria-label={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng Thư viện' : 'Thu gọn Thư viện'}
+              title={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng Thư viện' : 'Thu gọn Thư viện'}
+              onClick={toggleSidebarCollapse}
+            >
+              {sidebarPrefs.mode === 'collapsed' ? (
+                <PanelLeftOpen size={18} aria-hidden="true" />
+              ) : (
+                <PanelLeftClose size={18} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="sidebar-heading"
+              onClick={toggleSidebarCollapse}
+            >
+              Thư viện
+            </button>
+          </div>
+          <div className="sidebar-pl-actions">
+            <button
+              ref={sidebarAddBtnRef}
+              type="button"
+              className="sidebar-pl-add"
+              aria-label="Tạo danh sách phát"
+              aria-expanded={!user ? guestPopoverOpen : undefined}
+              aria-controls={!user && guestPopoverOpen ? 'sidebar-auth-popover' : undefined}
+              title="Tạo danh sách phát"
+              onClick={handleSidebarCreatePlaylist}
+            >
+              <Plus size={16} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-pl-expand-btn"
+              aria-label={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ Thư viện' : 'Mở rộng Thư viện'}
+              aria-pressed={sidebarPrefs.mode === 'expanded'}
+              title={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ Thư viện' : 'Mở rộng Thư viện'}
+              onClick={toggleSidebarExpand}
+            >
+              {sidebarPrefs.mode === 'expanded' ? (
+                <Minimize2 size={15} aria-hidden="true" />
+              ) : (
+                <Maximize2 size={15} aria-hidden="true" />
+              )}
+            </button>
+            {guestPopoverOpen && !user && (
+              <div
+                ref={guestPopoverRef}
+                id="sidebar-auth-popover"
+                className="sidebar-auth-popover"
+                aria-labelledby="sidebar-auth-popover-title"
+                {...(supportsPopover ? { popover: 'auto' as const } : {})}
+                style={{ left: `${guestPopoverCoords.left}px`, top: `${guestPopoverCoords.top}px` }}
+                onToggle={(event) => {
+                  if ((event as unknown as { newState?: string }).newState === 'closed') {
+                    setGuestPopoverOpen(false);
+                  }
+                }}
+              >
+                <h3 id="sidebar-auth-popover-title">Tạo danh sách phát</h3>
+                <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn</p>
+                <div className="sidebar-auth-popover-actions">
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => closeGuestPopover(true)}
+                  >
+                    Để sau
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => {
+                      closeGuestPopover(false);
+                      goToLogin();
+                    }}
+                  >
+                    Đăng nhập
+                  </button>
+                </div>
+              </div>
             )}
-          </button>
-        </div>
-        <div className="nav-group">
-          <span className="nav-label">Nghe nhạc</span>
-          <nav aria-label="Nghe nhạc">
-            <NavLink to="/" end aria-label="Khám phá" title="Khám phá">
-              <Disc3 size={18} aria-hidden="true" />
-              <span>Khám phá</span>
-            </NavLink>
-            <NavLink to="/albums" aria-label="Album" title="Album">
-              <Disc3 size={18} aria-hidden="true" />
-              <span>Album</span>
-            </NavLink>
-            <NavLink to="/favorites" aria-label="Yêu thích" title="Yêu thích">
-              <Heart size={18} aria-hidden="true" />
-              <span>Yêu thích</span>
-            </NavLink>
-            <NavLink to="/library" aria-label="Thư viện" title="Thư viện">
-              <Library size={18} aria-hidden="true" />
-              <span>Thư viện</span>
-            </NavLink>
-            <NavLink to="/playlists" aria-label="Danh sách đã lưu" title="Danh sách đã lưu">
-              <ListMusic size={18} aria-hidden="true" />
-              <span>Danh sách đã lưu</span>
-            </NavLink>
-          </nav>
+          </div>
         </div>
 
-        <section className="sidebar-playlists" aria-label="Danh sách phát">
-          <div className="sidebar-playlists-header">
-            <span>Danh sách phát</span>
-            <div className="sidebar-pl-actions">
-              {user && sidebarPlaylists.length >= 4 && (
+        <div className="sidebar-collapsed-divider" aria-hidden="true" />
+
+        <div className="sidebar-lib-toolbar">
+          <div className="sidebar-lib-chips-wrap">
+            {chipsOverflow.left && (
+              <button
+                type="button"
+                className="sidebar-chips-scroll-btn is-left"
+                aria-label="Cuộn bộ lọc sang trái"
+                onClick={() => sidebarChipsRef.current?.scrollBy({ left: -120, behavior: 'smooth' })}
+              >
+                <ChevronLeft size={13} aria-hidden="true" />
+              </button>
+            )}
+            <div
+              ref={sidebarChipsRef}
+              className="sidebar-lib-chips"
+              role="group"
+              aria-label="Lọc mục Thư viện"
+              data-overflow-left={chipsOverflow.left ? 'true' : undefined}
+              data-overflow-right={chipsOverflow.right ? 'true' : undefined}
+              onScroll={updateChipsOverflow}
+            >
+              {sidebarCategory !== 'all' && (
+                <button
+                  type="button"
+                  className="sidebar-chip-reset"
+                  aria-label="Xóa bộ lọc Thư viện"
+                  title="Tất cả"
+                  onClick={() => setSidebarCategory('all')}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className={`sidebar-chip${sidebarCategory === 'playlists' ? ' is-active' : ''}`}
+                aria-pressed={sidebarCategory === 'playlists'}
+                onClick={() => setSidebarCategory((prev) => (prev === 'playlists' ? 'all' : 'playlists'))}
+              >
+                Playlist
+              </button>
+              <button
+                type="button"
+                className={`sidebar-chip${sidebarCategory === 'favorites' ? ' is-active' : ''}`}
+                aria-pressed={sidebarCategory === 'favorites'}
+                onClick={() => setSidebarCategory((prev) => (prev === 'favorites' ? 'all' : 'favorites'))}
+              >
+                Yêu thích
+              </button>
+              <button
+                type="button"
+                className={`sidebar-chip${sidebarCategory === 'local' ? ' is-active' : ''}`}
+                aria-pressed={sidebarCategory === 'local'}
+                onClick={() => setSidebarCategory((prev) => (prev === 'local' ? 'all' : 'local'))}
+              >
+                Cục bộ
+              </button>
+            </div>
+            {chipsOverflow.right && (
+              <button
+                type="button"
+                className="sidebar-chips-scroll-btn is-right"
+                aria-label="Cuộn bộ lọc sang phải"
+                onClick={() => sidebarChipsRef.current?.scrollBy({ left: 120, behavior: 'smooth' })}
+              >
+                <ChevronRight size={13} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="sidebar-lib-controls">
+            <div className="sidebar-pl-search-wrap">
+              {sidebarPlFilterOpen ? (
+                <div className="sidebar-pl-filter">
+                  <Search size={14} aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={sidebarPlFilter}
+                    aria-label="Lọc danh sách phát theo tên"
+                    placeholder="Tìm trong Thư viện..."
+                    autoFocus
+                    onChange={(event) => setSidebarPlFilter(event.currentTarget.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        setSidebarPlFilter('');
+                        setSidebarPlFilterOpen(false);
+                      }
+                    }}
+                    onBlur={(event) => {
+                      const nextEl = event.relatedTarget;
+                      if (!sidebarPlFilter.trim() && !(nextEl instanceof Element && nextEl.closest('.sidebar-pl-filter'))) {
+                        setSidebarPlFilterOpen(false);
+                      }
+                    }}
+                  />
+                  {sidebarPlFilter && (
+                    <button
+                      type="button"
+                      className="sidebar-pl-filter-clear"
+                      aria-label="Xóa lọc danh sách phát"
+                      onClick={() => setSidebarPlFilter('')}
+                    >
+                      <X size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              ) : (
                 <button
                   type="button"
                   className="sidebar-pl-search-btn"
                   aria-label="Lọc danh sách phát"
-                  aria-expanded={sidebarPlFilterOpen}
-                  title="Lọc danh sách phát"
-                  onClick={() => {
-                    setSidebarPlFilterOpen((prev) => {
-                      if (prev) setSidebarPlFilter('');
-                      return !prev;
-                    });
-                  }}
+                  aria-expanded={false}
+                  title="Tìm trong Thư viện"
+                  onClick={() => setSidebarPlFilterOpen(true)}
                 >
-                  <Search size={14} aria-hidden="true" />
+                  <Search size={16} aria-hidden="true" />
                 </button>
               )}
-              <button
-                ref={sidebarAddBtnRef}
-                type="button"
-                className="sidebar-pl-add"
-                aria-label="Tạo danh sách phát mới"
-                aria-expanded={!user ? guestPopoverOpen : undefined}
-                aria-controls={!user && guestPopoverOpen ? 'sidebar-auth-popover' : undefined}
-                title="Tạo danh sách phát mới"
-                onClick={handleSidebarCreatePlaylist}
-              >
-                <Plus size={16} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="sidebar-pl-expand-btn"
-                aria-label={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ danh sách phát' : 'Mở rộng danh sách phát'}
-                aria-pressed={sidebarPrefs.mode === 'expanded'}
-                title={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ danh sách phát' : 'Mở rộng danh sách phát'}
-                onClick={toggleSidebarExpand}
-              >
-                {sidebarPrefs.mode === 'expanded' ? (
-                  <Minimize2 size={14} aria-hidden="true" />
-                ) : (
-                  <Maximize2 size={14} aria-hidden="true" />
-                )}
-              </button>
-              {guestPopoverOpen && !user && (
-                <div
-                  ref={guestPopoverRef}
-                  id="sidebar-auth-popover"
-                  className="sidebar-auth-popover"
-                  aria-labelledby="sidebar-auth-popover-title"
-                  {...(supportsPopover ? { popover: 'auto' as const } : {})}
-                  style={{ left: `${guestPopoverCoords.left}px`, top: `${guestPopoverCoords.top}px` }}
-                  onToggle={(event) => {
-                    if ((event as unknown as { newState?: string }).newState === 'closed') {
-                      setGuestPopoverOpen(false);
-                    }
-                  }}
-                >
-                  <h3 id="sidebar-auth-popover-title">Tạo danh sách phát</h3>
-                  <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn</p>
-                  <div className="sidebar-auth-popover-actions">
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={() => closeGuestPopover(true)}
-                    >
-                      Để sau
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() => {
-                        closeGuestPopover(false);
-                        goToLogin();
-                      }}
-                    >
-                      Đăng nhập
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
+
+            <button
+              type="button"
+              className="sidebar-sort-btn"
+              aria-label={`Sắp xếp: ${sidebarSortMode === 'recent' ? 'Gần đây' : 'Tên A–Z'}`}
+              title="Đổi thứ tự sắp xếp"
+              onClick={() => setSidebarSortMode((prev) => (prev === 'recent' ? 'alpha' : 'recent'))}
+            >
+              <span>{sidebarSortMode === 'recent' ? 'Gần đây' : 'Tên A–Z'}</span>
+              <ListFilter size={14} aria-hidden="true" />
+            </button>
           </div>
-          {user && sidebarPlaylists.length >= 4 && sidebarPlFilterOpen && (
-            <div className="sidebar-pl-filter">
-              <Search size={13} aria-hidden="true" />
-              <input
-                type="search"
-                value={sidebarPlFilter}
-                aria-label="Lọc danh sách phát theo tên"
-                placeholder="Tìm danh sách phát..."
-                autoFocus
-                onChange={(event) => setSidebarPlFilter(event.currentTarget.value)}
-              />
-              {sidebarPlFilter && (
-                <button
-                  type="button"
-                  className="sidebar-pl-filter-clear"
-                  aria-label="Xóa lọc danh sách phát"
-                  onClick={() => setSidebarPlFilter('')}
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
+        </div>
+
+        <section className="sidebar-playlists" aria-label="Danh mục Thư viện">
+          {hasVisibleSidebarItems ? (
+            <ul className="sidebar-pl-list">
+              {showPinnedFavorites && (
+                <li className={`sidebar-lib-row${pathname.startsWith('/favorites') ? ' active' : ''}`}>
+                  <NavLink
+                    to="/favorites"
+                    className="sidebar-lib-item"
+                    aria-label="Bài hát yêu thích"
+                    title="Bài hát yêu thích"
+                  >
+                    <span className="sidebar-lib-art is-favorites" aria-hidden="true">
+                      <Heart size={20} fill="#ffffff" color="#ffffff" />
+                    </span>
+                    <span className="sidebar-pl-meta">
+                      <strong className="sidebar-pl-name">Bài hát yêu thích</strong>
+                      <small className="sidebar-pl-count sidebar-lib-sub">
+                        <Pin size={12} aria-hidden="true" />
+                        <span>Danh sách • {favorites.length} bài hát</span>
+                      </small>
+                    </span>
+                  </NavLink>
+                </li>
               )}
-            </div>
-          )}
-          {user && sidebarPlaylists.length > 0 && (
-            filteredSidebarPlaylists.length > 0 ? (
-              <ul className="sidebar-pl-list">
-                {filteredSidebarPlaylists.map((pl) => {
-                  const isActive = activeSidebarPlaylistId
-                    ? activeSidebarPlaylistId === pl.id
-                    : pathname === '/playlists' && sidebarPlaylists[0]?.id === pl.id;
-                  const isMenuOpen = sidebarMenu?.playlist.id === pl.id;
-                  return (
-                    <li
-                      key={pl.id}
-                      className={`sidebar-pl-row${isActive ? ' active' : ''}`}
-                      data-menu-open={isMenuOpen ? 'true' : undefined}
-                      onContextMenu={(event) => openSidebarMenuAtPoint(event, pl)}
+
+              {showPinnedLocal && (
+                <li className={`sidebar-lib-row${pathname.startsWith('/library') ? ' active' : ''}`}>
+                  <NavLink
+                    to="/library"
+                    className="sidebar-lib-item"
+                    aria-label="Thư viện cục bộ"
+                    title="Thư viện cục bộ"
+                  >
+                    <span className="sidebar-lib-art is-local" aria-hidden="true">
+                      <Library size={20} strokeWidth={2.2} />
+                    </span>
+                    <span className="sidebar-pl-meta">
+                      <strong className="sidebar-pl-name">Thư viện cục bộ</strong>
+                      <small className="sidebar-pl-count sidebar-lib-sub">
+                        <Pin size={12} aria-hidden="true" />
+                        <span>Tệp của bạn • {localTracks.length} bài hát</span>
+                      </small>
+                    </span>
+                  </NavLink>
+                </li>
+              )}
+
+              {user && showPlaylistItems && filteredSidebarPlaylists.map((pl) => {
+                const isActive = activeSidebarPlaylistId
+                  ? activeSidebarPlaylistId === pl.id
+                  : pathname === '/playlists' && sidebarPlaylists[0]?.id === pl.id;
+                const isMenuOpen = sidebarMenu?.playlist.id === pl.id;
+                return (
+                  <li
+                    key={pl.id}
+                    className={`sidebar-pl-row${isActive ? ' active' : ''}`}
+                    data-menu-open={isMenuOpen ? 'true' : undefined}
+                    onContextMenu={(event) => openSidebarMenuAtPoint(event, pl)}
+                  >
+                    <Link
+                      to={`/playlists?id=${encodeURIComponent(pl.id)}`}
+                      className={`sidebar-pl-item${isActive ? ' active' : ''}`}
+                      aria-current={isActive ? 'page' : undefined}
+                      title={pl.name}
                     >
-                      <Link
-                        to={`/playlists?id=${encodeURIComponent(pl.id)}`}
-                        className={`sidebar-pl-item${isActive ? ' active' : ''}`}
-                        aria-current={isActive ? 'page' : undefined}
-                        title={pl.name}
-                      >
-                        <span className="sidebar-pl-art" aria-hidden="true">
-                          <PlaylistCoverArtwork videos={pl.videos} variant="thumb" />
-                        </span>
-                        <span className="sidebar-pl-meta">
-                          <strong className="sidebar-pl-name">{pl.name}</strong>
-                          <small className="sidebar-pl-count">{pl.videos.length} bài hát</small>
-                        </span>
-                      </Link>
-                      <button
-                        type="button"
-                        className="sidebar-pl-more sp-more-btn"
-                        aria-haspopup="menu"
-                        aria-expanded={isMenuOpen}
-                        aria-label={`Tùy chọn cho ${pl.name}`}
-                        title="Tùy chọn"
-                        onClick={(event) => openSidebarMenuFromButton(event, pl)}
-                      >
-                        <MoreHorizontal size={15} aria-hidden="true" />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="sidebar-pl-empty">Không tìm thấy danh sách phù hợp.</p>
-            )
+                      <span className="sidebar-pl-art" aria-hidden="true">
+                        <PlaylistCoverArtwork videos={pl.videos} variant="thumb" />
+                      </span>
+                      <span className="sidebar-pl-meta">
+                        <strong className="sidebar-pl-name">{pl.name}</strong>
+                        <small className="sidebar-pl-count">Danh sách phát • {pl.videos.length} bài hát</small>
+                      </span>
+                    </Link>
+                    <button
+                      type="button"
+                      className="sidebar-pl-more sp-more-btn"
+                      aria-haspopup="menu"
+                      aria-expanded={isMenuOpen}
+                      aria-label={`Tùy chọn cho ${pl.name}`}
+                      title="Tùy chọn"
+                      onClick={(event) => openSidebarMenuFromButton(event, pl)}
+                    >
+                      <MoreHorizontal size={15} aria-hidden="true" />
+                    </button>
+                  </li>
+                );
+              })}
+
+              {showSavedPlaylistsFallback && (
+                <li className={`sidebar-lib-row${pathname.startsWith('/playlists') ? ' active' : ''}`}>
+                  <NavLink
+                    to="/playlists"
+                    className="sidebar-lib-item"
+                    aria-label="Danh sách đã lưu"
+                    title="Danh sách đã lưu"
+                  >
+                    <span className="sidebar-lib-art" aria-hidden="true">
+                      <ListMusic size={20} />
+                    </span>
+                    <span className="sidebar-pl-meta">
+                      <strong className="sidebar-pl-name">Danh sách đã lưu</strong>
+                      <small className="sidebar-pl-count">Danh sách phát • Cá nhân</small>
+                    </span>
+                  </NavLink>
+                </li>
+              )}
+            </ul>
+          ) : (
+            <p className="sidebar-pl-empty">Không tìm thấy mục phù hợp.</p>
           )}
-          {!user && (
+
+          {!user && showPlaylistItems && !sidebarPlFilter.trim() && (
             <div className="sidebar-pl-guest-card">
               <strong>Tạo danh sách phát đầu tiên</strong>
               <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
@@ -2694,7 +2919,7 @@ export default function App() {
               {effectiveRightPanelMode === 'lyrics' && (
                 <section className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
                   <header className="lyrics-rail-header">
-                    <div>
+                    <div className="lyrics-rail-title-wrap">
                       <h2 id="lyrics-rail-heading">Lời bài hát</h2>
                       {activeTrack && <p title={activeTrack.title}>{activeTrack.title}</p>}
                     </div>
@@ -2745,7 +2970,7 @@ export default function App() {
       {/* Mobile Navigation Bar */}
       <nav className="mobile-nav" aria-label="Điều hướng trên điện thoại">
         <NavLink to="/" end>
-          <Disc3 size={20} />
+          <Compass size={20} aria-hidden="true" />
           <span>Khám phá</span>
         </NavLink>
         <NavLink to="/albums">

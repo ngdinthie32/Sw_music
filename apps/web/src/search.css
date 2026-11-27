@@ -13,6 +13,22 @@ dialog.cmd-palette {
 dialog.cmd-palette[open] {
   display: flex;
   flex-direction: column;
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+}
+
+dialog.cmd-palette::backdrop {
+  transition: opacity 150ms var(--ease);
+}
+
+@starting-style {
+  dialog.cmd-palette[open] {
+    opacity: 0;
+    transform: scale(0.97) translateY(-6px);
+  }
+
+  dialog.cmd-palette[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 dialog.cmd-palette,
@@ -38,7 +54,7 @@ dialog.cmd-palette,
   padding-top: 8px;
   border-radius: 14px;
   transform-origin: top center;
-  transition: opacity var(--tr), transform var(--tr);
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
 }
 
 @starting-style {

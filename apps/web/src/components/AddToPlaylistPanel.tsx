@@ -26,9 +26,12 @@ export interface AddToPlaylistPanelProps {
 type FilterTab = 'recommended' | 'catalog';
 
 function getCandidateTrackThumb(track: Track): { url: string; isYt: boolean } {
-  const isYt = track.provider === 'youtube' || Boolean(track.youtube_id) || track.id.startsWith('yt-');
+  const isYt = track.provider === 'youtube'
+    || Boolean(track.youtube_id)
+    || track.id.startsWith('yt-')
+    || Boolean(track.artwork_url?.includes('i.ytimg.com'));
   if (track.artwork_url) {
-    return { url: track.artwork_url, isYt: isYt || track.artwork_url.includes('i.ytimg.com') };
+    return { url: track.artwork_url, isYt };
   }
   const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
   const ytId = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
@@ -220,7 +223,7 @@ export function AddToPlaylistPanel({
                 <li key={track.id} className="rp-add-row">
                   <span className="rp-add-thumb" aria-hidden="true">
                     {url ? (
-                      <img src={url} alt="" loading="lazy" className={isYt ? 'is-yt-crop' : undefined} />
+                      <img src={url} alt="" loading="lazy" className={isYt || url.includes('i.ytimg.com') ? 'is-yt-crop' : undefined} />
                     ) : (
                       <Disc3 size={16} />
                     )}
