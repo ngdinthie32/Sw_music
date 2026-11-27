@@ -5,6 +5,7 @@ import type { PlaybackContext, Track } from '@swmusic/contracts';
 import type { AlbumDetailData } from './AlbumDetailView';
 import type { YouTubeSelection } from '../player/trackSources';
 import { BrowseGenres } from './SearchBrowse';
+import { SearchSkeleton } from './PageSkeletons';
 import {
   activateUnifiedSearchItem,
   formatUnifiedItemSubtitle,
@@ -304,26 +305,7 @@ export function SearchResultsPage({
       </header>
 
       {isSearchingOnline && results.length === 0 ? (
-        <div className="sr-top" role="status" aria-label="Đang tìm kiếm">
-          <div className="sr-top-card">
-            <div className="cp-sk-thumb sr-top-art" />
-            <div className="cp-sk-lines">
-              <span className="cp-sk-line" />
-              <span className="cp-sk-line is-short" />
-            </div>
-          </div>
-          <div className="cp-list">
-            {[0, 1, 2, 3].map((slot) => (
-              <div key={slot} className="cmd-palette-skeleton-row" aria-hidden="true">
-                <span className="cp-sk-thumb" />
-                <span className="cp-sk-lines">
-                  <span className="cp-sk-line" />
-                  <span className="cp-sk-line is-short" />
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <SearchSkeleton rows={4} showSearchInput={false} label="Đang tìm kiếm" />
       ) : results.length === 0 ? (
         <div className="state-container">
           <Search size={38} color="var(--text-muted)" aria-hidden="true" />

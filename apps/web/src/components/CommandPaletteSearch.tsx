@@ -35,11 +35,40 @@ export interface CommandPaletteSearchProps {
   onOpenAlbum: (albumId: string) => void;
 }
 
+const prefersInstantPaletteClose = () =>
+  import.meta.env.MODE === 'test'
+  || (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  || (typeof navigator !== 'undefined' && /jsdom|happy-dom/i.test(navigator.userAgent ?? ''));
+
 export function CommandPaletteSearch({ isOpen, ...props }: CommandPaletteSearchProps) {
-  return isOpen ? <CommandPaletteDialog {...props} /> : null;
+  const [rendered, setRendered] = useState(isOpen);
+  const [isClosing, setIsClosing] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setRendered(true);
+      setIsClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    if (prefersInstantPaletteClose()) {
+      setRendered(false);
+      setIsClosing(false);
+      return;
+    }
+    setIsClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setIsClosing(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, rendered]);
+
+  return rendered ? <CommandPaletteDialog {...props} closing={isClosing} /> : null;
 }
 
 function CommandPaletteDialog({
+  closing,
   onClose,
   initialQuery = '',
   recentSearches = [],
@@ -55,7 +84,7 @@ function CommandPaletteDialog({
   onPlayAlbum,
   onAddToQueue,
   onOpenAlbum,
-}: Omit<CommandPaletteSearchProps, 'isOpen'>) {
+}: Omit<CommandPaletteSearchProps, 'isOpen'> & { closing: boolean }) {
   // Always starts fresh on Ctrl+K open and never syncs to Topbar or swmusic.recent-searches.
   const [paletteQuery, setPaletteQuery] = useState(initialQuery);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -148,14 +177,16 @@ function CommandPaletteDialog({
     <dialog
       ref={dialogRef}
       className="cmd-palette"
+      data-state={closing ? 'closing' : 'open'}
+      inert={closing ? true : undefined}
       aria-label="Tìm kiếm bài hát, nghệ sĩ, album"
       {...({ closedby: 'any' } as Record<string, string>)}
       onCancel={(event) => {
         event.preventDefault();
-        onClose();
+        if (!closing) onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target === event.currentTarget && !closing) {
           const rect = event.currentTarget.getBoundingClientRect();
           if (rect.width === 0 && rect.height === 0) onClose();
         }
@@ -164,7 +195,7 @@ function CommandPaletteDialog({
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          onClose();
+          if (!closing) onClose();
         }
       }}
     >

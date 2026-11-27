@@ -60,8 +60,10 @@ describe('YouTubePlaylistsPage', () => {
       </MemoryRouter>,
     ));
 
-    expect(container.querySelector('.pl-guest-page')).not.toBeNull();
-    expect(container.querySelector('.pl-guest-cover')).not.toBeNull();
+    expect(container.querySelector('.pl-guest-page.sw-adaptive-page')).not.toBeNull();
+    expect(container.querySelector('.sw-hero-wash')).not.toBeNull();
+    expect(container.querySelector('.pl-hero .pl-hero-cover.pl-guest-cover')).not.toBeNull();
+    expect(container.querySelector('.favorites-hero')).toBeNull();
     expect(container.querySelector('h1')?.textContent).toBe('Danh sách đã lưu');
     expect(container.textContent).toContain('Đăng nhập để tạo và quản lý danh sách phát cá nhân của bạn');
     expect(container.textContent).not.toContain('Danh sách riêng của Lan');
@@ -198,11 +200,17 @@ describe('YouTubePlaylistsPage', () => {
     expect(container.querySelector('.personal-playlists-list')).toBeNull();
     expect(container.querySelector('.pl-confirm-bar')).toBeNull();
 
-    // Edit playlist details via Spotify-style PlaylistEditDialog (.pl-edit-card) from ••• menu
+    // Redundant "Tên & chi tiết" hero action pill is removed; ••• button remains
+    expect(container.querySelector('.pl-edit-details-btn')).toBeNull();
+    expect(container.querySelector('.pl-hero-more-btn')).not.toBeNull();
+
+    // Edit playlist details via Spotify-style PlaylistEditDialog (.pl-edit-card) portaled to document.body from ••• menu
     clickButton('Tùy chọn danh sách phát');
     clickButton('Sửa thông tin chi tiết');
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
-    const editCard = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    expect(container.querySelector('.pl-edit-backdrop')).toBeNull();
+    expect(document.body.querySelector(':scope > .pl-edit-backdrop')).not.toBeNull();
+    const editCard = document.body.querySelector<HTMLElement>('.pl-edit-card')!;
     expect(editCard).not.toBeNull();
     expect(editCard.querySelector('.pl-edit-save-btn')?.textContent).toBe('Lưu');
     const renameName = editCard.querySelector<HTMLInputElement>('input.pl-edit-input')!;
@@ -213,48 +221,50 @@ describe('YouTubePlaylistsPage', () => {
       setControlValue(renameDesc, 'Nghe lúc thư giãn');
       renameName.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('V-Pop Đêm Khuya');
     expect(container.querySelector('.pl-hero-desc')?.textContent).toBe('Nghe lúc thư giãn');
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
     expect(container.querySelector('.personal-playlists-notice')).toBeNull();
     expect(onNotify).toHaveBeenCalledWith('Đã cập nhật danh sách phát “V-Pop Đêm Khuya”.');
 
-    // Clicking Hero Header title or "Tên & chi tiết" opens PlaylistEditDialog, and Escape cancels without saving
+    // Clicking Hero Header title opens PlaylistEditDialog on document.body, and Escape cancels without saving
     onNotify.mockClear();
     const heroTitleBtn = container.querySelector<HTMLButtonElement>('.pl-hero-title-btn')!;
     expect(heroTitleBtn).not.toBeNull();
     act(() => heroTitleBtn.click());
-    const openedCard = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    const openedCard = document.body.querySelector<HTMLElement>('.pl-edit-card')!;
     expect(openedCard).not.toBeNull();
     act(() => {
       setControlValue(openedCard.querySelector<HTMLInputElement>('.pl-edit-input')!, 'Tên Nháp Bị Hủy');
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('V-Pop Đêm Khuya');
     expect(onNotify).not.toHaveBeenCalled();
 
-    // Clicking "Tên & chi tiết" pill button also opens PlaylistEditDialog and close button "×" closes it
-    const editDetailsBtn = container.querySelector<HTMLButtonElement>('.pl-edit-details-btn')!;
-    expect(editDetailsBtn).not.toBeNull();
-    act(() => editDetailsBtn.click());
-    expect(container.querySelector('.pl-edit-card')).not.toBeNull();
-    act(() => container.querySelector<HTMLButtonElement>('.pl-edit-close-btn')!.click());
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    // Clicking Hero cover artwork button also opens PlaylistEditDialog and close button "×" closes it
+    const heroCoverBtn = container.querySelector<HTMLButtonElement>('.pl-hero-cover-btn')!;
+    expect(heroCoverBtn).not.toBeNull();
+    act(() => heroCoverBtn.click());
+    expect(document.body.querySelector('.pl-edit-card')).not.toBeNull();
+    act(() => document.body.querySelector<HTMLButtonElement>('.pl-edit-close-btn')!.click());
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
 
     const heroDescBtn = container.querySelector<HTMLButtonElement>('.pl-hero-desc-btn')!;
     act(() => heroDescBtn.click());
-    expect(container.querySelector('.pl-edit-card')).not.toBeNull();
-    act(() => container.querySelector<HTMLButtonElement>('.pl-edit-close-btn')!.click());
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).not.toBeNull();
+    act(() => document.body.querySelector<HTMLButtonElement>('.pl-edit-close-btn')!.click());
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
 
-    // View mode toggle: Danh sách -> Thu gọn -> Danh sách
+    // View mode toggle: Danh sách -> Thu gọn -> Danh sách (with data-mode pill indicator)
+    expect(container.querySelector('.pl-view-switch')?.getAttribute('data-mode')).toBe('list');
     expect(container.querySelectorAll('.pl-track-thumb')).toHaveLength(4);
     expect(container.querySelector('.pl-tracks-header.is-compact')).toBeNull();
     expect(container.querySelector('.pl-tracks-header .pl-header-artist')).toBeNull();
     clickButton('Thu gọn');
+    expect(container.querySelector('.pl-view-switch')?.getAttribute('data-mode')).toBe('compact');
     expect(container.querySelectorAll('.pl-track-row.is-compact')).toHaveLength(4);
     expect(container.querySelectorAll('.pl-track-thumb')).toHaveLength(0);
     const compactHeader = container.querySelector('.pl-tracks-header.is-compact');
@@ -404,7 +414,8 @@ describe('YouTubePlaylistsPage', () => {
     ));
 
     expect(container.querySelector('dialog.pl-dialog')).toBeNull();
-    const card = container.querySelector<HTMLElement>('.pl-edit-card');
+    expect(document.body.querySelector(':scope > .pl-edit-backdrop')).not.toBeNull();
+    const card = document.body.querySelector<HTMLElement>('.pl-edit-card');
     expect(card).not.toBeNull();
     expect(card?.querySelector<HTMLInputElement>('.pl-edit-input')?.value).toBe('Cà Phê Sáng');
     expect(card?.querySelector('.pl-edit-title-mobile')?.textContent).toBe('Tên và thông tin chi tiết');
@@ -414,7 +425,7 @@ describe('YouTubePlaylistsPage', () => {
 
     // Deleting from PlaylistEditDialog mobile action deletes immediately and shows Hoàn tác toast
     act(() => card?.querySelector<HTMLButtonElement>('.pl-edit-delete-btn')?.click());
-    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(document.body.querySelector('.pl-edit-card')).toBeNull();
     expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Danh sách 1');
     expect(container.querySelector('.toast-notice .toast-action-btn')?.textContent).toBe('Hoàn tác');
   });

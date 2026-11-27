@@ -20,27 +20,25 @@
 
 .daily-mixes-header p {
   font-size: 13px;
-  margin-top: 3px;
+  margin: 3px 0 0;
+  color: #a1a1aa;
 }
 
 .daily-mixes-refresh {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
   height: 32px;
   padding-inline: 13px;
   font-size: 12.5px;
   font-weight: 600;
+  color: #a1a1aa;
   white-space: nowrap;
-  background: rgba(255, 255, 255, 0.06);
-  border: 0;
+  background: var(--tint-06);
   box-shadow: var(--glass-edge);
-  color: var(--text-secondary);
   transition: background-color var(--tr), box-shadow var(--tr), color var(--tr);
 }
 
 .daily-mixes-grid {
+  display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
@@ -50,82 +48,72 @@
 }
 
 .daily-mix-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  min-width: 0;
   width: 100%;
   height: 100%;
-  min-width: 0;
   padding: 14px;
-  border: 0;
   border-radius: 12px;
-  box-shadow: var(--glass-edge);
-  background: var(--surface-card);
   text-align: start;
-  cursor: pointer;
-  transition: background-color 160ms ease-out, box-shadow 160ms ease-out;
 }
 
 .daily-mix-card.is-active {
-  background: var(--surface-elevated);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px color-mix(in srgb, var(--mix-accent, #38bdf8) 52%, rgba(255, 255, 255, 0.14));
+  background: #1d1d26;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px color-mix(in oklab, var(--mix-accent, #38bdf8) 50%, var(--tint-14));
 }
 
 .daily-mix-artwork {
+  flex-shrink: 0;
   width: 100%;
   aspect-ratio: 1 / 1;
-  border-radius: 8px;
   overflow: hidden;
+  border-radius: 8px;
   background: var(--surface-card);
 }
 
 .daily-mix-artwork img {
   z-index: 1;
-  display: block;
-  transition: transform 260ms var(--ease);
 }
 
 .daily-mix-artwork img[hidden] {
   display: none;
 }
 
-.daily-mix-scrim {
+:is(.daily-mix-scrim, .daily-mix-badge, .daily-mix-poster-label, .daily-mix-accent-bar) {
   position: absolute;
+  pointer-events: none;
+}
+
+.daily-mix-scrim {
   inset: 0;
   z-index: 2;
-  pointer-events: none;
   background: linear-gradient(180deg, rgba(9, 9, 11, 0) 38%, rgba(9, 9, 11, 0.88) 100%);
 }
 
 .daily-mix-badge {
-  position: absolute;
   top: 10px;
   left: 10px;
   z-index: 3;
   padding: 3px 7px;
   border-radius: 5px;
   background: rgba(12, 12, 16, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--tint-12);
   color: rgba(255, 255, 255, 0.92);
   font-size: 10px;
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  pointer-events: none;
 }
 
 .daily-mix-poster-label {
-  position: absolute;
   left: 12px;
   bottom: 14px;
   right: 62px;
   z-index: 3;
-  display: inline-flex;
-  align-items: center;
   gap: 7px;
   min-width: 0;
-  pointer-events: none;
 }
 
 .daily-mix-poster-name {
@@ -139,8 +127,6 @@
 }
 
 .daily-mix-poster-num {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   padding: 2px 6px;
   border-radius: 4px;
@@ -153,12 +139,10 @@
 }
 
 .daily-mix-accent-bar {
-  position: absolute;
   inset: auto 0 0 0;
   height: 4px;
   z-index: 3;
   background: var(--mix-accent, #38bdf8);
-  pointer-events: none;
 }
 
 .daily-mix-play {
@@ -175,28 +159,27 @@
 
 .daily-mix-card.is-playing .daily-mix-play {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
 }
 
 .daily-mix-footer {
-  display: flex;
-  flex-direction: column;
+  flex-shrink: 0;
+  min-width: 0;
   gap: 4px;
   width: 100%;
-  min-width: 0;
   margin-top: 12px;
 }
 
 .daily-mix-title-row {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: 8px;
   min-width: 0;
 }
 
 .daily-mix-title {
   min-width: 0;
+  color: #f4f4f5;
   font-size: 15px;
   font-weight: 700;
   line-height: 1.3;
@@ -205,14 +188,17 @@
 
 .daily-mix-count {
   flex: none;
+  color: #9494a0;
   font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-  white-space: nowrap;
 }
 
 .daily-mix-theme {
+  flex-shrink: 0;
+  width: 100%;
+  min-height: calc(2 * 1.45em);
+  color: #9494a0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -221,27 +207,13 @@
   white-space: normal;
   font-size: 13px;
   line-height: 1.45;
-  color: var(--text-muted);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .daily-mixes-refresh:hover {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--tint-12);
     box-shadow: var(--glass-edge-hover);
     color: #f4f4f5;
-  }
-
-  .daily-mix-card:hover {
-    background: var(--surface-elevated);
-    box-shadow: var(--glass-edge-hover);
-  }
-
-  .daily-mix-card:hover .daily-mix-artwork img:not(.is-yt-crop) {
-    transform: scale(1.04);
-  }
-
-  .daily-mix-card:hover .daily-mix-artwork img.is-yt-crop {
-    transform: scale(1.42);
   }
 }
 

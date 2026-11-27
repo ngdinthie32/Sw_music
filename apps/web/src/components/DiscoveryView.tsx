@@ -1,27 +1,28 @@
 // apps/web/src/components/DiscoveryView.tsx
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Track } from '@swmusic/contracts';
 import {
   ArrowUpRight,
-  AudioLines,
   ChevronLeft,
   ChevronRight,
   Disc3,
+  Heart,
   Library,
+  Pause,
   Play,
-  RotateCcw,
   Shuffle,
-  UserCheck
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { AccountUser } from '../account/client';
 import { DailyMixesSection } from './DailyMixesSection';
+import { EqualizerBars } from './EqualizerBars';
 import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
-import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
+import { CURATED_ALBUMS, albumTracksToAllPlayable, type AlbumDetailData } from '../data/curatedAlbums';
+import { generateDailyMixes, getTodayDateString } from '../player/dailyMixEngine';
+import { extractArtworkRgb, getDeterministicArtworkRgb, useAdaptiveArtworkRgb } from '../player/artworkColor';
 import {
   DISCOVERY_FILTERS,
   filterAndOrderShelves,
-  getDayOfWeekSpotlight,
   getTimeOfDayRule,
   type DiscoveryFilter
 } from '../player/dynamicShelfRules';
@@ -42,11 +43,16 @@ export interface DiscoveryViewProps {
   onPlayAudio?: (track: Track) => void;
   onPlayRadio?: () => void;
   onPlayYouTube?: (selection: YouTubeSelection) => void;
+  onPlayAlbum?: (album: AlbumDetailData, tracks: Track[]) => void;
   activeQueueName?: string;
   activeTrackId?: string | null;
+  activeArtworkUrl?: string | null;
   activePlaying?: boolean;
   onTogglePlayback?: () => void;
 }
+
+const FAVORITES_RGB = '79, 70, 229';
+const DAILY_MIX_STORAGE_KEY = 'swmusic.daily-mix.v3';
 
 const ARTIST_SHELF_MATCHERS: Record<string, string[]> = {
   doja_cat_hits: ['doja cat'],
@@ -87,6 +93,16 @@ function normalizeArtistText(value: string): string {
 function trackMatchesArtistShelf(track: Track, matchers: readonly string[]): boolean {
   const normArtist = normalizeArtistText(track.artist || '');
   return matchers.some((m) => normArtist.includes(normalizeArtistText(m)));
+}
+
+function readTodayMixVariant(day: string): number {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DAILY_MIX_STORAGE_KEY) ?? 'null');
+    if (saved?.day === day && Number.isSafeInteger(saved.variant) && saved.variant > 0) {
+      return Number(saved.variant);
+    }
+  } catch {}
+  return 0;
 }
 
 const PERSONALIZED_CANDIDATE_KEYS: ReadonlyArray<{ id: string; yt?: string }> = (() => {
@@ -135,6 +151,126 @@ function getCuratedCandidatesForShelf(shelfId: string): Track[] {
   return [...unique.values()];
 }
 
+type QuickPickItem = {
+  id: string;
+  title: string;
+  artworkUrl?: string | null;
+  isFavorites?: boolean;
+  presetRgb?: string;
+  to?: string;
+  queueName?: string;
+  onPlay: () => void;
+};
+
+function ShelfCarousel({
+  shelfId,
+  shelfTitle,
+  expanded,
+  children,
+}: {
+  shelfId: string;
+  shelfTitle: string;
+  expanded: boolean;
+  children: ReactNode;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const [navState, setNavState] = useState({ left: false, right: false });
+  const prevNavRef = useRef(navState);
+
+  const syncScrollState = useCallback(() => {
+    const el = listRef.current;
+    if (!el || expanded) {
+      setNavState((prev) => (prev.left || prev.right ? { left: false, right: false } : prev));
+      return;
+    }
+    const hasOverflow = el.scrollWidth > el.clientWidth + 2;
+    const left = hasOverflow && el.scrollLeft > 4;
+    const right = hasOverflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setNavState((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
+  }, [expanded]);
+
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    prevNavRef.current = navState;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    if (prev.left && !navState.left && navState.right && document.activeElement === document.body) {
+      wrap.querySelector<HTMLButtonElement>('.shelf-edge-nav.is-right')?.focus({ preventScroll: true });
+    } else if (prev.right && !navState.right && navState.left && document.activeElement === document.body) {
+      wrap.querySelector<HTMLButtonElement>('.shelf-edge-nav.is-left')?.focus({ preventScroll: true });
+    }
+  }, [navState]);
+
+  useEffect(() => {
+    syncScrollState();
+    const el = listRef.current;
+    if (!el || expanded) return undefined;
+    const onScroll = () => syncScrollState();
+    el.addEventListener('scroll', onScroll, { passive: true });
+    let observer: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(syncScrollState);
+      observer.observe(el);
+    }
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      observer?.disconnect();
+    };
+  }, [expanded, syncScrollState]);
+
+  const scrollByDirection = (dir: -1 | 1) => {
+    const el = listRef.current;
+    if (!el) return;
+    const distance = Math.max(280, Math.round(el.clientWidth * 0.78));
+    const reduced = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollBy({ left: dir * distance, behavior: reduced ? 'auto' : 'smooth' });
+  };
+
+  if (expanded) {
+    return (
+      <ul id={`carousel-${shelfId}`} ref={listRef} className="discovery-shelf-grid">
+        {children}
+      </ul>
+    );
+  }
+
+  return (
+    <div
+      ref={wrapRef}
+      className="discovery-carousel-wrap"
+      data-can-left={navState.left ? 'true' : undefined}
+      data-can-right={navState.right ? 'true' : undefined}
+    >
+      {navState.left && (
+        <button
+          type="button"
+          className="shelf-edge-nav is-left"
+          aria-label={`Cuộn sang trái ${shelfTitle}`}
+          onClick={() => scrollByDirection(-1)}
+        >
+          <ChevronLeft size={18} aria-hidden="true" />
+        </button>
+      )}
+      <ul id={`carousel-${shelfId}`} ref={listRef} className="discovery-shelf-carousel">
+        {children}
+      </ul>
+      {navState.right && (
+        <button
+          type="button"
+          className="shelf-edge-nav is-right"
+          aria-label={`Cuộn sang phải ${shelfTitle}`}
+          onClick={() => scrollByDirection(1)}
+        >
+          <ChevronRight size={18} aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function DiscoveryView({
   tracks = [],
   user = null,
@@ -143,8 +279,10 @@ export function DiscoveryView({
   onPlayAudio,
   onPlayRadio,
   onPlayYouTube,
+  onPlayAlbum,
   activeQueueName,
   activeTrackId,
+  activeArtworkUrl,
   activePlaying = false,
   onTogglePlayback,
 }: DiscoveryViewProps) {
@@ -155,7 +293,6 @@ export function DiscoveryView({
   const [shelfFreshTracks, setShelfFreshTracks] = useState<Record<string, Track[]>>({});
 
   const timeRule = useMemo(() => getTimeOfDayRule(), []);
-  const daySpotlight = useMemo(() => getDayOfWeekSpotlight(), []);
   const recentTrackIds = useMemo(() => recentPlayed.map((t) => t.id), [recentPlayed]);
 
   const currentAccountId = user?.id ?? null;
@@ -166,8 +303,6 @@ export function DiscoveryView({
   const prevRecentSigRef = useRef<string>(recentSignature);
   const awaitingAccountRecentRef = useRef(false);
 
-  // Freeze personalization snapshot per session / account / favorites / manual reroll
-  // Playing a new track or clicking Next will NOT trigger reshuffling for the same account
   const [profileSnapshot, setProfileSnapshot] = useState(() => ({
     recentPlayed,
     signals: loadInteractionSignals(currentAccountId ?? 'guest'),
@@ -219,7 +354,6 @@ export function DiscoveryView({
     prevRecentSigRef.current = recentSignature;
   }, [currentAccountId, favoritesKey, recentSignature, recentPlayed]);
 
-  // Compute personalized recommendations for logged-in accounts using frozen snapshot
   const personalized = useMemo(() => {
     return computePersonalizedRecommendations({
       user,
@@ -232,7 +366,6 @@ export function DiscoveryView({
     });
   }, [user, favorites, profileSnapshot, shelfSeeds, personalizedExcludedIds]);
 
-  // Dynamic curated shelves based on rules, context, and active filter
   const curatedShelves = useMemo(() => {
     return filterAndOrderShelves({
       shelves: ALL_CURATED_SHELVES,
@@ -242,13 +375,8 @@ export function DiscoveryView({
     });
   }, [filter, timeRule, shelfSeeds]);
 
-  // Combined shelves to display
   const displayShelves = useMemo(() => {
     const list: CuratedShelfData[] = [];
-
-    // Gọn số lượng kệ cá nhân hóa:
-    // Trên tab Tất cả ('all'), chỉ hiển thị đúng 1 kệ cá nhân hóa duy nhất là Dành riêng cho <Tên>
-    // Tab Dành cho bạn ('for_you'): hiển thị Dành riêng cho <Tên> và Nghe lại gần đây (bỏ kệ Gợi ý từ <Nghệ sĩ> bị trùng)
     if (personalized.hasProfile) {
       if (filter === 'all') {
         if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
@@ -268,27 +396,177 @@ export function DiscoveryView({
       list.push(...curatedShelves);
     }
 
-    // Apply 100% fresh tracks when user clicks "Đổi gợi ý"
     return list.map((shelf) => {
       const fresh = shelfFreshTracks[shelf.id];
       if (fresh && fresh.length > 0) {
-        return {
-          ...shelf,
-          tracks: fresh
-        };
+        return { ...shelf, tracks: fresh };
       }
       return shelf;
     });
   }, [personalized, filter, curatedShelves, shelfFreshTracks]);
 
+  const quickPickItems = useMemo<QuickPickItem[]>(() => {
+    const items: QuickPickItem[] = [];
+    const seenIds = new Set<string>();
+
+    if (user) {
+      seenIds.add('qp-favorites');
+      items.push({
+        id: 'qp-favorites',
+        title: 'Bài hát yêu thích',
+        isFavorites: true,
+        presetRgb: FAVORITES_RGB,
+        to: '/favorites',
+        queueName: 'Bài hát yêu thích',
+        onPlay: () => {
+          const ytFavs = favorites.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+          if (ytFavs.length > 0 && onPlayYouTube) {
+            onPlayYouTube({ ...ytFavs[0], queue: ytFavs, queueName: 'Bài hát yêu thích', replaceQueue: true });
+          } else if (favorites[0] && onPlayAudio) {
+            onPlayAudio(favorites[0]);
+          } else {
+            onPlayRadio?.();
+          }
+        },
+      });
+    }
+
+    const today = getTodayDateString();
+    const dailyMixes = generateDailyMixes(today, readTodayMixVariant(today), { excludeTrackIds: recentTrackIds });
+    for (const mix of dailyMixes.slice(0, 4)) {
+      const mixQueue = mix.tracks.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+      if (mixQueue.length === 0) continue;
+      const key = `qp-${mix.id}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      items.push({
+        id: key,
+        title: mix.title,
+        artworkUrl: mix.coverImage ?? mixQueue[0].artwork_url,
+        queueName: mix.title,
+        onPlay: () => {
+          if (onPlayYouTube) {
+            onPlayYouTube({ ...mixQueue[0], queue: mixQueue, queueName: mix.title, replaceQueue: true });
+          } else {
+            onPlayRadio?.();
+          }
+        },
+      });
+    }
+
+    // Prioritize recently played curated albums, then featured curated albums
+    const recentAlbumIds: string[] = [];
+    for (const recent of recentPlayed) {
+      const matched = CURATED_ALBUMS.find((album) =>
+        album.tracks.some((t) => t.provider_track_id && (t.provider_track_id === recent.youtube_id || `yt-${t.provider_track_id}` === recent.id))
+      );
+      if (matched && !recentAlbumIds.includes(matched.release_id)) {
+        recentAlbumIds.push(matched.release_id);
+      }
+      if (recentAlbumIds.length >= 2) break;
+    }
+
+    const preferredAlbumIds = [
+      ...recentAlbumIds,
+      'album_giua_mot_van_nguoi',
+      'album_loichoi',
+      'album_citopia',
+      'album_after_hours',
+      'album_rosie',
+      'album_starboy',
+    ];
+    const orderedAlbums: AlbumDetailData[] = [];
+    for (const id of preferredAlbumIds) {
+      const found = CURATED_ALBUMS.find((a) => a.release_id === id);
+      if (found && !orderedAlbums.includes(found)) orderedAlbums.push(found);
+    }
+    for (const album of CURATED_ALBUMS) {
+      if (orderedAlbums.length >= 10) break;
+      if (!orderedAlbums.includes(album)) orderedAlbums.push(album);
+    }
+
+    for (const album of orderedAlbums) {
+      if (items.length >= 8) break;
+      const key = `qp-album-${album.release_id}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      items.push({
+        id: key,
+        title: album.release_title,
+        artworkUrl: album.cover_url,
+        to: `/album/${album.release_id}`,
+        queueName: album.release_title,
+        onPlay: () => {
+          const playable = albumTracksToAllPlayable(album.tracks, album.cover_url);
+          if (onPlayAlbum && playable.length > 0) {
+            onPlayAlbum(album, playable);
+            return;
+          }
+          const ytQueue = playable.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+          if (ytQueue.length > 0 && onPlayYouTube) {
+            onPlayYouTube({ ...ytQueue[0], queue: ytQueue, queueName: album.release_title, replaceQueue: true });
+          } else if (playable[0] && onPlayAudio) {
+            onPlayAudio(playable[0]);
+          }
+        },
+      });
+    }
+
+    return items.slice(0, 8);
+  }, [favorites, onPlayAlbum, onPlayAudio, onPlayRadio, onPlayYouTube, recentPlayed, recentTrackIds, user]);
+
+  // Adaptive top wash: defaults to active track artwork or first Quick-Pick item, crossfades on hover
+  const defaultWashItem = quickPickItems[0];
+  const baseWashUrl = activeArtworkUrl || defaultWashItem?.artworkUrl || undefined;
+  const baseWashSeed = activeTrackId || defaultWashItem?.id || 'discovery-home';
+  const extractedBaseRgb = useAdaptiveArtworkRgb(baseWashUrl, baseWashSeed);
+  const baseWashRgb = !activeArtworkUrl && defaultWashItem?.presetRgb ? defaultWashItem.presetRgb : extractedBaseRgb;
+
+  const [hoveredWashRgb, setHoveredWashRgb] = useState<string | null>(null);
+  const hoverRequestSeqRef = useRef(0);
+  const targetWashRgb = hoveredWashRgb ?? baseWashRgb;
+
+  // Dual-layer GPU opacity crossfade (400ms ease, zero gradient repaint per frame)
+  const [washLayers, setWashLayers] = useState<{ slot: 0 | 1; rgb0: string; rgb1: string }>(() => ({
+    slot: 0,
+    rgb0: targetWashRgb,
+    rgb1: targetWashRgb,
+  }));
+
+  useEffect(() => {
+    setWashLayers((prev) => {
+      const activeRgb = prev.slot === 0 ? prev.rgb0 : prev.rgb1;
+      if (activeRgb === targetWashRgb) return prev;
+      return prev.slot === 0
+        ? { slot: 1, rgb0: prev.rgb0, rgb1: targetWashRgb }
+        : { slot: 0, rgb0: targetWashRgb, rgb1: prev.rgb1 };
+    });
+  }, [targetWashRgb]);
+
+  const handleQuickPickFocusOrHover = useCallback((item: QuickPickItem) => {
+    const seq = ++hoverRequestSeqRef.current;
+    if (item.presetRgb) {
+      setHoveredWashRgb(item.presetRgb);
+      return;
+    }
+    const immediate = getDeterministicArtworkRgb(item.id);
+    setHoveredWashRgb(immediate);
+    if (item.artworkUrl) {
+      void extractArtworkRgb(item.artworkUrl, item.id).then((resolved) => {
+        if (hoverRequestSeqRef.current === seq) setHoveredWashRgb(resolved);
+      });
+    }
+  }, []);
+
+  const handleQuickPickLeave = useCallback(() => {
+    hoverRequestSeqRef.current += 1;
+    setHoveredWashRgb(null);
+  }, []);
+
   function rerollShelf(shelfId: string) {
     const nextSeed = (shelfSeeds[shelfId] ?? 0) + 1;
-    setShelfSeeds((prev) => ({
-      ...prev,
-      [shelfId]: nextSeed
-    }));
+    setShelfSeeds((prev) => ({ ...prev, [shelfId]: nextSeed }));
 
-    // For user personalized mix, accumulate displayed IDs across rerolls and only reset when candidates are exhausted
     if (shelfId === 'user_personalized_mix') {
       const currentShelf = displayShelves.find((s) => s.id === shelfId);
       const currentKeys = (currentShelf?.tracks ?? []).flatMap((t) =>
@@ -337,28 +615,11 @@ export function DiscoveryView({
     const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
     const selected = rotated.slice(0, 10);
 
-    setShelfFreshTracks((prev) => ({
-      ...prev,
-      [shelfId]: selected
-    }));
+    setShelfFreshTracks((prev) => ({ ...prev, [shelfId]: selected }));
   }
 
   function toggleExpand(shelfId: string) {
-    setExpandedShelves((prev) => ({
-      ...prev,
-      [shelfId]: !prev[shelfId]
-    }));
-  }
-
-  function scrollCarousel(shelfId: string, direction: 'left' | 'right') {
-    const el = document.getElementById(`carousel-${shelfId}`);
-    if (el) {
-      const scrollAmount = Math.max(280, el.clientWidth * 0.75);
-      el.scrollBy({
-        left: direction === 'left' ? -scrollAmount : scrollAmount,
-        behavior: 'smooth'
-      });
-    }
+    setExpandedShelves((prev) => ({ ...prev, [shelfId]: !prev[shelfId] }));
   }
 
   const greetingHeading = personalized.hasProfile
@@ -367,21 +628,149 @@ export function DiscoveryView({
 
   return (
     <div className="discover audio-discovery">
-      {/* Contextual Time-of-day Header */}
-      <header className="discovery-header discovery-greeting-section">
-        <div className="discovery-greeting-left">
-          <h1>{greetingHeading}</h1>
-          <p className="discovery-greeting-subtitle">Tuyển chọn theo nhịp nghe hôm nay</p>
+      {/* Controlled Top Adaptive Wash (fades cleanly to #121216 within 340px) */}
+      <div
+        className="discovery-top-wash"
+        aria-hidden="true"
+        style={{ '--home-wash-rgb': targetWashRgb } as CSSProperties}
+      >
+        <span
+          className="discovery-wash-layer"
+          data-active={washLayers.slot === 0 ? 'true' : 'false'}
+          style={{ '--adaptive-rgb': washLayers.rgb0 } as CSSProperties}
+        />
+        <span
+          className="discovery-wash-layer"
+          data-active={washLayers.slot === 1 ? 'true' : 'false'}
+          style={{ '--adaptive-rgb': washLayers.rgb1 } as CSSProperties}
+        />
+      </div>
+
+      {/* Spotify-style Two-Row Top Header */}
+      <header className="discovery-header discovery-top-bar">
+        <div className="discovery-top-row">
+          <nav className="discovery-filter-bar" aria-label="Bộ lọc thể loại và tâm trạng">
+            {DISCOVERY_FILTERS.map((f) => {
+              const isActive = filter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`discovery-filter-pill ${isActive ? 'active' : ''}`}
+                  aria-pressed={isActive}
+                  onClick={() => setFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="discovery-radio-actions">
+            <Link to="/library" className="discovery-radio-library">
+              <Library size={14} aria-hidden="true" /> Nhập tệp nhạc
+            </Link>
+            <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
+              <Play size={14} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
+            </button>
+          </div>
         </div>
-        <div className="discovery-radio-actions">
-          <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
-            <Play size={17} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
-          </button>
-          <Link to="/library" className="discovery-radio-library">
-            <Library size={17} aria-hidden="true" /> Nhập tệp nhạc
-          </Link>
-        </div>
+
+        <h1 className="discovery-compact-greeting">{greetingHeading}</h1>
+        <span className="discovery-greeting-subtitle visually-hidden">Tuyển chọn theo nhịp nghe hôm nay</span>
       </header>
+
+      {/* Spotify Quick-Pick 8-Card Grid */}
+      {quickPickItems.length > 0 && (
+        <section className="quick-pick-section" aria-label="Nghe nhanh">
+          <div className="quick-pick-grid" onMouseLeave={handleQuickPickLeave}>
+            {quickPickItems.map((item) => {
+              const isItemActive = Boolean(item.queueName && activeQueueName === item.queueName);
+              const isItemPlaying = isItemActive && activePlaying;
+              const isYtArt = Boolean(item.artworkUrl?.includes('i.ytimg.com'));
+              const handlePlayClick = () => {
+                if (isItemActive && onTogglePlayback) {
+                  onTogglePlayback();
+                } else {
+                  item.onPlay();
+                }
+              };
+
+              const artNode = (
+                <span className={`quick-pick-art${item.isFavorites ? ' is-favorites' : ''}`} aria-hidden="true">
+                  {item.isFavorites ? (
+                    <Heart size={22} fill="#ffffff" color="#ffffff" />
+                  ) : (
+                    <>
+                      {item.artworkUrl ? (
+                        <img
+                          src={item.artworkUrl}
+                          alt=""
+                          loading="lazy"
+                          className={isYtArt ? 'is-yt-crop' : undefined}
+                          onLoad={(e) => {
+                            if (
+                              e.currentTarget.naturalWidth > 0 &&
+                              e.currentTarget.naturalWidth <= 120 &&
+                              e.currentTarget.naturalHeight <= 90
+                            ) {
+                              e.currentTarget.style.display = 'none';
+                            }
+                          }}
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      ) : null}
+                      <Disc3 size={22} className="discovery-track-fallback-icon" />
+                    </>
+                  )}
+                </span>
+              );
+
+              return (
+                <div
+                  key={item.id}
+                  className={`quick-pick-card${isItemActive ? ' is-active' : ''}${isItemPlaying ? ' is-playing' : ''}`}
+                  data-active={isItemActive ? 'true' : undefined}
+                  onMouseEnter={() => handleQuickPickFocusOrHover(item)}
+                  onFocus={() => handleQuickPickFocusOrHover(item)}
+                >
+                  {item.to ? (
+                    <Link to={item.to} className="quick-pick-link">
+                      {artNode}
+                      <span className="quick-pick-title">{item.title}</span>
+                    </Link>
+                  ) : (
+                    <button type="button" className="quick-pick-link" onClick={handlePlayClick}>
+                      {artNode}
+                      <span className="quick-pick-title">{item.title}</span>
+                    </button>
+                  )}
+
+                  {isItemActive && <EqualizerBars playing={activePlaying} className="quick-pick-eq" />}
+
+                  <button
+                    type="button"
+                    className="quick-pick-play"
+                    aria-label={isItemPlaying ? `Tạm dừng ${item.title}` : `Phát ${item.title}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handlePlayClick();
+                    }}
+                  >
+                    {isItemPlaying ? (
+                      <Pause size={16} fill="currentColor" aria-hidden="true" />
+                    ) : (
+                      <Play size={16} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Daily Mixes */}
       {onPlayYouTube && (
@@ -394,24 +783,6 @@ export function DiscoveryView({
           onTogglePlayback={onTogglePlayback}
         />
       )}
-
-      {/* Quick Category Filter Pills */}
-      <nav className="discovery-filter-bar" aria-label="Bộ lọc thể loại và tâm trạng">
-        {DISCOVERY_FILTERS.map((f) => {
-          const isActive = filter === f.id;
-          return (
-            <button
-              key={f.id}
-              type="button"
-              className={`discovery-filter-pill ${isActive ? 'active' : ''}`}
-              aria-pressed={isActive}
-              onClick={() => setFilter(f.id)}
-            >
-              {f.label}
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Auth Banner for Logged-Out Users */}
       {!user && (filter === 'all' || filter === 'for_you') && (
@@ -429,7 +800,7 @@ export function DiscoveryView({
         </section>
       )}
 
-      {/* Curated & Personalized Music Shelves (Spotify style with Carousel + Expand) */}
+      {/* Curated & Personalized Music Shelves */}
       {onPlayYouTube && (
         <div className="discovery-shelves">
           {displayShelves.map((shelf) => {
@@ -469,27 +840,6 @@ export function DiscoveryView({
                       </button>
                     )}
 
-                    {!isExpanded && shelf.tracks.length > 5 && (
-                      <>
-                        <button
-                          type="button"
-                          className="discovery-shelf-btn discovery-shelf-nav-btn"
-                          aria-label={`Cuộn sang trái ${shelf.title}`}
-                          onClick={() => scrollCarousel(shelf.id, directionLeft)}
-                        >
-                          <ChevronLeft size={16} aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          className="discovery-shelf-btn discovery-shelf-nav-btn"
-                          aria-label={`Cuộn sang phải ${shelf.title}`}
-                          onClick={() => scrollCarousel(shelf.id, directionRight)}
-                        >
-                          <ChevronRight size={16} aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-
                     {shelf.tracks.length > 6 && (
                       <button
                         type="button"
@@ -503,11 +853,8 @@ export function DiscoveryView({
                   </div>
                 </div>
 
-                <ul
-                  id={`carousel-${shelf.id}`}
-                  className={isExpanded ? 'discovery-shelf-grid' : 'discovery-shelf-carousel'}
-                >
-                  {shelf.tracks.map((track, idx) => {
+                <ShelfCarousel shelfId={shelf.id} shelfTitle={shelf.title} expanded={isExpanded}>
+                  {shelf.tracks.map((track) => {
                     const video = youtubeTrackSelection(track);
                     return (
                       <li key={track.id}>
@@ -562,7 +909,7 @@ export function DiscoveryView({
                       </li>
                     );
                   })}
-                </ul>
+                </ShelfCarousel>
               </section>
             );
           })}
@@ -613,6 +960,3 @@ export function DiscoveryView({
     </div>
   );
 }
-
-const directionLeft = 'left' as const;
-const directionRight = 'right' as const;

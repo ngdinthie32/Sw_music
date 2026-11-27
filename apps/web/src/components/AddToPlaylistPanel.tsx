@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Check, Disc3, Plus, Search, X } from 'lucide-react';
+import { ArrowLeft, Check, Disc3, Plus, Search, X } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
 import { CURATED_ALBUMS } from '../data/curatedAlbums';
 import {
@@ -18,6 +18,7 @@ export interface AddToPlaylistPanelProps {
   playlist: UserPlaylist | null;
   favorites: Track[];
   onClose: () => void;
+  onBack?: () => void;
   onNotify?: (notice: ToastInput) => void;
   onPlaylistUpdated?: () => void;
   embedded?: boolean;
@@ -46,6 +47,7 @@ export function AddToPlaylistPanel({
   playlist,
   favorites,
   onClose,
+  onBack,
   onNotify,
   onPlaylistUpdated,
   embedded = false,
@@ -139,6 +141,17 @@ export function AddToPlaylistPanel({
       aria-labelledby="pl-add-panel-heading"
     >
       <header className="rp-header">
+        {!embedded && onBack && (
+          <button
+            type="button"
+            className="rp-back-btn"
+            aria-label="Quay lại bảng trước"
+            title="Quay lại"
+            onClick={onBack}
+          >
+            <ArrowLeft size={16} aria-hidden="true" />
+          </button>
+        )}
         <div className="rp-header-text">
           <h2 id="pl-add-panel-heading">Thêm vào danh sách phát</h2>
           {playlist && <p title={playlist.name}>{playlist.name}</p>}

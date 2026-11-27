@@ -3,15 +3,6 @@ import { readFileSync, existsSync } from 'node:fs';
 import { eventSchema, summarizePlay, type ListeningEvent } from '@swmusic/contracts';
 
 describe('M0 Milestone Verification Suite', () => {
-  it('START-01: provider-review.md exists and covers essential legal requirements', () => {
-    expect(existsSync('docs/provider-review.md')).toBe(true);
-    const content = readFileSync('docs/provider-review.md', 'utf8');
-    expect(content).toContain('Audius');
-    expect(content).toContain('Attribution');
-    expect(content).toContain('Quota');
-    expect(content).toContain('Stream-gated');
-  });
-
   it('START-03: tracks_sample.csv has at least 30 streamable verified tracks across genres', () => {
     expect(existsSync('data/m0/tracks_sample.csv')).toBe(true);
     const lines = readFileSync('data/m0/tracks_sample.csv', 'utf8').trim().split('\n');

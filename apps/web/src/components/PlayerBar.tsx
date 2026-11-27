@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useSyncExternalStore, useState, type CSSProperties} from 'react';
+import {useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
 import {
   Pause,
   Play,
@@ -10,19 +10,56 @@ import {
   Volume2,
   VolumeX,
   Heart,
-  Disc3,
   ChevronUp,
   Mic2,
   ListMusic,
-  LoaderCircle,
   ArrowUpRight,
-  Video,
-  VideoOff
+  SquarePlay,
 } from 'lucide-react';
+import {useAdaptiveArtworkRgb} from '../player/artworkColor';
 import {player} from '../player/engine';
+import {useDiscretePlayerState, usePlaybackProgress} from '../player/playbackProgressStore';
 import {SeekBar} from './SeekBar';
 import {AttributionBadge} from './AttributionBadge';
+import {CrossfadeArtwork} from './CrossfadeArtwork';
+import {MarqueeText} from './MarqueeText';
 import type {YouTubePlayback} from './YouTubeEmbedPlayer';
+
+function PlayerSeekSection({
+  isYouTube,
+  mediaId,
+  onYouTubeSeek,
+}: {
+  isYouTube: boolean;
+  mediaId?: string;
+  onYouTubeSeek?: (seconds: number) => void;
+}) {
+  const {position, duration} = usePlaybackProgress();
+  return (
+    <SeekBar
+      key={mediaId}
+      position={position}
+      duration={duration}
+      disabled={!mediaId || duration <= 0}
+      onSeek={(seconds) => {
+        if (isYouTube) {
+          onYouTubeSeek?.(seconds);
+        } else {
+          player.seek(seconds);
+        }
+      }}
+    />
+  );
+}
+
+function MiniPlayerProgressBar() {
+  const {position, duration} = usePlaybackProgress();
+  return (
+    <div className="mini-player-progress" aria-hidden="true">
+      <span style={{transform: `scaleX(${duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0})`}} />
+    </div>
+  );
+}
 
 const repeatLabels = {
   off: 'Lặp lại · Tắt',
@@ -40,6 +77,8 @@ export function PlayerBar({
   queueOpen,
   onToggleQueue,
   onOpenMobileSheet,
+  nowPlayingOpen = false,
+  onToggleNowPlaying,
   onToggleLyrics,
   lyricsOpen,
   liked,
@@ -66,6 +105,8 @@ export function PlayerBar({
   queueOpen: boolean;
   onToggleQueue: () => void;
   onOpenMobileSheet?: () => void;
+  nowPlayingOpen?: boolean;
+  onToggleNowPlaying?: () => void;
   onToggleLyrics?: () => void;
   lyricsOpen: boolean;
   liked: boolean;
@@ -83,7 +124,7 @@ export function PlayerBar({
   onCycleRepeat?: () => void;
   shortcutsEnabled?: boolean;
 }) {
-  const state = useSyncExternalStore(player.subscribe, player.getSnapshot);
+  const state = useDiscretePlayerState();
   const [internalVolume, setInternalVolume] = useState(() => {
     try {
       const stored = localStorage.getItem('swmusic.volume');
@@ -112,8 +153,6 @@ export function PlayerBar({
   const isLoading = isYouTube ? Boolean(youtube?.loading) : state.phase === 'loading';
   const isBuffering = isYouTube ? false : state.phase === 'buffering';
   const playing = isYouTube ? Boolean(youtube?.playing) : state.playing;
-  const position = isYouTube ? (youtube?.position ?? 0) : state.position;
-  const duration = isYouTube ? (youtube?.duration ?? 0) : state.duration;
 
   const title = isYouTube ? youtube?.video.title : state.track?.title;
   const artist = isYouTube ? (youtube?.video.artist || 'YouTube') : state.track?.artist;
@@ -121,6 +160,17 @@ export function PlayerBar({
     ? (youtube?.video.id ? `https://i.ytimg.com/vi/${youtube.video.id}/hqdefault.jpg` : undefined)
     : state.track?.artwork_url;
   const mediaId = isYouTube ? youtube?.video.id : state.track?.id;
+  const miniRgb = useAdaptiveArtworkRgb(artwork ?? undefined, mediaId || 'mini-player');
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const miniSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    dx: number;
+    dy: number;
+    swiping: boolean;
+  } | null>(null);
+  const suppressOpenClickRef = useRef(false);
   const phaseMessage = checkingAvailability ? 'Đang kiểm tra nguồn phát…' : isLoading ? 'Đang tải nhạc…' : isBuffering ? 'Đang đệm…' : '';
 
   const handleVolumeChange = (v: number) => {
@@ -190,32 +240,76 @@ export function PlayerBar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [shortcutsEnabled]);
 
+  const handleMiniPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    suppressOpenClickRef.current = false;
+    miniSwipeRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      dx: 0,
+      dy: 0,
+      swiping: false,
+    };
+  };
+
+  const handleMiniPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    const swipe = miniSwipeRef.current;
+    if (!swipe || swipe.pointerId !== event.pointerId) return;
+    const dx = event.clientX - swipe.startX;
+    const dy = event.clientY - swipe.startY;
+    swipe.dx = dx;
+    swipe.dy = dy;
+    if (!swipe.swiping && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+      swipe.swiping = true;
+      try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+      if (summaryRef.current) summaryRef.current.style.transition = 'none';
+    }
+    if (swipe.swiping && summaryRef.current) {
+      const clamped = Math.max(-44, Math.min(44, dx * 0.42));
+      summaryRef.current.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+    }
+  };
+
+  const finishMiniSwipe = (triggerChange: boolean) => {
+    const swipe = miniSwipeRef.current;
+    miniSwipeRef.current = null;
+    if (summaryRef.current) {
+      summaryRef.current.style.transition = '';
+      summaryRef.current.style.transform = '';
+    }
+    if (!swipe) return;
+    if (Math.abs(swipe.dx) >= 8 || Math.abs(swipe.dy) >= 8) {
+      suppressOpenClickRef.current = true;
+    }
+    if (!triggerChange || !swipe.swiping) return;
+    if (swipe.dx <= -48 && next) {
+      next();
+    } else if (swipe.dx >= 48 && prev) {
+      prev();
+    }
+  };
+
   return (
-    <footer className={`player-bar${hasActiveTrack ? '' : ' player-bar--empty'}`} aria-label="Trình phát nhạc">
+    <footer
+      className={`player-bar${hasActiveTrack ? '' : ' player-bar--empty'}`}
+      style={{'--mini-rgb': miniRgb} as CSSProperties}
+      aria-label="Trình phát nhạc"
+    >
       {/* Left: Track Information */}
       <div className="player-track-info">
-        <div className="player-track-summary">
-          {artwork ? (
-            <span className="player-thumb">
-              <img
-                key={artwork}
-                src={artwork}
-                alt=""
-                className={`player-thumb-img${isYouTube || artwork.includes('i.ytimg.com') ? ' is-yt' : ''}`}
-                onError={(e) => {
-                  const thumbWrap = e.currentTarget.parentElement;
-                  if (thumbWrap) thumbWrap.style.display = 'none';
-                }}
-              />
-            </span>
-          ) : (
-            <span className="player-thumb player-thumb-placeholder" aria-hidden="true">
-              <Disc3 size={22} />
-            </span>
-          )}
+        <div ref={summaryRef} className="player-track-summary">
+          <CrossfadeArtwork
+            src={artwork}
+            alt=""
+            isYouTube={Boolean(isYouTube || artwork?.includes('i.ytimg.com'))}
+            className={`player-thumb${artwork ? '' : ' player-thumb-placeholder'}`}
+            imgClassName="player-thumb-img"
+            fallbackIconSize={22}
+          />
 
           <div className="player-meta">
-            <strong title={title}>{title ?? 'Chọn một bài để nghe'}</strong>
+            <MarqueeText as="strong" text={title ?? 'Chọn một bài để nghe'} title={title} />
             <span title={artist}>{artist ?? 'Khám phá âm nhạc độc lập.'}</span>
             {isYouTube ? (
               <span className="attribution-badge player-source-tag">
@@ -230,7 +324,18 @@ export function PlayerBar({
             <button
               type="button"
               className="player-track-open"
-              onClick={onOpenMobileSheet}
+              onPointerDown={handleMiniPointerDown}
+              onPointerMove={handleMiniPointerMove}
+              onPointerUp={() => finishMiniSwipe(true)}
+              onPointerCancel={() => finishMiniSwipe(false)}
+              onClick={(event) => {
+                if (suppressOpenClickRef.current) {
+                  suppressOpenClickRef.current = false;
+                  event.preventDefault();
+                  return;
+                }
+                onOpenMobileSheet();
+              }}
               aria-label="Mở màn hình đang phát"
             >
               <ChevronUp size={16} aria-hidden="true" />
@@ -244,6 +349,7 @@ export function PlayerBar({
             className={`track-action-btn ${liked ? 'active' : ''}`}
             onClick={onFavorite}
             aria-label={liked ? 'Bỏ yêu thích' : 'Yêu thích'}
+            data-tooltip={liked ? 'Bỏ yêu thích' : 'Yêu thích'}
           >
             <Heart size={18} fill={liked ? 'var(--accent)' : 'none'} color={liked ? 'var(--accent)' : 'currentColor'} />
           </button>
@@ -260,16 +366,17 @@ export function PlayerBar({
               aria-label="Xáo trộn"
               aria-pressed={shuffle}
               data-active={shuffle}
-              title={shuffle ? 'Tắt xáo trộn' : 'Bật xáo trộn'}
+              data-tooltip={shuffle ? 'Tắt phát ngẫu nhiên' : 'Phát ngẫu nhiên'}
               onClick={onToggleShuffle}
             >
               <Shuffle size={17} aria-hidden="true" />
             </button>
           )}
-          <button 
-            type="button" 
-            className="ctrl-btn" 
-            aria-label="Bài trước" 
+          <button
+            type="button"
+            className="ctrl-btn"
+            aria-label="Bài trước"
+            data-tooltip="Bài trước"
             disabled={!prev || (!state.track && !isYouTube)}
             onClick={prev}
           >
@@ -277,17 +384,20 @@ export function PlayerBar({
           </button>
           <button
             type="button"
-            className="ctrl-btn ctrl-btn-play"
+            className={`ctrl-btn ctrl-btn-play${isLoading ? ' is-loading' : ''}`}
             aria-label={isLoading ? 'Dừng tải' : playing ? 'Tạm dừng' : 'Phát'}
+            data-tooltip={isLoading ? 'Đang tải' : playing ? 'Tạm dừng' : 'Phát'}
+            data-loading={isLoading ? 'true' : undefined}
             disabled={(!state.track && !isYouTube && !canStartQueued) || checkingAvailability}
             onClick={onTogglePlayback}
           >
-            {isLoading ? <LoaderCircle size={20} className="player-loading-icon" aria-hidden="true" /> : playing ? <Pause size={20} /> : <Play size={20} style={{marginLeft: '2px'}} />}
+            {playing ? <Pause size={20} /> : <Play size={20} style={{marginLeft: '2px'}} />}
           </button>
-          <button 
-            type="button" 
-            className="ctrl-btn" 
-            aria-label="Bài tiếp theo" 
+          <button
+            type="button"
+            className="ctrl-btn"
+            aria-label="Bài tiếp theo"
+            data-tooltip="Bài tiếp theo"
             disabled={!next}
             onClick={next}
           >
@@ -299,7 +409,7 @@ export function PlayerBar({
               className="ctrl-btn player-mode-btn"
               aria-label={repeatLabels[repeat]}
               data-active={repeat !== 'off'}
-              title={repeatLabels[repeat]}
+              data-tooltip={repeatLabels[repeat]}
               onClick={onCycleRepeat}
             >
               {repeat === 'one' ? <Repeat1 size={17} aria-hidden="true" /> : <Repeat size={17} aria-hidden="true" />}
@@ -307,23 +417,29 @@ export function PlayerBar({
           )}
         </div>
 
-        <SeekBar
-          key={mediaId}
-          position={position}
-          duration={duration}
-          disabled={!mediaId || duration <= 0}
-          onSeek={(seconds) => {
-            if (isYouTube) {
-              onYouTubeSeek?.(seconds);
-            } else {
-              player.seek(seconds);
-            }
-          }}
+        <PlayerSeekSection
+          isYouTube={isYouTube}
+          mediaId={mediaId}
+          onYouTubeSeek={onYouTubeSeek}
         />
       </div>
 
       {/* Right: Actions & Volume */}
       <div className="player-right">
+        {onToggleNowPlaying && (
+          <button
+            type="button"
+            className="ctrl-btn player-now-playing-toggle"
+            onClick={onToggleNowPlaying}
+            aria-label="Chế độ đang phát"
+            aria-expanded={nowPlayingOpen}
+            aria-controls={nowPlayingOpen ? 'desktop-now-playing' : undefined}
+            data-tooltip="Chế độ đang phát"
+          >
+            <SquarePlay size={18} aria-hidden="true" />
+          </button>
+        )}
+
         {onToggleLyrics && (
           <button
             type="button"
@@ -332,7 +448,7 @@ export function PlayerBar({
             aria-label="Lời bài hát"
             aria-expanded={lyricsOpen}
             aria-controls={lyricsOpen ? 'desktop-lyrics' : undefined}
-            title="Lời bài hát"
+            data-tooltip="Lời bài hát"
           >
             <Mic2 size={18} />
           </button>
@@ -342,7 +458,7 @@ export function PlayerBar({
           type="button"
           className="ctrl-btn player-queue-toggle"
           aria-label="Hàng đợi"
-          title="Hàng đợi"
+          data-tooltip="Hàng đợi"
           aria-expanded={queueOpen}
           aria-controls={queueOpen ? 'playback-queue' : undefined}
           onClick={onToggleQueue}
@@ -352,7 +468,14 @@ export function PlayerBar({
         </button>
 
         <div className="volume-control" data-scrubbing={scrubbingVolume ? 'true' : undefined}>
-          <button type="button" className="ctrl-btn" onClick={toggleMute} aria-label={audibleVolume === 0 ? 'Bật âm' : 'Tắt âm'}>
+          <button
+            type="button"
+            className="ctrl-btn"
+            onClick={toggleMute}
+            aria-label={audibleVolume === 0 ? 'Bật âm' : 'Tắt âm'}
+            data-tooltip={audibleVolume === 0 ? 'Bật tiếng' : 'Tắt tiếng'}
+            data-tooltip-align="end"
+          >
             {audibleVolume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}
           </button>
           <input
@@ -413,9 +536,7 @@ export function PlayerBar({
         </div>
       )}
       {!isYouTube && state.error && !phaseMessage && <p className="player-error" role="alert">{state.error}</p>}
-      <div className="mini-player-progress" aria-hidden="true">
-        <span style={{ transform: `scaleX(${duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0})` }} />
-      </div>
+      <MiniPlayerProgressBar />
     </footer>
   );
 }

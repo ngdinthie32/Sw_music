@@ -49,7 +49,7 @@
   height: 32px;
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--tint-12);
   color: #fff;
 }
 
@@ -140,14 +140,14 @@
 }
 
 .auth-pw-toggle:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--tint-08);
   color: #f4f4f5;
 }
 
 .auth-hint {
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-muted);
+  color: #9494a0;
 }
 
 .auth-feedback-slot {
@@ -168,7 +168,7 @@
 
 .auth-switch {
   padding-top: 18px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--tint-08);
   text-align: center;
   font-size: 13.5px;
   color: #a1a1aa;
@@ -187,24 +187,29 @@
 }
 
 .account-form {
+  display: grid;
   gap: 13px;
 }
 
 .account-field {
+  display: grid;
   gap: 6px;
   font-weight: 600;
 }
 
 .account-email {
+  display: grid;
   gap: 3px;
   margin: 0;
 }
 
 .account-field :is(span, label) {
   font-size: 13px;
+  color: #a1a1aa;
 }
 
 .account-field input {
+  border-radius: 10px;
   height: 44px;
   padding: 10px 12px;
   font-size: 14.5px;
@@ -214,9 +219,11 @@
 .account-email dt {
   font-size: 12px;
   font-weight: 500;
+  color: #a1a1aa;
 }
 
 .account-feedback {
+  margin: 0;
   color: var(--success);
   overflow-wrap: anywhere;
   font-size: 12.5px;
@@ -235,8 +242,6 @@
 }
 
 .account-page {
-  max-width: 84rem;
-  margin-inline: auto;
   container-type: inline-size;
 }
 
@@ -250,6 +255,7 @@
 }
 
 .account-section {
+  display: grid;
   max-width: 850px;
   grid-template-columns: minmax(135px, 0.6fr) minmax(220px, 1.4fr);
   gap: 13px 24px;
@@ -273,6 +279,7 @@
 }
 
 .account-email dd {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 

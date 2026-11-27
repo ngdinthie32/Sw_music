@@ -13,6 +13,10 @@
   --border-subtle: rgba(255, 255, 255, 0.06);
   --border-hairline: rgba(255, 255, 255, 0.04);
   --border-strong: rgba(255, 255, 255, 0.14);
+  --tint-06: rgba(255, 255, 255, 0.06);
+  --tint-08: rgba(255, 255, 255, 0.08);
+  --tint-12: rgba(255, 255, 255, 0.12);
+  --tint-14: rgba(255, 255, 255, 0.14);
   --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
   --glass-edge-hover: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
   --cta-bg: #ffffff;
@@ -43,4 +47,5 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --tr: 150ms var(--ease);
+  --tr-bg: background-color 140ms var(--ease);
 }

@@ -188,9 +188,10 @@ components:
 SW Music is a dark-first music streaming workspace built around **content-first darkness**: three uniform `#121216` floating Bento cards rest over a true-black `#000000` canvas on Desktop, transitioning to a single-column standalone-ready PWA with a LIFO Layered Sheet Stack on Mobile. Album artwork, editorial Daily Mix posters, playlist covers, and synced lyrics hold visual priority.
 
 **Key Characteristics:**
-- True-black `#000000` outer canvas (`8px` gutters) framing three uniform `#121216` floating cards with subtle `--glass-edge` inset highlights and **zero ambient color washes**
-- High-contrast white pill CTAs (`primary` on `on-primary`) and neutral elevated surfaces (`#18181f` → `#22222c`)
-- Ice Cyan (`secondary`) reserved strictly for active playback telemetry (active Shuffle/Repeat dots, playing track indicator) — never used for Sidebar, Topbar, Bottom Nav active states, or text-input focus rings
+- True-black `#000000` outer canvas (`8px` gutters) framing three uniform `#121216` floating cards with subtle `--glass-edge` inset highlights and a **Controlled Adaptive Artwork Wash** strictly scoped to the top `280px–360px` of `.main-stage`
+- High-contrast white pill & circular Play CTAs (`primary` on `on-primary`) and neutral elevated surfaces (`#18181f` → `#22222c`) — never Spotify green `#1ed760`
+- Ice Cyan (`secondary`) reserved strictly for active playback telemetry (active Shuffle/Repeat/Panel dots, playing track indicator, Equalizer wave bars, and SeekBar/Volume hover/scrub fill) — never used for Sidebar, Topbar, Bottom Nav active states, or text-input focus rings
+- Spotify-grade Desktop Home Quick-Pick grid (`4×2`), `IntersectionObserver` Sticky Scroll Headers, and a LIFO Right Panel `NowPlayingPanel` view
 - Vietnamese-first typography in `Be Vietnam Pro` with `tabular-nums` alignment for all durations, indices, and metrics
 - Globally hidden scrollbars (`scrollbar-width: none`, no `scrollbar-gutter: stable`) and **CSS Shimmer Skeletons (`CLS = 0`)** in place of spinners during loading states
 
@@ -198,8 +199,8 @@ SW Music is a dark-first music streaming workspace built around **content-first 
 
 The palette relies on deep carbon neutrals with surgical cyan, emerald, and coral semantic highlights.
 
-- **Primary (`#ffffff` / `on-primary: #09090b`):** Pure crisp white for primary pill CTAs (`Phát tất cả`, `Bắt đầu phát`, `Lưu`, `Đăng nhập ngay`) and active single-select filter chips (`Playlist`, `Yêu thích`, `Cục bộ`).
-- **Secondary (`#22d3ee`):** Ice Cyan playback telemetry accent — restricted to active Shuffle/Repeat dots and playing track highlight. Never used on Sidebar/Topbar/Bottom Nav active chrome or panel background glows.
+- **Primary (`#ffffff` / `on-primary: #09090b`):** Pure crisp white for primary Play buttons, pill CTAs (`Phát tất cả`, `Bắt đầu phát`, `Lưu`, `Đăng nhập ngay`), and active filter chips (`Tất cả`, `Playlist`, `Yêu thích`, `Cục bộ`). Never substitute Spotify green (`#1ed760`).
+- **Secondary (`#22d3ee`):** Ice Cyan playback telemetry accent — restricted to active Shuffle/Repeat/Panel indicator dots, currently playing track highlight, synchronized `.sw-eq-bars` Equalizer wave bars, and SeekBar/Volume progress fill on hover/scrub. Never used on Sidebar/Topbar/Bottom Nav active chrome or panel background glows.
 - **Tertiary (`#34d399`):** Emerald confirmation accent used sparingly for added/synced states and save confirmations.
 - **Danger (`#f87171`):** Soft coral reserved for destructive actions (`Xóa danh sách phát`, `Xóa khỏi danh sách`) and form validation errors.
 - **Neutral Surfaces (`#000000` → `#121216` → `#16161c` → `#18181f` → `#22222c` → `#242429`):** True-black `#000000` Bento gutters (`8px`), `#121216` floating stage cards, `#16161c` Mobile bottom sheets, `#18181f` resting cards lifting to `#22222c` on hover, and `#242429` modal dialogs with `#33333a` inputs.
@@ -209,7 +210,7 @@ The palette relies on deep carbon neutrals with surgical cyan, emerald, and cora
 - **Accessible Muted Labels (`#9494a0` on `#121216`):** Guarantees `>= 4.5:1` WCAG AA contrast for artist subtitles, timestamps, and table column headers.
 - **Light Notification Surface (`#f4f4f5` / `on-light: #09090b`):** Inverted crisp pill surface for Toast notifications centered above `PlayerBar` (and above Floating Mini-Player on Mobile).
 
-**The Pure Bento & Cyan Restraint Rule.** Keep all three Desktop Bento cards strictly uniform `#121216` without tinted top washes or radial panel glows. Keep `secondary` (`#22d3ee`) under 5% of screen area; never apply cyan borders/bars to navigation chrome or text inputs (input focus uses translucent white `rgba(255, 255, 255, 0.28–0.36)`).
+**The Controlled Adaptive Artwork Wash & Cyan Restraint Rule.** Extracted artwork color washes (`--adaptive-rgb`, normalized to HSL saturation `28%–52%`, lightness `20%–32%`, WCAG `>= 7:1` against `#ffffff`, with an 8-tone Obsidian CORS fallback palette) are permitted ONLY at the top of `.main-stage` (Hero of `/album/:id`, `/playlists`, `/favorites`, and Home `/` Quick-Pick hover wash), dissolving completely into `#121216` within `280px–360px`. Never bleed color into `.sidebar`, `.right-panel-shell`, `.topbar`, or `#000000` Bento gutters. Keep `secondary` (`#22d3ee`) under 5% of screen area; never apply cyan borders/bars to navigation chrome or text inputs (input focus uses translucent white `rgba(255, 255, 255, 0.28–0.36)`).
 
 **The Autofill Integrity Rule.** Always preserve `:is(:autofill, :-webkit-autofill)` dark overrides so browser credential autofill never paints light-blue or yellow backgrounds over dark inputs.
 
@@ -238,15 +239,15 @@ A `#000000` outer canvas (`padding: 8px 8px 0; gap: 8px;`) hosting a full-width 
   - `collapsed`: `76px` centered icon column (`48×48` artwork tiles).
   - `default`: **`284px` min & default width**, drag-resizable **`284px–420px`** (dragging `< 230px` snaps directly to `collapsed`; double-click resets to `284px`). Single-select filter chips (`Playlist`, `Yêu thích`, `Cục bộ`) fit cleanly inside `284px` without scroll arrows; selecting a chip shows `[×]` + active chip only.
   - `expanded` (`>= 1024px`): `min(620px, 50vw)` grid (`repeat(auto-fill, minmax(148px, 1fr))`). On `< 1600px`, expanding the sidebar closes the right panel (and vice versa).
-- **Center Main Stage Card:** `12px` radius `#121216` floating card (`padding: 24px 28px 40px`, `32px` shelf rhythm).
-- **Unified Right Panel Card:** Single mutually-exclusive `12px` radius `#121216` floating card (`queue` | `lyrics` | `playlist-add`) at `--right-panel-width` (`clamp(370px, 28vw, 430px)` on `>= 1200px`, `350px` on `900px–1199px`) with standardized `min-height: 76px` headers.
+- **Center Main Stage Card:** `12px` radius `#121216` floating card (`padding: 24px 28px 40px`, full-bleed `100%` stage width; only `.account-page` constrains form width to `56rem`). Home (`/`) leads with a two-row Spotify-style header (`min-height: 36px` filter/actions row + `clamp(20px, 2vw, 26px)` `800` greeting), an 8-card semi-translucent **Quick-Pick Grid** (`4×2` at `>= 1100px`, `2×4` narrower, `58px` cards driving a `500ms` radial + multi-stop eased `340px` top wash crossfade), 4-column Daily Mixes, and horizontal carousels with floating `36×36` `‹`/`›` edge scroll arrows. Detail pages (`/album/:id`, `/playlists`, `/favorites`) combine a full-bleed `350px` radial + multi-stop adaptive Hero wash with a `64px` `IntersectionObserver`-driven frosted `StickyScrollHeader` (`backdrop-filter: blur(12px) saturate(135%)` with `prefers-reduced-motion` fallback) and `top: 64px` sticky table column headers.
+- **Unified Right Panel Card:** Single `12px` radius `#121216` floating card hosting a LIFO panel stack (`now-playing` | `queue` | `lyrics` | `playlist-add`) at `--right-panel-width` (`clamp(370px, 28vw, 430px)` on `>= 1200px`, `350px` on `900px–1199px`) with standardized `min-height: 76px` headers, a `←` back button when stack depth `>= 2`, and `×` to close all. `NowPlayingPanel` presents full-width square `CrossfadeArtwork`, `20px` `800` `MarqueeText` title, `#18181f` `Tiếp theo trong hàng đợi` card (pushing `queue`), and a `Lời bài hát` shortcut (pushing `lyrics`).
 
 ### Mobile App Shell & PWA (`<= 768px`, `390×844` baseline)
 - Single-column `#121216` layout using `100dvh` and `env(safe-area-inset-top/bottom)` (`viewport-fit=cover`, `display: standalone` PWA manifest).
 - **Topbar (`52px + safe-top`):** Left brand mark; right Search, Settings, and `36px` circular account trigger (`>= 44px` hit targets).
-- **Floating Mini-Player (`60px`, `#1c1c26`, `10px` radius):** Floats above Bottom Nav only when a track is selected, with `42×42` artwork, tappable track metadata, `44×44` Favorite & Play/Pause buttons, and a `2px` `scaleX` bottom progress line.
+- **Floating Mini-Player (`60px`, adaptive `--mini-rgb` wash over `#181820`, `10px` radius):** Floats above Bottom Nav only when a track is selected, with `42×42` artwork, horizontal swipe-to-skip track gesture, tappable track metadata, `44×44` Favorite & Play/Pause buttons, and a `2px` `scaleX` bottom progress line.
 - **Fixed Bottom Nav (`58px + safe-bottom`):** 4 equal tabs (`Khám phá`, `Tìm kiếm`, `Album`, `Thư viện`). Tapping `Thư viện` opens a full-height Mobile Library tab view above the Bottom Nav with `56×56` rows, list/grid toggle, search, and `+` button.
-- **LIFO Layered Sheet Stack (`mobileSheetStack`):** `NowPlayingSheet` (`100dvh`), `QueuePanel` (`86dvh`, pinned `Đang phát` outside `.sp-queue-scroll` + 3-button bottom bar), `SyncedLyricsView` (`86dvh`), and `AddToPlaylistPanel` stack cleanly over one another with `data-stack-depth` push-back.
+- **LIFO Layered Sheet Stack (`mobileSheetStack`):** `NowPlayingSheet` (`100dvh` full-bleed `--sheet-rgb` canvas, Play/Pause spring-scaled `CrossfadeArtwork` with horizontal swipe-to-skip, inline `Tiếp theo trong hàng đợi` & live 4-line `Lời bài hát` preview cards, and Spotify-style `•••` Action Sheet), `QueuePanel` (`86dvh`, pinned `Đang phát` outside `.sp-queue-scroll` + 3-button bottom bar), `SyncedLyricsView` (`86dvh`), and `AddToPlaylistPanel` stack cleanly over one another with `data-stack-depth` push-back.
 - **Authentication Routes (`/login`, `/register`):** Full-screen centered `.app-auth-screen` hiding chrome and `PlayerBar` via CSS while keeping the audio engine mounted.
 
 ## Elevation & Depth
@@ -255,10 +256,10 @@ Depth is expressed through **true-black `#000000` Bento separation, uniform `#12
 
 - **Level 0 — Bento Gutter Void (`#000000`):** Desktop outer frame (`8px` gaps) and persistent `82px` `PlayerBar`.
 - **Level 1 — Floating Stage Cards (`#121216`):** `.sidebar`, `.main-stage`, `.right-panel-shell` with `12px` corners and `--glass-edge`.
-- **Level 2 — Content Cards & Sheets (`#16161c`, `#18181f` → `#22222c`):** Album cards, Daily Mix Editorial posters, active library rows (`#24242f`), and Mobile Bottom Sheets (`20px 20px 0 0`).
+- **Level 2 — Borderless Media Cards & Sheets (`transparent` → `#1d1d26`, `#16161c`, `#18181f` → `#22222c`):** Media cards (`.daily-mix-card`, `.discovery-track-card`, `.album-card`) rest borderless on `#121216` with physical drop shadows under their square artwork (`0 10px 26px rgba(0, 0, 0, 0.52)`) and lift to `#1d1d26` with a top hairline highlight on hover/focus-within; `NowPlayingPanel` cards use `#1a1a22` (`--glass-edge`), active library rows use `#24242f`, and Mobile Bottom Sheets use `#16161c` (`20px 20px 0 0`).
 - **Level 3 — Floating Overlays (`#1c1c22`, `#242429`):** Context menus, Command Palette, and `PlaylistEditDialog` over clean `rgba(0, 0, 0, 0.68)` backdrop without full-screen blur.
 
-**The Clean Backdrop Rule.** Modal dialogs and mobile sheet backdrops use clean dim scrims (`rgba(0, 0, 0, 0.56–0.68)`) without `backdrop-filter: blur()` so backgrounds never look muddy or drop frames.
+**The Clean Backdrop Rule.** Modal dialogs and mobile sheet backdrops use clean dim scrims (`rgba(0, 0, 0, 0.56–0.68)`) without `backdrop-filter: blur()` so backgrounds never look muddy or drop frames; static glass blur (`blur(12px) saturate(135%)`) is restricted to the fixed `64px` `StickyScrollHeader` bar with a `prefers-reduced-motion` reset.
 
 ## Shapes
 
@@ -272,11 +273,12 @@ Depth is expressed through **true-black `#000000` Bento separation, uniform `#12
 
 Motion follows **60fps compositor-first, interruptible CSS transitions** tuned to `--ease: cubic-bezier(0.22, 1, 0.36, 1)` with zero `filter: blur()` transitions.
 
-- **Desktop Right Panel & Sidebar:** `.right-panel-shell` declares `overflow: hidden; contain: layout paint;` (`220ms` open / `170ms` close) with fixed-width `.right-panel-inner`. Sidebar drag sets `data-resizing="true"` (`transition: none !important`) and updates `--sidebar-w` via `requestAnimationFrame`.
+- **Desktop Right Panel & Sidebar:** `.right-panel-shell` declares `overflow: hidden; contain: layout paint;` (`220ms` open / `170ms` close) with fixed-width `.right-panel-inner`. Stacked `.desktop-panel-layer` panels slide in `translate3d(24px, 0, 0) → 0` (`240ms var(--ease)`), cast a left physical stack shadow (`-16px 0 36px rgba(0, 0, 0, 0.68)`), push underlying layers to `translate3d(-14px, 0, 0) scale(0.965)` (`opacity: 0.36`), and slide out `translate3d(20px, 0, 0)` (`200ms`) on pop. Sidebar drag sets `data-resizing="true"` (`transition: none !important`) and updates `--sidebar-w` via `requestAnimationFrame`.
 - **Mobile Layered Sheet Stack (`data-stack-depth`):** Entering sheets slide `translate3d(0, 100%, 0) → 0` (`280ms var(--ease)`); exiting sheets slide back down (`220ms`) before unmounting. Underlying sheets shift cleanly to `depth=1` (`scale(0.955) translate3d(0, 8px, 0)` + dim scrim) and `depth=2+` (`scale(0.92) translate3d(0, 16px, 0)`). Dragging `.rp-sheet-handle` mutates `transform` directly (dismiss threshold `> 90px`).
-- **Tactile Press & Layout-Stable Hover:** Buttons compress `:active` with `scale(0.96)` (`100ms`). Track rows swap `# ↔ ▶` via `grid-area: 1 / 1` without shifting text. Album & Daily Mix cards lift to `#22222c` (`160ms`) while sliding their circular Play CTA up (`translateY(8px) → 0`, `180ms`, `+1.5px` optical icon offset).
+- **Tactile Press & Layout-Stable Hover:** Circular Play buttons scale `1.05` on hover and `0.94` on `:active` (`120ms var(--ease)`); Heart toggles bounce `1 → 1.22 → 1` (`260ms`). Track rows swap `#` / `.sw-eq-bars` `↔ ▶` via `grid-area: 1 / 1` without shifting text. Album, Quick-Pick, and Daily Mix cards reveal their white circular Play CTA smoothly on hover.
+- **Spotify-Grade 60fps Micro-Interactions:** SeekBar & Volume rest in `#ffffff` with hidden thumb (`scale(0.4)`) and shift to Ice Cyan `#22d3ee` with a `12px` pop-in thumb (`140ms var(--ease)`) on hover/focus/scrub. `CrossfadeArtwork` fades new covers over old covers (`220ms ease-out`). `MarqueeText` measures overflow via `ResizeObserver` (never `rAF`) and glides overflowing titles inside a soft edge mask, pausing on hover. Top-level routes enter with a `180ms` `.route-stage-enter` cross-fade (without retaining a permanent `transform` containing block). Synchronized 4-bar `.sw-eq-bars` animate pure `scaleY` when playing and freeze (`animation-play-state: paused`) on Pause. Desktop `PlayerBar` buttons surface `#242429` `[data-tooltip]` labels after `120ms` hover delay.
 - **Shimmer Skeletons (Zero-CLS Loading):** `.sw-skeleton` runs a smooth directional dark shimmer sweep during route chunk loading, session hydration, and async fetches; disabled cleanly under `prefers-reduced-motion`.
-- **Reduced Motion Integrity:** Under `@media (prefers-reduced-motion: reduce)`, all `translate`, `scale`, shimmer, and keyframe motion are disabled (preserving `.is-yt-crop`), leaving subtle opacity fades.
+- **Reduced Motion Integrity:** Under `@media (prefers-reduced-motion: reduce)`, all `translate`, `scale`, marquee, equalizer bounce, shimmer, and keyframe motion are disabled (preserving `.is-yt-crop`), leaving subtle opacity fades.
 
 ## Voice & Content Strategy
 
@@ -293,6 +295,8 @@ Motion follows **60fps compositor-first, interruptible CSS transitions** tuned t
 - **Editorial Daily Mix Poster Cards** → `@apps/web/src/components/DailyMixesSection.tsx`, `@apps/web/src/components/dailyMixes.css` — 4-column Desktop / 2-column Mobile square posters with `SW MIX` badge, `01–04` color bar, dynamic artist line, and Play/Pause state.
 - **Album & Discovery Cards** → `@apps/web/src/components/albums.css`, `@apps/web/src/components/discovery.css` — `1:1` full-bleed artwork with conditional `.is-yt-crop` and slide-up Play CTA.
 - **Persistent PlayerBar & Floating Mini-Player** → `@apps/web/src/components/PlayerBar.tsx`, `@apps/web/src/components/SeekBar.tsx`, `@apps/web/src/components/NowPlayingSheet.tsx` — Desktop `82px` bar; Mobile `60px` Floating Mini-Player + `100dvh` `NowPlayingSheet`.
+- **Adaptive Artwork Color & Sticky Scroll Header** → `@apps/web/src/player/artworkColor.ts`, `@apps/web/src/components/StickyScrollHeader.tsx` — CORS-safe canvas sampler with 8-tone Obsidian fallback and `IntersectionObserver` `64px` sticky header.
+- **Desktop Now Playing View & Micro-Interaction Primitives** → `@apps/web/src/components/NowPlayingPanel.tsx`, `@apps/web/src/components/CrossfadeArtwork.tsx`, `@apps/web/src/components/MarqueeText.tsx`, `@apps/web/src/components/EqualizerBars.tsx` — Desktop LIFO `Đang phát` panel, `220ms` artwork crossfade, `ResizeObserver` marquee, and Play/Pause-synced 4-bar Equalizer.
 - **Unified Right Panel & Mobile Bottom Sheets** → `@apps/web/src/components/QueuePanel.tsx`, `@apps/web/src/components/AddToPlaylistPanel.tsx`, `@apps/web/src/components/SyncedLyricsView.tsx` — Desktop `76px`-header Bento panel; Mobile `86dvh` LIFO stacked bottom sheets.
 - **`PlaylistEditDialog`** → `@apps/web/src/components/PlaylistEditDialog.tsx` — `524px` 2-column Desktop card; Spotify-style Mobile Bottom Sheet (`Hủy` / `Lưu` + `Xóa danh sách phát`).
 - **Shimmer Skeletons** → `@apps/web/src/components/PageSkeletons.tsx`, `@apps/web/src/styles.css` — Geometry-matched `.sw-skeleton` placeholders for zero-CLS loading across routes and Library.
@@ -310,7 +314,7 @@ Motion follows **60fps compositor-first, interruptible CSS transitions** tuned t
 - **Do** keep scrollbars globally hidden (`scrollbar-width: none`, `*::-webkit-scrollbar { display: none }`) without `scrollbar-gutter: stable`.
 
 ### Don't:
-- **Don't** add tinted gradient washes or radial glows on `.main-stage::before` or `.right-panel-shell`, and never use cyan (`#22d3ee`) borders/bars on navigation chrome or text inputs.
+- **Don't** bleed adaptive artwork washes into `.sidebar`, `.right-panel-shell`, `.topbar`, or `#000000` Bento gutters, never use Spotify green (`#1ed760`), and never use cyan (`#22d3ee`) borders/bars on navigation chrome or text inputs.
 - **Don't** use `filter: blur(...)` in panel/sheet animations or large scroll containers, and never animate `grid-template-columns` or `width: clamp(...)` directly in Chromium.
 - **Don't** render full-screen spinners or fake placeholder lyrics during loading.
 - **Don't** run byte-hunting scripts or blindly strip/merge unrelated CSS selectors across components.

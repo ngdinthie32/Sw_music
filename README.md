@@ -4,6 +4,8 @@ SW Music là ứng dụng nghe nhạc thử nghiệm và dự án portfolio Data
 
 Hiện dự án có bằng chứng kỹ thuật từ kiểm thử tự động và dữ liệu mẫu. Chưa có kết quả beta đủ để kết luận về hành vi người dùng thật hay hiệu quả gợi ý ngoài tập thử nghiệm.
 
+Giao diện người dùng được xây dựng theo hệ thống thiết kế **Obsidian Glass** quy định trong [`DESIGN.md`](DESIGN.md) và [`apps/web/src/tokens.css`](apps/web/src/tokens.css). Trên màn hình máy tính, ứng dụng vận hành với bố cục **Desktop Floating Bento** ba khung nổi trên nền `#000000`, tích hợp bảng thông tin bài đang phát, hàng đợi trượt 50 bài và lời bài hát đồng bộ. Trên thiết bị di động, giao diện chuyển sang kiến trúc **Mobile Layered Sheet PWA** với thanh phát thu gọn nổi và ngăn xếp tấm trượt phân tầng (LIFO).
+
 ## Chạy trên máy
 
 Cần Node.js từ `24.11.0` theo [`package.json`](package.json) và Docker có Compose. Các giá trị kết nối mẫu nằm trong [`.env.example`](.env.example). Chép tệp này thành `.env` nếu cần đổi cấu hình mặc định.
@@ -20,7 +22,7 @@ npm run dev
 - [Thư viện cá nhân](http://127.0.0.1:5173/library) phát tệp bạn chọn trong trình duyệt qua IndexedDB. Chọn thêm `.lrc` trùng tên để dùng lời đồng bộ với tùy chọn tương ứng trong **Cài đặt**.
 - [Khám phá](http://127.0.0.1:5173/) phát 12 bản audio CC BY 4.0 đi kèm. **Bắt đầu phát** chọn ngẫu nhiên từ các tệp audio đã nhập hoặc từ 12 bản đi kèm khi Thư viện trống. [Ghi công và mã băm từng bài](apps/web/public/music/incompetech/credits.txt)
 - [Danh sách đã lưu](http://127.0.0.1:5173/playlists) giữ các liên kết người dùng từng lưu trong trình duyệt để tra cứu.
-- [Tài khoản](http://127.0.0.1:5173/account) quản lý hồ sơ, mật khẩu, bài yêu thích và yêu cầu xóa dữ liệu đo lường. Xem [kiểm tra bảo mật tài khoản](docs/account-security.md).
+- [Tài khoản](http://127.0.0.1:5173/account) quản lý hồ sơ, mật khẩu, bài yêu thích và yêu cầu xóa dữ liệu đo lường (xử lý xác thực và quyền riêng tư tại [`apps/api/src/accounts.ts`](apps/api/src/accounts.ts) và [`apps/api/src/telemetryPrivacy.ts`](apps/api/src/telemetryPrivacy.ts)).
 - [Analytics Studio](http://127.0.0.1:5173/analytics) mở trên loopback khi chạy local. Trên production, API yêu cầu phiên đăng nhập của tài khoản có UUID trong `ANALYTICS_ADMIN_ACCOUNT_IDS`.
 
 ### Nguồn nhạc và dữ liệu phân tích
@@ -47,8 +49,8 @@ npm run ingest:jamendo -- jazz rock relaxation pop
 
 ### Bộ sản phẩm phân tích dành cho Data Analyst
 
-1. [Từ điển chỉ số và kế hoạch theo dõi](docs/metric-dictionary.md) định nghĩa công thức, mẫu số, tử số, điều kiện right-censoring và nguồn dữ liệu.
-2. [Báo cáo phân tích SW Music](docs/EXECUTIVE_INSIGHTS_REPORT.md) ghi nguồn, mẫu số và giới hạn của kết quả.
+1. [Định nghĩa truy vấn và chỉ số báo cáo](scripts/report-numbers.ts) quy định công thức truy vấn, mẫu số, tử số, điều kiện right-censoring và nguồn dữ liệu.
+2. [Kiểm định số liệu và báo cáo](scripts/audit-reports.ts) đối chiếu bản ghi chỉ số, nguồn dữ liệu, mẫu số và giới hạn công bố.
 3. [Các ca phân tích SQL](data/sql/analysis_cases.sql) bao gồm chất lượng phát, cohort quay lại W1, benchmark gợi ý và đối soát kịch bản.
 4. [Notebook](notebooks/sw_music_analytics.ipynb) trình bày kết quả từ cùng bản ghi số liệu với báo cáo.
 
@@ -78,7 +80,7 @@ npm run reports:audit
 
 `eval:recommender` in cỡ mẫu, kích thước danh mục train, NDCG@10, độ phủ, precision và recall. `etl:reduce` đối soát các lượt phát hiện diện trong dữ liệu thô. `reports:build` tổng hợp bản ghi số liệu và cập nhật báo cáo. `reports:notebook` chạy notebook bằng Python và lưu output, sau đó `reports:audit` đối chiếu các sản phẩm phân tích.
 
-CI chạy `npm run test:integration` sau migration trên PostgreSQL thử. Khi chạy local, chỉ định `TEST_DATABASE_URL` tới một database kiểm thử đã migrate. Bộ test kiểm tra điều kiện ghi `real_beta`, phiên bản khóa HMAC, sự kiện trùng và việc xóa dữ liệu thô cùng fact sau khi rút đồng ý. `reports:audit` đối chiếu cả báo cáo, notebook và cách diễn đạt trong README và các tệp Markdown dưới `docs/`.
+CI chạy `npm run test:integration` sau migration trên PostgreSQL thử. Khi chạy local, chỉ định `TEST_DATABASE_URL` tới một database kiểm thử đã migrate. Bộ test kiểm tra điều kiện ghi `real_beta`, phiên bản khóa HMAC, sự kiện trùng và việc xóa dữ liệu thô cùng fact sau khi rút đồng ý. [`reports:audit`](scripts/audit-reports.ts) đối chiếu bản ghi số liệu, output của notebook và cách diễn đạt trong `README.md`.
 
 API mặc định đọc `real_beta` cho KPI phát và `public_dataset` cho cohort và benchmark. Mở [cohort fixture](http://127.0.0.1:3001/api/analytics/cohort-segments?data_origin=synthetic_fixture), [benchmark fixture](http://127.0.0.1:3001/api/analytics/recommender-benchmark?data_origin=synthetic_fixture) hoặc [KPI chạy thử nội bộ](http://127.0.0.1:3001/api/analytics/playback-kpi?data_origin=internal_dogfood) để kiểm tra đúng nguồn.
 
@@ -110,7 +112,7 @@ docker compose exec -T db psql -U swmusic -d swmusic -c 'SELECT data_origin, cou
 
 ## Luồng dữ liệu và migration
 
-Player phát sự kiện theo [hợp đồng sự kiện](docs/event-contract.md). API nhận batch và PostgreSQL lưu sự kiện thô trong `telemetry.events`. Reducer gom mỗi lượt phát thành một dòng trong `dw.fact_playback`. Pipeline lịch sử nghe lưu manifest, tạo cohort và phân nhóm. Benchmark gợi ý chia dữ liệu theo thời gian để đánh giá offline.
+Player phát sự kiện theo [hợp đồng sự kiện](packages/contracts). API nhận batch và PostgreSQL lưu sự kiện thô trong `telemetry.events`. Reducer gom mỗi lượt phát thành một dòng trong `dw.fact_playback`. Pipeline lịch sử nghe lưu manifest, tạo cohort và phân nhóm. Benchmark gợi ý chia dữ liệu theo thời gian để đánh giá offline.
 
 | Migration | Phạm vi |
 | --- | --- |
@@ -134,6 +136,6 @@ Player phát sự kiện theo [hợp đồng sự kiện](docs/event-contract.md
 | `018` | Thêm tám bản CC BY 4.0 vào danh mục phát, chưa bật thu sự kiện cho tám bản mới |
 | `019` | Bảo vệ fact sau retention (raw_pruned_at), bỏ ORDER BY trong view cohort, thêm phân khúc hành vi và sửa recency |
 
-Các tệp SQL nằm trong [`db/migrations`](db/migrations). Các phần chính khác gồm [`apps/web`](apps/web), [`apps/api`](apps/api), [`packages/contracts`](packages/contracts), [`data/sql`](data/sql), [`scripts`](scripts) và [`tests`](tests). Xem [kiến trúc dữ liệu](docs/ARCHITECTURE_DATA_AUDIT.md) để đọc thiết kế chi tiết.
+Các tệp SQL nằm trong [`db/migrations`](db/migrations). Các phần chính khác gồm [`apps/web`](apps/web), [`apps/api`](apps/api), [`packages/contracts`](packages/contracts), [`data/sql`](data/sql), [`scripts`](scripts), [`tests`](tests) và đặc tả giao diện [`DESIGN.md`](DESIGN.md).
 
-Đợt beta thật thực hiện theo [quy trình tuyển người và đo lường](docs/beta-protocol.md). Thời gian quan sát và dữ liệu nghe công khai đạt ngưỡng là các đầu vào còn cần bổ sung.
+Các chỉ số `real_beta` được giữ ở trạng thái `withheld` theo quy tắc kiểm định trong [`scripts/report-numbers.ts`](scripts/report-numbers.ts) và [`scripts/audit-reports.ts`](scripts/audit-reports.ts). Thời gian quan sát và dữ liệu nghe công khai đạt ngưỡng là các đầu vào còn cần bổ sung.

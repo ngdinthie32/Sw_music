@@ -209,8 +209,10 @@ describe('CommandPaletteSearch, TopbarSearch & SearchResultsPage', () => {
     });
 
     // Press Enter without ArrowDown -> navigates to /search?q=CITOPIA and shows SearchResultsPage
-    act(() => {
+    await act(async () => {
       topbarInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await vi.dynamicImportSettled();
+      await Promise.resolve();
     });
 
     expect(container.querySelector('#topbar-search-dropdown')).toBeNull();
