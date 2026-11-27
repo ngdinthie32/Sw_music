@@ -30,7 +30,10 @@
 }
 
 .pl-recommend-header {
-  gap: 8px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
   margin-bottom: 8px;
 }
 
@@ -86,6 +89,9 @@
   width: clamp(164px, 15vw, 196px);
   aspect-ratio: 1;
   flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   background: linear-gradient(135deg, #1b1d28, #27253e);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
@@ -149,6 +155,13 @@
 .pl-cover-fallback {
   width: 100%;
   height: 100%;
+}
+
+.pl-cover-fallback {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .pl-hero-actions {
@@ -225,6 +238,14 @@
   font-size: 20px;
   font-weight: 700;
   letter-spacing: -0.015em;
+}
+
+.pl-edit-grab,
+.pl-edit-cancel-btn,
+.pl-edit-mobile-save-btn,
+.pl-edit-title-mobile,
+.pl-edit-danger-row {
+  display: none;
 }
 
 .pl-edit-close-btn {
@@ -606,12 +627,21 @@
 }
 
 .pl-recommend-header > div {
+  min-width: 0;
+  flex: 1;
   gap: 2px;
 }
 
 .pl-refresh-btn,
 .pl-inline-add-btn {
   font-size: 12.5px;
+}
+
+.pl-refresh-btn,
+.pl-hero-actions :is(.btn-primary, .btn-secondary),
+.pl-mobile-new-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pl-refresh-btn {
@@ -776,32 +806,137 @@
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 768px) {
+  .pl-edit-backdrop {
+    align-items: flex-end;
+    justify-items: stretch;
+    padding: 0;
+  }
+
   .pl-edit-card {
-    width: calc(100vw - 24px);
-    padding: 18px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 20px 20px 0 0;
+    background: #1c1c22;
+    padding: 0 16px calc(20px + var(--safe-bottom));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 -12px 40px rgba(0, 0, 0, 0.65);
+    animation: plEditSlideUp 220ms var(--ease-drawer);
+  }
+
+  @keyframes plEditSlideUp {
+    from { opacity: 0; transform: translateY(100%); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .pl-edit-grab {
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.28);
+    margin: 10px auto 4px;
+  }
+
+  .pl-edit-header {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr) 64px;
+    align-items: center;
+    min-height: 52px;
+    margin-bottom: 0;
+    gap: 8px;
+  }
+
+  .pl-edit-title-desktop,
+  .pl-edit-close-btn,
+  .pl-edit-footer {
+    display: none;
+  }
+
+  .pl-edit-title-mobile {
+    display: block;
+    text-align: center;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: #ffffff;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pl-edit-cancel-btn {
+    display: inline-flex;
+    justify-content: flex-start;
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--text-secondary);
+  }
+
+  .pl-edit-mobile-save-btn {
+    display: inline-flex;
+    justify-content: flex-end;
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+  }
+
+  .pl-edit-mobile-save-btn[data-dirty="true"] {
+    color: #34d399;
   }
 
   .pl-edit-body {
-    grid-template-columns: 1fr;
+    grid-template-columns: 96px minmax(0, 1fr);
+    gap: 14px;
+    align-items: stretch;
+    margin-top: 10px;
   }
 
   .pl-edit-artwork {
-    width: 140px;
-    height: 140px;
-    margin-inline: auto;
+    width: 96px;
+    height: 96px;
+    margin-inline: 0;
   }
 
   .pl-edit-fields {
     min-height: 0;
+    gap: 10px;
   }
 
   .pl-edit-input,
   .pl-edit-textarea {
     font-size: 16px;
+    background: #2c2c35;
+    border-radius: 8px;
+  }
+
+  .pl-edit-input {
+    height: 42px;
   }
 
   .pl-edit-textarea {
-    min-height: 84px;
+    min-height: 76px;
+  }
+
+  .pl-edit-danger-row {
+    display: block;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-top: 8px;
+    margin-top: 4px;
+  }
+
+  .pl-edit-delete-btn {
+    width: 100%;
+    min-height: 48px;
+    justify-content: flex-start;
+    gap: 12px;
+    color: #f87171;
+    font-size: 15px;
+    font-weight: 600;
+    padding: 0 4px;
   }
 }

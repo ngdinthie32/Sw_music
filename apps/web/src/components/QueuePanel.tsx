@@ -18,15 +18,21 @@ import {
   Heart,
   ListPlus,
   ListStart,
+  Mic2,
   MoreHorizontal,
+  Pause,
   Play,
   Plus,
+  Repeat,
+  Repeat1,
   Search,
+  Shuffle,
   Trash2,
   User,
   X,
 } from 'lucide-react';
 import { resolveOfficialYouTubeId, type PlaybackContext, type Track } from '@swmusic/contracts';
+import type { RepeatMode } from '../player/queueTransport';
 import { CURATED_ALBUMS, type AlbumDetailData } from '../data/curatedAlbums';
 import { normalizeMusicQuery } from '../data/openCatalog';
 import { cleanMusicTitle } from '../player/trackSources';
@@ -142,7 +148,7 @@ const TrackThumb = memo(function TrackThumb({ track, playable = false }: { track
   const isYt = track.provider === 'youtube'
     || Boolean(track.youtube_id)
     || track.id.startsWith('yt-')
-    || Boolean(track.artwork_url?.includes('i.ytimg.com'));
+    || /i\.ytimg\.com/i.test(track.artwork_url ?? '');
   return (
     <span className="sp-thumb" aria-hidden="true">
       {track.artwork_url && !failed ? (
@@ -297,6 +303,13 @@ export interface QueuePanelProps {
   onNotify?: (message: string) => void;
   onResolvePlay?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
   onResolveQueue?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
+  onTogglePlayback?: () => void;
+  shuffle?: boolean;
+  onToggleShuffle?: () => void;
+  repeat?: RepeatMode;
+  onCycleRepeat?: () => void;
+  onOpenLyrics?: () => void;
+  isMobile?: boolean;
   embedded?: boolean;
 }
 
@@ -319,10 +332,36 @@ export const QueuePanel = memo(function QueuePanel({
   onPlayNext,
   onNavigate,
   onNotify,
+  onTogglePlayback,
+  shuffle = false,
+  onToggleShuffle,
+  repeat = 'off',
+  onCycleRepeat,
+  onOpenLyrics,
+  isMobile: isMobileProp,
   embedded = false,
 }: QueuePanelProps) {
   const media = '(min-width: 900px)';
   const [isDocked, setDocked] = useState(() => embedded || window.matchMedia(media).matches);
+  const checkMobile = () => (
+    typeof window !== 'undefined'
+    && ((typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches)
+      || (window.innerWidth || 1024) <= 768)
+  );
+  const [detectedMobile, setDetectedMobile] = useState(checkMobile);
+  useEffect(() => {
+    if (isMobileProp !== undefined || typeof window === 'undefined') return;
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 768px)') : null;
+    const sync = () => setDetectedMobile(checkMobile());
+    sync();
+    mq?.addEventListener('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq?.removeEventListener('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [isMobileProp]);
+  const isMobileLayout = isMobileProp ?? detectedMobile;
   const [activeTab, setActiveTab] = useState<'queue' | 'recent'>('queue');
   const [dragState, setDragState] = useState<{ id: string; index: number } | null>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
@@ -977,74 +1016,116 @@ export const QueuePanel = memo(function QueuePanel({
     </div>
   ) : null;
 
+  const mobileSourceSubtitle = collectionName?.trim()
+    ? `Đang phát từ ${collectionName.trim()}`
+    : (activeTab === 'recent' ? 'Các bài bạn vừa nghe' : 'Phát tiếp theo trong danh sách');
+
+  const nowPlayingSection = (
+    <section className={`sp-section is-now-section${isMobileLayout ? ' is-mobile-pinned' : ''}`} aria-labelledby="sp-now-heading">
+      <h3 id="sp-now-heading" className="sp-section-heading">Đang phát</h3>
+      {current ? (
+        <div
+          className="sp-row is-now-playing"
+          data-menu-open={openMenu?.rowKey === 'now' ? 'true' : undefined}
+          onContextMenu={(event) => openMenuAtPoint(event, 'now', current, 'now')}
+        >
+          <TrackThumb key={current.id} track={current} />
+          <TrackInfo track={current} active />
+          <div className="sp-row-tail">
+            {playing && <span className="sp-playing-waves" aria-hidden="true"><span /><span /><span /></span>}
+            {onTogglePlayback && (
+              <button
+                type="button"
+                className="sp-now-play-btn"
+                aria-label={playing ? 'Tạm dừng' : 'Phát'}
+                onClick={onTogglePlayback}
+              >
+                {playing ? <Pause size={16} fill="currentColor" aria-hidden="true" /> : <Play size={16} fill="currentColor" style={{ marginLeft: '2px' }} aria-hidden="true" />}
+              </button>
+            )}
+            <button
+              type="button"
+              className="sp-more-btn"
+              aria-haspopup="menu"
+              aria-expanded={openMenu?.rowKey === 'now'}
+              aria-label={`Tùy chọn cho ${cleanMusicTitle(current.title)}`}
+              title="Tùy chọn"
+              onPointerDown={() => {
+                if (openMenu?.rowKey === 'now') suppressTriggerClick('now');
+              }}
+              onClick={(event) => openMenuFromButton(event, 'now', current, 'now')}
+            >
+              <MoreHorizontal size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : <p className="sp-disclaimer">Chưa chọn bài.</p>}
+    </section>
+  );
+
   const content = (
     <div className="sp-queue-root">
       <nav className="sp-queue-nav" aria-label="Chế độ xem hàng đợi">
-        <div className="sp-queue-tabs">
-          <button
-            type="button"
-            className={`sp-queue-tab${activeTab === 'queue' ? ' active' : ''}`}
-            aria-pressed={activeTab === 'queue'}
-            onClick={() => { closeMenu(false); setActiveTab('queue'); }}
-          >
-            Hàng đợi
-            {activeTab === 'queue' && <span className="sp-tab-indicator" />}
-          </button>
-          <button
-            type="button"
-            className={`sp-queue-tab${activeTab === 'recent' ? ' active' : ''}`}
-            aria-pressed={activeTab === 'recent'}
-            onClick={() => { closeMenu(false); setActiveTab('recent'); }}
-          >
-            Đã phát gần đây
-            {activeTab === 'recent' && <span className="sp-tab-indicator" />}
-          </button>
+        <div className="sp-queue-nav-top">
+          <div className="sp-queue-mobile-head">
+            <h2 className="sp-queue-mobile-title">{activeTab === 'queue' ? 'Hàng đợi' : 'Gần đây'}</h2>
+            <p className="sp-queue-mobile-sub">{mobileSourceSubtitle}</p>
+          </div>
+          <div className="sp-queue-tabs">
+            <button
+              type="button"
+              className={`sp-queue-tab${activeTab === 'queue' ? ' active' : ''}`}
+              aria-pressed={activeTab === 'queue'}
+              onClick={() => { closeMenu(false); setActiveTab('queue'); }}
+            >
+              Hàng đợi
+              {activeTab === 'queue' && <span className="sp-tab-indicator" />}
+            </button>
+            <button
+              type="button"
+              className={`sp-queue-tab${activeTab === 'recent' ? ' active' : ''}`}
+              aria-pressed={activeTab === 'recent'}
+              onClick={() => { closeMenu(false); setActiveTab('recent'); }}
+            >
+              Đã phát gần đây
+              {activeTab === 'recent' && <span className="sp-tab-indicator" />}
+            </button>
+          </div>
+          <div className="sp-queue-nav-actions">
+            {onOpenLyrics && (
+              <button
+                type="button"
+                className="sp-queue-mobile-switch-btn"
+                aria-label="Mở lời bài hát"
+                title="Lời bài hát"
+                onClick={() => {
+                  closeMenu(false);
+                  onOpenLyrics();
+                }}
+              >
+                <Mic2 size={18} aria-hidden="true" />
+              </button>
+            )}
+            <button ref={close} type="button" className="sp-queue-close-btn" aria-label="Đóng hàng đợi" onClick={onClose}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
         </div>
-        <button ref={close} type="button" className="sp-queue-close-btn" aria-label="Đóng hàng đợi" onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
       </nav>
       {inlineNotice && (
         <p className="sp-inline-notice" role="status" aria-live="polite">{inlineNotice}</p>
       )}
+      {isMobileLayout && activeTab === 'queue' && current && nowPlayingSection}
       <div
         className="sp-queue-scroll"
         onScroll={(event) => {
           if (openMenu && event.target === event.currentTarget) closeMenu(false);
         }}
       >
+        <div key={activeTab} className="sp-tab-panel">
         {activeTab === 'queue' ? (
           <>
-            <section className="sp-section" aria-labelledby="sp-now-heading">
-              <h3 id="sp-now-heading" className="sp-section-heading">Đang phát</h3>
-              {current ? (
-                <div
-                  className="sp-row is-now-playing"
-                  data-menu-open={openMenu?.rowKey === 'now' ? 'true' : undefined}
-                  onContextMenu={(event) => openMenuAtPoint(event, 'now', current, 'now')}
-                >
-                  <TrackThumb key={current.id} track={current} />
-                  <TrackInfo track={current} active />
-                  <div className="sp-row-tail">
-                    {playing && <span className="sp-playing-waves" aria-hidden="true"><span /><span /><span /></span>}
-                    <button
-                      type="button"
-                      className="sp-more-btn"
-                      aria-haspopup="menu"
-                      aria-expanded={openMenu?.rowKey === 'now'}
-                      aria-label={`Tùy chọn cho ${cleanMusicTitle(current.title)}`}
-                      title="Tùy chọn"
-                      onPointerDown={() => {
-                        if (openMenu?.rowKey === 'now') suppressTriggerClick('now');
-                      }}
-                      onClick={(event) => openMenuFromButton(event, 'now', current, 'now')}
-                    >
-                      <MoreHorizontal size={16} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ) : <p className="sp-disclaimer">Chưa chọn bài.</p>}
-            </section>
+            {!isMobileLayout && nowPlayingSection}
             <section className="sp-section" aria-labelledby="sp-next-heading">
               <h3 id="sp-next-heading" className="sp-section-heading">Phát tiếp theo</h3>
               {upcoming.length ? (
@@ -1120,6 +1201,45 @@ export const QueuePanel = memo(function QueuePanel({
             ) : <p className="sp-disclaimer">Chưa có bài nghe gần đây.</p>}
           </section>
         )}
+        </div>
+      </div>
+
+      <div className="sp-queue-mobile-controls" role="group" aria-label="Điều khiển hàng đợi nhanh">
+        <button
+          type="button"
+          className="sp-mobile-ctrl-btn"
+          aria-pressed={shuffle}
+          data-active={shuffle ? 'true' : 'false'}
+          disabled={!onToggleShuffle}
+          onClick={onToggleShuffle}
+        >
+          <Shuffle size={17} aria-hidden="true" />
+          <span>Ngẫu nhiên</span>
+        </button>
+        <button
+          type="button"
+          className="sp-mobile-ctrl-btn"
+          aria-label={repeat === 'one' ? 'Lặp lại · Một bài' : repeat === 'all' ? 'Lặp lại · Cả hàng đợi' : 'Lặp lại · Tắt'}
+          data-active={repeat !== 'off' ? 'true' : 'false'}
+          disabled={!onCycleRepeat}
+          onClick={onCycleRepeat}
+        >
+          {repeat === 'one' ? <Repeat1 size={17} aria-hidden="true" /> : <Repeat size={17} aria-hidden="true" />}
+          <span>{repeat === 'one' ? 'Lặp 1 bài' : repeat === 'all' ? 'Lặp cả DS' : 'Lặp lại'}</span>
+        </button>
+        <button
+          type="button"
+          className="sp-mobile-ctrl-btn"
+          aria-pressed={activeTab === 'recent'}
+          data-active={activeTab === 'recent' ? 'true' : 'false'}
+          onClick={() => {
+            closeMenu(false);
+            setActiveTab((prev) => (prev === 'queue' ? 'recent' : 'queue'));
+          }}
+        >
+          <Disc3 size={17} aria-hidden="true" />
+          <span>{activeTab === 'recent' ? 'Hàng đợi' : 'Gần đây'}</span>
+        </button>
       </div>
 
       {openMenu && menuDetails && (

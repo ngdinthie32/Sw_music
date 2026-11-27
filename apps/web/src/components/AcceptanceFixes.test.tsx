@@ -2512,7 +2512,11 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     const mobileNavItems = [...container.querySelectorAll('.mobile-nav > *')].map((el) => el.textContent?.trim());
     expect(mobileNavItems).toEqual(['Khám phá', 'Tìm kiếm', 'Album', 'Thư viện']);
 
-    // Clicking Thư viện opens Mobile Library Sheet with single-chip filter and playlists
+    // Clicking Thư viện opens Mobile Library Sheet with full labels, search, sort, and view toggle even if desktop was collapsed
+    const collapseBtn = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!;
+    await act(async () => collapseBtn.click());
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('collapsed');
+
     const libBtn = container.querySelector<HTMLButtonElement>('.mobile-nav-lib-btn')!;
     await act(async () => libBtn.click());
     const libSheet = container.querySelector('#mobile-library-sheet')!;
@@ -2520,6 +2524,20 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(libSheet.textContent).toContain('Bài hát yêu thích');
     expect(libSheet.textContent).toContain('Thư viện cục bộ');
     expect(libSheet.textContent).toContain('Đêm Hà Nội');
+    expect(libSheet.querySelectorAll('.mobile-lib-name').length).toBeGreaterThanOrEqual(3);
+
+    const viewToggleBtn = libSheet.querySelector<HTMLButtonElement>('.mobile-lib-view-btn')!;
+    await act(async () => viewToggleBtn.click());
+    expect(libSheet.querySelector('.mobile-lib-list.is-grid')).not.toBeNull();
+
+    // Opening Queue renders bottom 3-button quick controls (Ngẫu nhiên, Lặp lại, Gần đây)
+    const queueBtn = container.querySelector<HTMLButtonElement>('.player-queue-toggle')!;
+    await act(async () => queueBtn.click());
+    const mobileCtrls = container.querySelectorAll('.sp-queue-mobile-controls .sp-mobile-ctrl-btn');
+    expect(mobileCtrls).toHaveLength(3);
+    expect(mobileCtrls[0].textContent).toContain('Ngẫu nhiên');
+    expect(mobileCtrls[1].textContent).toContain('Lặp lại');
+    expect(mobileCtrls[2].textContent).toContain('Gần đây');
 
     // NowPlayingSheet exposes Shuffle, Prev, Play/Pause, Next, Repeat, Lời bài hát, and Hàng đợi
     const openSheetBtn = container.querySelector<HTMLButtonElement>('.player-track-open')!;
@@ -2532,5 +2550,104 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(sheet.querySelector('[aria-label^="Lặp lại"]')).not.toBeNull();
     expect(sheet.textContent).toContain('Lời bài hát');
     expect(sheet.textContent).toContain('Hàng đợi');
+  });
+
+  it('Test 23 (Đợt 4B.3): Mobile layered sheet stack pushes/pops LIFO (NowPlaying -> Lyrics -> Queue -> Lyrics -> NowPlaying) and pins Đang phát outside .sp-queue-scroll', async () => {
+    window.localStorage.clear();
+    const prevInnerWidth = window.innerWidth;
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width: 768px') || query.includes('max-width: 899px'),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={['/']}>
+            <App />
+          </MemoryRouter>
+        );
+        await Promise.resolve();
+      });
+
+      // Start playback of a track from Discovery so Mini-Player and Đang phát are active
+      const firstPlayBtn = container.querySelector<HTMLButtonElement>('.discovery-track-play, .daily-mix-play')!;
+      if (firstPlayBtn) {
+        await act(async () => firstPlayBtn.click());
+      }
+
+      // 1. Open NowPlayingSheet via Mini-Player trigger
+      const openSheetBtn = container.querySelector<HTMLButtonElement>('.player-track-open')!;
+      await act(async () => openSheetBtn.click());
+
+      const nowLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="now-playing"]');
+      const lyricsLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="lyrics"]');
+      const queueLayer = () => container.querySelector<HTMLElement>('.mobile-sheet-layer[data-sheet-id="queue"]');
+
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // 2. From NowPlayingSheet -> open Lyrics
+      const openLyricsBtn = [...nowLayer()!.querySelectorAll<HTMLButtonElement>('.sheet-utility-btn')].find((b) =>
+        b.textContent?.includes('Lời bài hát')
+      )!;
+      await act(async () => openLyricsBtn.click());
+
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('1');
+      expect(lyricsLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(lyricsLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // 3. From Lyrics -> open Queue via quick switch button
+      const openQueueFromLyricsBtn = lyricsLayer()!.querySelector<HTMLButtonElement>('[aria-label="Mở hàng đợi"]')!;
+      expect(openQueueFromLyricsBtn).not.toBeNull();
+      await act(async () => openQueueFromLyricsBtn.click());
+
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('2');
+      expect(lyricsLayer()?.getAttribute('data-stack-depth')).toBe('1');
+      expect(queueLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(queueLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // QueuePanel on Mobile pins Đang phát outside .sp-queue-scroll (no sticky overlap)
+      expect(queueLayer()!.querySelector('.sp-queue-scroll .is-now-section')).toBeNull();
+      const pinnedNow = queueLayer()!.querySelector('.sp-section.is-now-section.is-mobile-pinned');
+      if (pinnedNow) {
+        expect(pinnedNow.closest('.sp-queue-scroll')).toBeNull();
+      }
+
+      // 4. Close Queue -> pops back to Lyrics at depth 0 (NowPlaying at depth 1)
+      const closeQueueBtn = queueLayer()!.querySelector<HTMLButtonElement>('[aria-label="Đóng hàng đợi"]')!;
+      await act(async () => closeQueueBtn.click());
+
+      expect(queueLayer()?.getAttribute('data-sheet-state')).toBe('closing');
+      expect(lyricsLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(lyricsLayer()?.getAttribute('data-stack-depth')).toBe('0');
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('1');
+
+      // 5. Close Lyrics -> pops back to NowPlayingSheet at depth 0
+      const closeLyricsBtn = lyricsLayer()!.querySelector<HTMLButtonElement>('[aria-label="Đóng lời bài hát"]')!;
+      await act(async () => closeLyricsBtn.click());
+
+      expect(lyricsLayer()?.getAttribute('data-sheet-state')).toBe('closing');
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('open');
+      expect(nowLayer()?.getAttribute('data-stack-depth')).toBe('0');
+
+      // 6. Close NowPlayingSheet -> enters closing state
+      const closeNowBtn = nowLayer()!.querySelector<HTMLButtonElement>('[aria-label="Thu nhỏ trình phát"]')!;
+      await act(async () => closeNowBtn.click());
+      expect(nowLayer()?.getAttribute('data-sheet-state')).toBe('closing');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
+      window.matchMedia = prevMatchMedia;
+    }
   });
 });

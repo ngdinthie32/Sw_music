@@ -133,6 +133,16 @@ export function SyncedLyricsView({track, position, duration = 0, onSeek, embedde
           )}
           {lyrics.length > 0 && <span className="source-badge synced-lyrics-source">{source}</span>}
         </div>
+        {canSearch && (
+          <button
+            className="chip synced-lyrics-lrclib-btn"
+            type="button"
+            disabled={trackRemote?.status === 'Đang tìm lời đồng bộ…'}
+            onClick={() => void searchLyrics()}
+          >
+            Tìm trên LRCLIB
+          </button>
+        )}
         {lyrics.length > 0 && (
           <span className="synced-lyrics-hint">
             Chọn câu để tua

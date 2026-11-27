@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import type { UserPlaylist } from '../player/personalPlaylists';
 import { PlaylistCoverArtwork } from './PlaylistArtwork';
 
@@ -7,14 +7,17 @@ export interface PlaylistEditDialogProps {
   playlist: UserPlaylist;
   onSave: (details: { name: string; description: string }) => boolean;
   onClose: () => void;
+  onDelete?: () => void;
 }
 
-export function PlaylistEditDialog({ playlist, onSave, onClose }: PlaylistEditDialogProps) {
+export function PlaylistEditDialog({ playlist, onSave, onClose, onDelete }: PlaylistEditDialogProps) {
   const [name, setName] = useState(playlist.name);
   const [description, setDescription] = useState(playlist.description ?? '');
   const [error, setError] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
   const pointerOnBackdropRef = useRef(false);
+  const trimmedName = name.trim();
+  const isDirty = trimmedName !== playlist.name.trim() || description.trim() !== (playlist.description ?? '').trim();
 
   useEffect(() => {
     setName(playlist.name);
@@ -82,8 +85,28 @@ export function PlaylistEditDialog({ playlist, onSave, onClose }: PlaylistEditDi
       }}
     >
       <div className="pl-edit-card">
+        <div className="pl-edit-grab" aria-hidden="true" />
         <header className="pl-edit-header">
-          <h2 id="pl-edit-dialog-title">Sửa thông tin chi tiết</h2>
+          <button
+            type="button"
+            className="pl-edit-cancel-btn"
+            onClick={onClose}
+          >
+            Hủy
+          </button>
+          <h2 id="pl-edit-dialog-title">
+            <span className="pl-edit-title-desktop">Sửa thông tin chi tiết</span>
+            <span className="pl-edit-title-mobile">Tên và thông tin chi tiết</span>
+          </h2>
+          <button
+            type="button"
+            className="pl-edit-mobile-save-btn"
+            data-dirty={isDirty ? 'true' : undefined}
+            disabled={!trimmedName}
+            onClick={commitSave}
+          >
+            Lưu
+          </button>
           <button
             type="button"
             className="pl-edit-close-btn"
@@ -142,6 +165,22 @@ export function PlaylistEditDialog({ playlist, onSave, onClose }: PlaylistEditDi
               Lưu
             </button>
           </footer>
+
+          {onDelete && (
+            <div className="pl-edit-danger-row">
+              <button
+                type="button"
+                className="pl-edit-delete-btn"
+                onClick={() => {
+                  onClose();
+                  onDelete();
+                }}
+              >
+                <Trash2 size={18} aria-hidden="true" />
+                <span>Xóa danh sách phát</span>
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

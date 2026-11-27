@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore, useState } from 'react';
+import { useSyncExternalStore, useState } from 'react';
 import {
   ChevronDown,
   Play,
@@ -80,24 +80,12 @@ export function NowPlayingSheet({
 }: NowPlayingSheetProps) {
   const state = useSyncExternalStore(player.subscribe, player.getSnapshot);
   const [showLyrics, setShowLyrics] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
 
   const activeTrack = currentTrack !== undefined ? currentTrack : state.track;
   const isPlaying = propPlaying !== undefined ? propPlaying : state.playing;
   const currentPos = propPosition !== undefined ? propPosition : state.position;
   const currentDuration = propDuration !== undefined ? propDuration : state.duration;
   const handleSeek = propOnSeek ?? ((seconds: number) => player.seek(seconds));
-
-  useEffect(() => {
-    const sheet = dialog.current;
-    if (!isOpen || !sheet) return;
-    const opener = document.activeElement;
-    sheet.showModal();
-    return () => {
-      if (sheet.open) sheet.close();
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -120,14 +108,11 @@ export function NowPlayingSheet({
       : 'Đang phát';
 
   return (
-    <dialog
-      ref={dialog}
+    <section
       className="mobile-now-playing-sheet open"
+      role="dialog"
+      aria-modal="true"
       aria-label="Đang phát nhạc"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
     >
       <div className="sheet-header">
         <button
@@ -299,6 +284,6 @@ export function NowPlayingSheet({
           <SyncedLyricsView track={activeTrack} position={currentPos} duration={currentDuration} />
         </div>
       )}
-    </dialog>
+    </section>
   );
 }

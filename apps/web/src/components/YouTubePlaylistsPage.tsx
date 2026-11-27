@@ -1231,6 +1231,7 @@ export function YouTubePlaylistsPage({
           playlist={playlist}
           onSave={handleEditDetailsSubmit}
           onClose={closeEditDialog}
+          onDelete={handleDeletePlaylist}
         />
       )}
 

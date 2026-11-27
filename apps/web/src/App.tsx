@@ -1,10 +1,13 @@
 import { useCallback, useLayoutEffect, useRef, useState, useEffect, useSyncExternalStore, useMemo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { NavLink, Route, Routes, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowUpDown,
   AudioLines,
   ChevronLeft,
   ChevronRight,
   Home,
+  LayoutGrid,
+  List,
   ListFilter,
   ListPlus,
   ListStart,
@@ -559,18 +562,127 @@ export default function App() {
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
   const [toastPaused, setToastPaused] = useState(false);
   const toastSeqRef = useRef(0);
-  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  type MobileSheetId = 'now-playing' | 'lyrics' | 'queue' | 'playlist-add';
+  type ClosingMobileSheet = { id: MobileSheetId; zIndex: number };
+  const checkMobileViewport = () => (
+    typeof window !== 'undefined'
+    && ((typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches)
+      || (window.innerWidth || 1024) <= 768)
+  );
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(checkMobileViewport);
+  const [mobileSheetStack, setMobileSheetStack] = useState<MobileSheetId[]>([]);
+  const [closingMobileSheets, setClosingMobileSheets] = useState<ClosingMobileSheet[]>([]);
+  const [enteredMobileSheets, setEnteredMobileSheets] = useState<Partial<Record<MobileSheetId, boolean>>>({});
+  const mobileSheetStackRef = useRef<MobileSheetId[]>(mobileSheetStack);
+  mobileSheetStackRef.current = mobileSheetStack;
+  const sheetCloseTimersRef = useRef<Partial<Record<MobileSheetId, number>>>({});
+  const mobileSurfaceRefs = useRef<Partial<Record<MobileSheetId, HTMLDivElement | null>>>({});
+  const sheetDragRef = useRef<{
+    sheetId: MobileSheetId;
+    pointerId: number;
+    startY: number;
+    startTime: number;
+    lastDy: number;
+    dragged: boolean;
+  } | null>(null);
+  const isMobileSheetOpen = mobileSheetStack.includes('now-playing');
+  const hasOpenMobileSheet = mobileSheetStack.length > 0;
   const [mobileLibraryOpen, setMobileLibraryOpen] = useState(false);
   const [mobileGuestAuthPrompt, setMobileGuestAuthPrompt] = useState(false);
+  const [mobileLibSearchOpen, setMobileLibSearchOpen] = useState(false);
+  const [mobileLibQuery, setMobileLibQuery] = useState('');
+  const [mobileLibView, setMobileLibView] = useState<'list' | 'grid'>('list');
+  const rightPanelRef = useRef<HTMLElement>(null);
+  const rpDragRef = useRef<{ pointerId: number; startY: number; startTime: number; lastDy: number; dragged: boolean } | null>(null);
+  const clearSheetCloseTimer = useCallback((id: MobileSheetId) => {
+    const timer = sheetCloseTimersRef.current[id];
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      delete sheetCloseTimersRef.current[id];
+    }
+  }, []);
+  useEffect(() => () => {
+    (Object.keys(sheetCloseTimersRef.current) as MobileSheetId[]).forEach(clearSheetCloseTimer);
+  }, [clearSheetCloseTimer]);
+  useEffect(() => {
+    const pending = mobileSheetStack.filter((id) => !enteredMobileSheets[id]);
+    if (pending.length === 0) return;
+    let done = false;
+    const markEntered = () => {
+      if (done) return;
+      done = true;
+      setEnteredMobileSheets((prev) => {
+        const next = { ...prev };
+        for (const id of pending) next[id] = true;
+        return next;
+      });
+    };
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(markEntered);
+    });
+    const timer = window.setTimeout(markEntered, 24);
+    return () => {
+      done = true;
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [enteredMobileSheets, mobileSheetStack]);
+  const pushMobileSheet = useCallback((id: MobileSheetId) => {
+    clearSheetCloseTimer(id);
+    const surface = mobileSurfaceRefs.current[id];
+    if (surface) {
+      surface.style.transition = '';
+      surface.style.transform = '';
+    }
+    setClosingMobileSheets((prev) => {
+      if (prev.some((item) => item.id === id)) {
+        setEnteredMobileSheets((e) => ({ ...e, [id]: true }));
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+    const nextStack = [...mobileSheetStackRef.current.filter((item) => item !== id), id];
+    mobileSheetStackRef.current = nextStack;
+    setMobileSheetStack(nextStack);
+  }, [clearSheetCloseTimer]);
+  const popMobileSheet = useCallback(() => {
+    const current = mobileSheetStackRef.current;
+    if (current.length === 0) return;
+    const topId = current[current.length - 1];
+    const topZIndex = 200 + (current.length - 1) * 10;
+    const nextStack = current.slice(0, -1);
+    mobileSheetStackRef.current = nextStack;
+    setMobileSheetStack(nextStack);
+    clearSheetCloseTimer(topId);
+    setClosingMobileSheets((prev) => [...prev.filter((item) => item.id !== topId), { id: topId, zIndex: topZIndex }]);
+    sheetCloseTimersRef.current[topId] = window.setTimeout(() => {
+      delete sheetCloseTimersRef.current[topId];
+      setClosingMobileSheets((prev) => prev.filter((item) => item.id !== topId));
+      setEnteredMobileSheets((prev) => {
+        if (!prev[topId]) return prev;
+        const next = { ...prev };
+        delete next[topId];
+        return next;
+      });
+    }, 230);
+  }, [clearSheetCloseTimer]);
+  const closeAllMobileSheets = useCallback(() => {
+    (Object.keys(sheetCloseTimersRef.current) as MobileSheetId[]).forEach(clearSheetCloseTimer);
+    mobileSheetStackRef.current = [];
+    setMobileSheetStack([]);
+    setClosingMobileSheets([]);
+    setEnteredMobileSheets({});
+  }, [clearSheetCloseTimer]);
   const goToLogin = useCallback(() => {
-    setIsMobileSheetOpen(false);
+    closeAllMobileSheets();
     setMobileLibraryOpen(false);
     setMobileGuestAuthPrompt(false);
     setPaletteOpen(false);
     const existingFrom = (location.state as { from?: string } | null)?.from;
     const from = isAuthScreen ? (existingFrom ?? '/') : `${pathname}${search}`;
     navigate('/login', { state: { from } });
-  }, [isAuthScreen, location.state, navigate, pathname, search]);
+  }, [closeAllMobileSheets, isAuthScreen, location.state, navigate, pathname, search]);
   const [localTracks, setLocalTracks] = useState<LocalTrack[]>([]);
 
   const allCuratedSongs = useMemo(() => {
@@ -608,9 +720,9 @@ export default function App() {
   const playerState = useSyncExternalStore(player.subscribe, player.getSnapshot);
   const effectiveRightPanelMode = isAuthScreen ? 'none' : rightPanelMode;
   const effectiveRightPanelDirection = isAuthScreen ? 'none' : rightPanelState.direction;
-  const queueOpen = effectiveRightPanelMode === 'queue';
-  const showLyricsRail = effectiveRightPanelMode === 'lyrics';
-  const isPlaylistAddOpen = effectiveRightPanelMode === 'playlist-add';
+  const queueOpen = effectiveRightPanelMode === 'queue' || mobileSheetStack.includes('queue');
+  const showLyricsRail = effectiveRightPanelMode === 'lyrics' || mobileSheetStack.includes('lyrics');
+  const isPlaylistAddOpen = effectiveRightPanelMode === 'playlist-add' || mobileSheetStack.includes('playlist-add');
   const [extendedPlayer, setExtendedPlayer] = useState(false);
 
   useEffect(() => {
@@ -1105,15 +1217,28 @@ export default function App() {
   }, []);
 
   const closeRightPanel = useCallback(() => {
+    if (mobileSheetStackRef.current.length > 0 && (isMobileViewport || checkMobileViewport())) {
+      popMobileSheet();
+      return;
+    }
     setRightPanelState((prev) => {
       if (prev.mode === 'lyrics' && document.activeElement?.closest('.lyrics-rail')) {
         document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
       }
       return { mode: 'none', direction: 'none' };
     });
-  }, []);
+  }, [isMobileViewport, popMobileSheet]);
 
   const toggleRightPanel = useCallback((mode: 'queue' | 'lyrics' | 'playlist-add') => {
+    if (isMobileViewport || checkMobileViewport()) {
+      const current = mobileSheetStackRef.current;
+      if (current[current.length - 1] === mode) {
+        popMobileSheet();
+      } else {
+        pushMobileSheet(mode);
+      }
+      return;
+    }
     const willClose = rightPanelModeRef.current === mode;
     if (!willClose && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600 && sidebarModeRef.current === 'expanded') {
       setSidebarPrefs((prev) => (prev.mode === 'expanded' ? { ...prev, mode: 'default' } : prev));
@@ -1128,39 +1253,57 @@ export default function App() {
         direction: nextIdx >= prevIdx ? 'forward' : 'backward',
       };
     });
-  }, []);
+  }, [isMobileViewport, popMobileSheet, pushMobileSheet]);
 
   useEffect(() => {
     if (!pathname.startsWith('/playlists')) {
       setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+      const filtered = mobileSheetStackRef.current.filter((id) => id !== 'playlist-add');
+      if (filtered.length !== mobileSheetStackRef.current.length) {
+        mobileSheetStackRef.current = filtered;
+        setMobileSheetStack(filtered);
+      }
     }
-  }, [pathname]);
+    if (isAuthScreen) {
+      closeAllMobileSheets();
+    }
+  }, [closeAllMobileSheets, isAuthScreen, pathname]);
 
   useEffect(() => {
-    if (effectiveRightPanelMode === 'none') return;
+    if (effectiveRightPanelMode === 'none' && mobileSheetStack.length === 0) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || paletteOpen) return;
       const activeEl = document.activeElement;
       if (activeEl?.closest('.pl-edit-card, .pl-hero-edit-form')) return;
-      if (document.querySelector('.pl-edit-backdrop, .sp-ctx-menu, dialog[open]')) return;
+      if (document.querySelector('.pl-edit-backdrop, .sp-ctx-menu, .sp-ctx-submenu, dialog[open]')) return;
       event.preventDefault();
-      closeRightPanel();
+      if (mobileSheetStackRef.current.length > 0) {
+        popMobileSheet();
+      } else {
+        closeRightPanel();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeRightPanel, effectiveRightPanelMode, paletteOpen]);
+  }, [closeRightPanel, effectiveRightPanelMode, mobileSheetStack.length, paletteOpen, popMobileSheet]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
-    const closeHiddenPanels = (event: MediaQueryListEvent) => {
-      if (!event.matches) {
-        setIsMobileSheetOpen(false);
+    const syncViewport = () => {
+      const nextMobile = checkMobileViewport();
+      setIsMobileViewport(nextMobile);
+      if (!nextMobile) {
+        closeAllMobileSheets();
         setMobileLibraryOpen(false);
       }
     };
-    media.addEventListener('change', closeHiddenPanels);
-    return () => media.removeEventListener('change', closeHiddenPanels);
-  }, []);
+    media.addEventListener('change', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      media.removeEventListener('change', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [closeAllMobileSheets]);
 
   const playQueuedTrack = useCallback((id: string, reason: EndReason = 'track_switched') => {
     const target = queueRef.current.entries.find((entry) => entry.id === id);
@@ -1334,13 +1477,13 @@ export default function App() {
       if (event.defaultPrevented || event.isComposing) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === 'k') {
-        if (isAuthScreen || isMobileSheetOpen || mobileLibraryOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
+        if (isAuthScreen || hasOpenMobileSheet || mobileLibraryOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
         return;
       }
       if (document.querySelector('dialog[open]')) return;
-      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || isMobileSheetOpen || mobileLibraryOpen) return;
+      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || hasOpenMobileSheet || mobileLibraryOpen) return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
       if (event.ctrlKey) {
@@ -1354,7 +1497,7 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isAuthScreen, isMobileSheetOpen, mobileLibraryOpen, togglePlayback, handleNext, handlePrev]);
+  }, [hasOpenMobileSheet, isAuthScreen, mobileLibraryOpen, togglePlayback, handleNext, handlePrev]);
 
   const allSearchableTracks: Track[] = useMemo(() => buildSearchableCatalogTracks(), []);
 
@@ -2125,6 +2268,36 @@ export default function App() {
       : label.toLocaleLowerCase('vi').includes(rawTerm);
   }, [sidebarPlFilter, sidebarPlFilterOpen]);
 
+  const matchesMobileQuery = useCallback((label: string) => {
+    if (!mobileLibSearchOpen || !mobileLibQuery.trim()) return true;
+    const normTerm = normalizeMusicQuery(mobileLibQuery);
+    const rawTerm = mobileLibQuery.trim().toLocaleLowerCase('vi');
+    return normTerm
+      ? normalizeMusicQuery(label).includes(normTerm)
+      : label.toLocaleLowerCase('vi').includes(rawTerm);
+  }, [mobileLibQuery, mobileLibSearchOpen]);
+
+  const filteredMobilePlaylists = useMemo(() => {
+    const filtered = sidebarPlaylists.filter((pl) => matchesMobileQuery(pl.name));
+    if (sidebarSortMode === 'alpha') {
+      return [...filtered].sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+    }
+    return filtered;
+  }, [matchesMobileQuery, sidebarPlaylists, sidebarSortMode]);
+
+  const showMobilePinnedFavorites = (sidebarCategory === 'all' || sidebarCategory === 'favorites')
+    && matchesMobileQuery('Bài hát yêu thích');
+  const showMobilePinnedLocal = (sidebarCategory === 'all' || sidebarCategory === 'local')
+    && matchesMobileQuery('Thư viện cục bộ');
+  const showMobilePlaylistItems = sidebarCategory === 'all' || sidebarCategory === 'playlists';
+  const showMobileSavedFallback = showMobilePlaylistItems
+    && (!user || sidebarPlaylists.length === 0)
+    && matchesMobileQuery('Danh sách đã lưu');
+  const hasVisibleMobileItems = showMobilePinnedFavorites
+    || showMobilePinnedLocal
+    || (Boolean(user) && showMobilePlaylistItems && filteredMobilePlaylists.length > 0)
+    || showMobileSavedFallback;
+
   const filteredSidebarPlaylists = useMemo(() => {
     const filtered = sidebarPlaylists.filter((pl) => matchesSidebarQuery(pl.name));
     if (sidebarSortMode === 'alpha') {
@@ -2799,7 +2972,7 @@ export default function App() {
                       setExtendedPlayer(event.currentTarget.checked);
                       if (!event.currentTarget.checked) {
                         setRightPanelState((prev) => (prev.mode === 'lyrics' ? { mode: 'none', direction: 'none' } : prev));
-                        setIsMobileSheetOpen(false);
+                        closeAllMobileSheets();
                       }
                     }} /> Hiện màn hình đang phát và lời bài hát</label>
                   </section>
@@ -2852,7 +3025,7 @@ export default function App() {
         queueCount={activeUpcoming.length}
         queueOpen={queueOpen}
         onToggleQueue={toggleQueue}
-        onOpenMobileSheet={() => setIsMobileSheetOpen(true)}
+        onOpenMobileSheet={() => pushMobileSheet('now-playing')}
         onToggleLyrics={() => toggleRightPanel('lyrics')}
         lyricsOpen={showLyricsRail}
         liked={currentLiked}
@@ -2861,7 +3034,7 @@ export default function App() {
         onToggleShuffle={toggleShuffle}
         repeat={repeat}
         onCycleRepeat={handleCycleRepeat}
-        shortcutsEnabled={!isAuthScreen && !isMobileSheetOpen}
+        shortcutsEnabled={!isAuthScreen && !hasOpenMobileSheet}
         youtube={youtubePlayback}
         onYouTubeSeek={(seconds) => youtubeControls.current?.seek(seconds)}
         onYouTubeVolume={handleVolumeChange}
@@ -2899,6 +3072,7 @@ export default function App() {
         onClick={closeRightPanel}
       />
       <aside
+        ref={rightPanelRef}
         className="right-panel-shell"
         data-mode={effectiveRightPanelMode}
         data-direction={effectiveRightPanelDirection}
@@ -2915,11 +3089,68 @@ export default function App() {
         inert={effectiveRightPanelMode === 'none' ? true : undefined}
       >
         <div className="right-panel-inner">
-          {effectiveRightPanelMode !== 'none' && (
+          <button
+            type="button"
+            className="rp-sheet-handle"
+            aria-label="Kéo xuống hoặc chạm để đóng"
+            onPointerDown={(event) => {
+              if (!event.isPrimary || rpDragRef.current) return;
+              const shell = rightPanelRef.current;
+              if (!shell) return;
+              try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+              shell.style.transition = 'none';
+              rpDragRef.current = {
+                pointerId: event.pointerId,
+                startY: event.clientY,
+                startTime: performance.now(),
+                lastDy: 0,
+                dragged: false,
+              };
+            }}
+            onPointerMove={(event) => {
+              const drag = rpDragRef.current;
+              const shell = rightPanelRef.current;
+              if (!drag || drag.pointerId !== event.pointerId || !shell) return;
+              const rawDy = event.clientY - drag.startY;
+              const dy = rawDy < 0 ? rawDy * 0.2 : rawDy;
+              if (Math.abs(rawDy) > 6) drag.dragged = true;
+              drag.lastDy = Math.max(0, dy);
+              shell.style.transform = `translateY(${dy}px)`;
+            }}
+            onPointerUp={(event) => {
+              const drag = rpDragRef.current;
+              const shell = rightPanelRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              rpDragRef.current = null;
+              if (shell) {
+                shell.style.transition = '';
+                shell.style.transform = '';
+              }
+              const elapsed = Math.max(1, performance.now() - drag.startTime);
+              const velocity = drag.lastDy / elapsed;
+              if (!drag.dragged || drag.lastDy >= 72 || (drag.lastDy > 16 && velocity > 0.11)) {
+                closeRightPanel();
+              }
+            }}
+            onPointerCancel={() => {
+              rpDragRef.current = null;
+              if (rightPanelRef.current) {
+                rightPanelRef.current.style.transition = '';
+                rightPanelRef.current.style.transform = '';
+              }
+            }}
+            onClick={(event) => {
+              if (event.detail === 0) closeRightPanel();
+            }}
+          >
+            <span aria-hidden="true" />
+          </button>
+          {!isMobileViewport && effectiveRightPanelMode !== 'none' && (
             <div className="right-panel-stage" data-direction={effectiveRightPanelDirection} key={effectiveRightPanelMode}>
               {effectiveRightPanelMode === 'queue' && (
                 <QueuePanel
                   embedded
+                  isMobile={false}
                   current={currentTrack}
                   upcoming={activeUpcoming}
                   playing={activePlaying}
@@ -2939,6 +3170,11 @@ export default function App() {
                   onNotify={showToast}
                   onResolvePlay={handleBotPlay}
                   onResolveQueue={handleBotQueue}
+                  onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                  shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+                  onToggleShuffle={toggleShuffle}
+                  repeat={repeat}
+                  onCycleRepeat={handleCycleRepeat}
                 />
               )}
 
@@ -2947,7 +3183,11 @@ export default function App() {
                   <header className="lyrics-rail-header">
                     <div className="lyrics-rail-title-wrap">
                       <h2 id="lyrics-rail-heading">Lời bài hát</h2>
-                      {activeTrack && <p title={activeTrack.title}>{activeTrack.title}</p>}
+                      {activeTrack && (
+                        <p title={`${activeTrack.title}${activeTrack.artist ? ` • ${activeTrack.artist}` : ''}`}>
+                          {activeTrack.title}{activeTrack.artist ? ` • ${activeTrack.artist}` : ''}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -3026,228 +3266,479 @@ export default function App() {
         </button>
       </nav>
 
-      {/* Mobile Library Sheet */}
+      {/* Mobile Library Full-Screen Tab View */}
       {mobileLibraryOpen && (
-        <>
-          <div
-            className="mobile-library-backdrop"
-            aria-hidden="true"
-            onClick={() => {
-              setMobileLibraryOpen(false);
-              setMobileGuestAuthPrompt(false);
-            }}
-          />
-          <section
-            id="mobile-library-sheet"
-            className="mobile-library-sheet"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Thư viện"
-          >
-            <header className="mobile-library-header">
+        <section
+          id="mobile-library-sheet"
+          className="mobile-library-sheet"
+          aria-label="Thư viện"
+        >
+          <header className="mobile-library-header">
+            <div className="mobile-library-title-wrap">
+              <Link
+                to={user ? '/account' : '/login'}
+                className="mobile-lib-avatar"
+                aria-label={user ? 'Tài khoản' : 'Đăng nhập'}
+                onClick={() => setMobileLibraryOpen(false)}
+              >
+                {user
+                  ? ((user.displayName || user.email || 'U').trim().charAt(0).toUpperCase() || 'U')
+                  : 'S'}
+              </Link>
               <h2>Thư viện</h2>
-              <div className="mobile-library-actions">
-                <button
-                  type="button"
-                  className="sidebar-pl-add"
-                  aria-label="Tạo danh sách phát"
-                  title="Tạo danh sách phát"
-                  onClick={() => {
-                    if (!user) {
-                      setMobileGuestAuthPrompt((prev) => !prev);
-                      return;
-                    }
-                    setMobileLibraryOpen(false);
-                    handleSidebarCreatePlaylist();
-                  }}
-                >
-                  <Plus size={18} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="btn-icon sp-queue-close-btn"
-                  aria-label="Đóng Thư viện"
-                  onClick={() => {
-                    setMobileLibraryOpen(false);
-                    setMobileGuestAuthPrompt(false);
-                  }}
-                >
-                  <X size={20} aria-hidden="true" />
-                </button>
-              </div>
-            </header>
-
-            {mobileGuestAuthPrompt && !user && (
-              <div className="mobile-library-auth-prompt">
-                <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn.</p>
-                <div className="sidebar-auth-popover-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => setMobileGuestAuthPrompt(false)}
-                  >
-                    Để sau
-                  </button>
-                  <button type="button" className="btn-primary" onClick={goToLogin}>
-                    Đăng nhập
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div className="sidebar-lib-chips mobile-library-chips" role="group" aria-label="Lọc mục Thư viện trên điện thoại">
-              {sidebarCategory !== 'all' && (
-                <button
-                  type="button"
-                  className="sidebar-chip-reset"
-                  aria-label="Xóa bộ lọc Thư viện"
-                  onClick={() => setSidebarCategory('all')}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              )}
-              {SIDEBAR_FILTER_CHIPS.filter((chip) => sidebarCategory === 'all' || sidebarCategory === chip.id).map((chip) => {
-                const isActive = sidebarCategory === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    className={`sidebar-chip${isActive ? ' is-active' : ''}`}
-                    aria-pressed={isActive}
-                    onClick={() => setSidebarCategory((prev) => (prev === chip.id ? 'all' : chip.id))}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
             </div>
+            <div className="mobile-library-actions">
+              <button
+                type="button"
+                className="mobile-lib-icon-btn"
+                aria-label="Tìm trong Thư viện"
+                aria-expanded={mobileLibSearchOpen}
+                onClick={() => {
+                  setMobileLibSearchOpen((prev) => {
+                    if (prev) setMobileLibQuery('');
+                    return !prev;
+                  });
+                }}
+              >
+                <Search size={20} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="mobile-lib-icon-btn"
+                aria-label="Tạo danh sách phát"
+                title="Tạo danh sách phát"
+                onClick={() => {
+                  if (!user) {
+                    setMobileGuestAuthPrompt((prev) => !prev);
+                    return;
+                  }
+                  setMobileLibraryOpen(false);
+                  handleSidebarCreatePlaylist();
+                }}
+              >
+                <Plus size={22} aria-hidden="true" />
+              </button>
+            </div>
+          </header>
 
-            <div className="mobile-library-scroll">
-              <ul className="sidebar-pl-list">
-                {(sidebarCategory === 'all' || sidebarCategory === 'favorites') && (
-                  <li className={`sidebar-lib-row${pathname.startsWith('/favorites') ? ' active' : ''}`}>
+          {mobileLibSearchOpen && (
+            <div className="mobile-lib-search-bar">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                value={mobileLibQuery}
+                aria-label="Tìm trong Thư viện"
+                placeholder="Tìm trong Thư viện..."
+                autoFocus
+                onChange={(event) => setMobileLibQuery(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setMobileLibQuery('');
+                    setMobileLibSearchOpen(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="mobile-lib-search-clear"
+                aria-label={mobileLibQuery ? 'Xóa từ khóa' : 'Đóng tìm kiếm'}
+                onClick={() => {
+                  if (mobileLibQuery) {
+                    setMobileLibQuery('');
+                  } else {
+                    setMobileLibSearchOpen(false);
+                  }
+                }}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {mobileGuestAuthPrompt && !user && (
+            <div className="mobile-library-auth-prompt">
+              <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn.</p>
+              <div className="sidebar-auth-popover-actions">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setMobileGuestAuthPrompt(false)}
+                >
+                  Để sau
+                </button>
+                <button type="button" className="btn-primary" onClick={goToLogin}>
+                  Đăng nhập
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="sidebar-lib-chips mobile-library-chips" role="group" aria-label="Lọc mục Thư viện trên điện thoại">
+            {sidebarCategory !== 'all' && (
+              <button
+                type="button"
+                className="sidebar-chip-reset"
+                aria-label="Xóa bộ lọc Thư viện"
+                onClick={() => setSidebarCategory('all')}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            )}
+            {SIDEBAR_FILTER_CHIPS.filter((chip) => sidebarCategory === 'all' || sidebarCategory === chip.id).map((chip) => {
+              const isActive = sidebarCategory === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  className={`sidebar-chip${isActive ? ' is-active' : ''}`}
+                  aria-pressed={isActive}
+                  onClick={() => setSidebarCategory((prev) => (prev === chip.id ? 'all' : chip.id))}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mobile-library-controls">
+            <button
+              type="button"
+              className="mobile-lib-sort-btn"
+              aria-label={`Sắp xếp: ${sidebarSortMode === 'recent' ? 'Gần đây' : 'Tên A–Z'}`}
+              onClick={() => setSidebarSortMode((prev) => (prev === 'recent' ? 'alpha' : 'recent'))}
+            >
+              <ArrowUpDown size={14} aria-hidden="true" />
+              <span>{sidebarSortMode === 'recent' ? 'Gần đây' : 'Tên A–Z'}</span>
+            </button>
+            <button
+              type="button"
+              className="mobile-lib-view-btn"
+              aria-label={mobileLibView === 'list' ? 'Chuyển sang dạng lưới' : 'Chuyển sang dạng danh sách'}
+              aria-pressed={mobileLibView === 'grid'}
+              onClick={() => setMobileLibView((prev) => (prev === 'list' ? 'grid' : 'list'))}
+            >
+              {mobileLibView === 'list' ? <LayoutGrid size={17} aria-hidden="true" /> : <List size={17} aria-hidden="true" />}
+            </button>
+          </div>
+
+          <div className="mobile-library-scroll">
+            {hasVisibleMobileItems ? (
+              <ul key={mobileLibView} className={`mobile-lib-list${mobileLibView === 'grid' ? ' is-grid' : ''}`}>
+                {showMobilePinnedFavorites && (
+                  <li className={`mobile-lib-row${pathname.startsWith('/favorites') ? ' active' : ''}`}>
                     <NavLink
                       to="/favorites"
-                      className="sidebar-lib-item"
+                      className="mobile-lib-item"
                       onClick={() => setMobileLibraryOpen(false)}
                     >
-                      <span className="sidebar-lib-art is-favorites" aria-hidden="true">
-                        <Heart size={20} fill="#ffffff" color="#ffffff" />
+                      <span className="mobile-lib-art is-favorites" aria-hidden="true">
+                        <Heart size={mobileLibView === 'grid' ? 32 : 22} fill="#ffffff" color="#ffffff" />
                       </span>
-                      <span className="sidebar-pl-meta">
-                        <strong className="sidebar-pl-name">Bài hát yêu thích</strong>
-                        <small className="sidebar-pl-count">Danh sách • {favorites.length} bài hát</small>
+                      <span className="mobile-lib-meta">
+                        <strong className="mobile-lib-name">Bài hát yêu thích</strong>
+                        <small className="mobile-lib-sub">
+                          <Pin size={11} aria-hidden="true" />
+                          <span>Danh sách • {favorites.length} bài hát</span>
+                        </small>
                       </span>
                     </NavLink>
                   </li>
                 )}
 
-                {(sidebarCategory === 'all' || sidebarCategory === 'local') && (
-                  <li className={`sidebar-lib-row${pathname.startsWith('/library') ? ' active' : ''}`}>
+                {showMobilePinnedLocal && (
+                  <li className={`mobile-lib-row${pathname.startsWith('/library') ? ' active' : ''}`}>
                     <NavLink
                       to="/library"
-                      className="sidebar-lib-item"
+                      className="mobile-lib-item"
                       onClick={() => setMobileLibraryOpen(false)}
                     >
-                      <span className="sidebar-lib-art is-local" aria-hidden="true">
-                        <Library size={20} strokeWidth={2.2} />
+                      <span className="mobile-lib-art is-local" aria-hidden="true">
+                        <Library size={mobileLibView === 'grid' ? 32 : 22} strokeWidth={2.2} />
                       </span>
-                      <span className="sidebar-pl-meta">
-                        <strong className="sidebar-pl-name">Thư viện cục bộ</strong>
-                        <small className="sidebar-pl-count">Tệp của bạn • {localTracks.length} bài hát</small>
+                      <span className="mobile-lib-meta">
+                        <strong className="mobile-lib-name">Thư viện cục bộ</strong>
+                        <small className="mobile-lib-sub">
+                          <Pin size={11} aria-hidden="true" />
+                          <span>Tệp của bạn • {localTracks.length} bài hát</span>
+                        </small>
                       </span>
                     </NavLink>
                   </li>
                 )}
 
-                {user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && filteredSidebarPlaylists.map((pl) => {
+                {user && showMobilePlaylistItems && filteredMobilePlaylists.map((pl) => {
                   const isActive = activeSidebarPlaylistId
                     ? activeSidebarPlaylistId === pl.id
                     : pathname === '/playlists' && sidebarPlaylists[0]?.id === pl.id;
                   return (
-                    <li key={pl.id} className={`sidebar-pl-row${isActive ? ' active' : ''}`}>
+                    <li key={pl.id} className={`mobile-lib-row${isActive ? ' active' : ''}`}>
                       <Link
                         to={`/playlists?id=${encodeURIComponent(pl.id)}`}
-                        className={`sidebar-pl-item${isActive ? ' active' : ''}`}
+                        className="mobile-lib-item"
                         onClick={() => setMobileLibraryOpen(false)}
                       >
-                        <span className="sidebar-pl-art" aria-hidden="true">
-                          <PlaylistCoverArtwork videos={pl.videos} variant="thumb" />
+                        <span className="mobile-lib-art" aria-hidden="true">
+                          <PlaylistCoverArtwork videos={pl.videos} variant={mobileLibView === 'grid' ? 'hero' : 'thumb'} />
                         </span>
-                        <span className="sidebar-pl-meta">
-                          <strong className="sidebar-pl-name">{pl.name}</strong>
-                          <small className="sidebar-pl-count">Danh sách phát • {pl.videos.length} bài hát</small>
+                        <span className="mobile-lib-meta">
+                          <strong className="mobile-lib-name">{pl.name}</strong>
+                          <small className="mobile-lib-sub">Danh sách phát • {pl.videos.length} bài hát</small>
                         </span>
                       </Link>
                     </li>
                   );
                 })}
 
-                {!user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && (
-                  <li className={`sidebar-lib-row${pathname.startsWith('/playlists') ? ' active' : ''}`}>
+                {showMobileSavedFallback && (
+                  <li className={`mobile-lib-row${pathname.startsWith('/playlists') ? ' active' : ''}`}>
                     <NavLink
                       to="/playlists"
-                      className="sidebar-lib-item"
+                      className="mobile-lib-item"
                       onClick={() => setMobileLibraryOpen(false)}
                     >
-                      <span className="sidebar-lib-art" aria-hidden="true">
-                        <ListMusic size={20} />
+                      <span className="mobile-lib-art" aria-hidden="true">
+                        <ListMusic size={mobileLibView === 'grid' ? 32 : 22} />
                       </span>
-                      <span className="sidebar-pl-meta">
-                        <strong className="sidebar-pl-name">Danh sách đã lưu</strong>
-                        <small className="sidebar-pl-count">Danh sách phát • Cá nhân</small>
+                      <span className="mobile-lib-meta">
+                        <strong className="mobile-lib-name">Danh sách đã lưu</strong>
+                        <small className="mobile-lib-sub">Danh sách phát • Cá nhân</small>
                       </span>
                     </NavLink>
                   </li>
                 )}
               </ul>
+            ) : (
+              <p className="sidebar-pl-empty">Không tìm thấy mục phù hợp.</p>
+            )}
 
-              {!user && (sidebarCategory === 'all' || sidebarCategory === 'playlists') && (
-                <div className="sidebar-pl-guest-card">
-                  <strong>Tạo danh sách phát đầu tiên</strong>
-                  <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
-                  <button type="button" className="sidebar-pl-guest-cta" onClick={goToLogin}>
-                    Đăng nhập
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-        </>
+            {!user && showMobilePlaylistItems && !mobileLibQuery.trim() && (
+              <div className="sidebar-pl-guest-card mobile-lib-guest-card">
+                <strong>Tạo danh sách phát đầu tiên</strong>
+                <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
+                <button type="button" className="sidebar-pl-guest-cta" onClick={goToLogin}>
+                  Đăng nhập
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
-      {/* Mobile Full-Screen Now Playing Sheet */}
-      <NowPlayingSheet
-        isOpen={isMobileSheetOpen}
-        onClose={() => setIsMobileSheetOpen(false)}
-        next={hasNext ? handleNext : undefined}
-        prev={hasPrevious ? handlePrev : undefined}
-        onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
-        liked={currentLiked}
-        onFavorite={favoriteCurrent}
-        currentTrack={activeTrack}
-        playing={activePlaying}
-        position={activePosition}
-        duration={activeDuration}
-        onSeek={activeSeek}
-        nextTrack={activeUpcoming[0]?.track ?? null}
-        loading={youtubeSelection ? Boolean(youtubePlayback?.loading) : playerState.phase === 'loading'}
-        error={youtubeSelection ? (youtubePlayback?.error ?? null) : playerState.error}
-        onRetry={youtubeSelection ? () => youtubeControls.current?.toggle() : () => player.toggle()}
-        shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
-        onToggleShuffle={toggleShuffle}
-        repeat={repeat}
-        onCycleRepeat={handleCycleRepeat}
-        sourceLabel={youtubeSelection?.queueName}
-        onOpenLyrics={() => {
-          setIsMobileSheetOpen(false);
-          setRightPanelState({ mode: 'lyrics', direction: 'none' });
-        }}
-        onOpenQueue={() => {
-          setIsMobileSheetOpen(false);
-          setRightPanelState({ mode: 'queue', direction: 'none' });
-        }}
-      />
+      {/* Mobile Layered Sheet Stack (NowPlaying · Lyrics · Queue · AddToPlaylist) */}
+      {!isAuthScreen && [
+        ...mobileSheetStack.map((id, idx) => ({
+          id,
+          state: 'open' as const,
+          depth: mobileSheetStack.length - 1 - idx,
+          zIndex: 200 + idx * 10,
+        })),
+        ...closingMobileSheets
+          .filter((item) => !mobileSheetStack.includes(item.id))
+          .map((item) => ({
+            id: item.id,
+            state: 'closing' as const,
+            depth: 0,
+            zIndex: item.zIndex,
+          })),
+      ].map((sheet) => (
+        <div
+          key={sheet.id}
+          className={`mobile-sheet-layer${sheet.id === 'now-playing' ? ' is-full-sheet' : ''}`}
+          data-sheet-id={sheet.id}
+          data-sheet-state={sheet.state}
+          data-entered={sheet.state === 'closing' || enteredMobileSheets[sheet.id] ? 'true' : 'false'}
+          data-stack-depth={sheet.depth}
+          style={{ zIndex: sheet.zIndex }}
+          inert={sheet.state === 'closing' ? true : undefined}
+          aria-hidden={sheet.state === 'closing' ? true : undefined}
+        >
+          <div
+            className="mobile-sheet-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              if (sheet.state === 'open' && sheet.depth === 0) popMobileSheet();
+            }}
+          />
+          <div
+            className="mobile-sheet-surface"
+            ref={(el) => {
+              if (el) mobileSurfaceRefs.current[sheet.id] = el;
+              else delete mobileSurfaceRefs.current[sheet.id];
+            }}
+          >
+            <button
+              type="button"
+              className="rp-sheet-handle"
+              aria-label="Kéo xuống hoặc chạm để đóng"
+              onPointerDown={(event) => {
+                if (!event.isPrimary || sheetDragRef.current || sheet.state !== 'open' || sheet.depth !== 0) return;
+                const surface = mobileSurfaceRefs.current[sheet.id];
+                if (!surface) return;
+                try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
+                surface.style.transition = 'none';
+                sheetDragRef.current = {
+                  sheetId: sheet.id,
+                  pointerId: event.pointerId,
+                  startY: event.clientY,
+                  startTime: performance.now(),
+                  lastDy: 0,
+                  dragged: false,
+                };
+              }}
+              onPointerMove={(event) => {
+                const drag = sheetDragRef.current;
+                const surface = mobileSurfaceRefs.current[sheet.id];
+                if (!drag || drag.pointerId !== event.pointerId || drag.sheetId !== sheet.id || !surface) return;
+                const rawDy = event.clientY - drag.startY;
+                const dy = rawDy < 0 ? rawDy * 0.2 : rawDy;
+                if (Math.abs(rawDy) > 6) drag.dragged = true;
+                drag.lastDy = Math.max(0, dy);
+                surface.style.transform = `translate3d(0, ${dy}px, 0)`;
+              }}
+              onPointerUp={(event) => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.pointerId !== event.pointerId || drag.sheetId !== sheet.id) return;
+                sheetDragRef.current = null;
+                const surface = mobileSurfaceRefs.current[sheet.id];
+                const elapsed = Math.max(1, performance.now() - drag.startTime);
+                const velocity = drag.lastDy / elapsed;
+                const shouldDismiss = !drag.dragged || drag.lastDy > 90 || (drag.lastDy > 24 && velocity > 0.35);
+                if (surface) {
+                  surface.style.transition = '';
+                  surface.style.transform = shouldDismiss ? 'translate3d(0, 100%, 0)' : '';
+                }
+                if (shouldDismiss) popMobileSheet();
+              }}
+              onPointerCancel={() => {
+                const drag = sheetDragRef.current;
+                if (!drag || drag.sheetId !== sheet.id) return;
+                sheetDragRef.current = null;
+                const surface = mobileSurfaceRefs.current[sheet.id];
+                if (surface) {
+                  surface.style.transition = '';
+                  surface.style.transform = '';
+                }
+              }}
+              onClick={(event) => {
+                if (event.detail === 0 && sheet.state === 'open' && sheet.depth === 0) popMobileSheet();
+              }}
+            >
+              <span aria-hidden="true" />
+            </button>
+
+            {sheet.id === 'now-playing' && (
+              <NowPlayingSheet
+                isOpen
+                onClose={popMobileSheet}
+                next={hasNext ? handleNext : undefined}
+                prev={hasPrevious ? handlePrev : undefined}
+                onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                liked={currentLiked}
+                onFavorite={favoriteCurrent}
+                currentTrack={activeTrack}
+                playing={activePlaying}
+                position={activePosition}
+                duration={activeDuration}
+                onSeek={activeSeek}
+                nextTrack={activeUpcoming[0]?.track ?? null}
+                loading={youtubeSelection ? Boolean(youtubePlayback?.loading) : playerState.phase === 'loading'}
+                error={youtubeSelection ? (youtubePlayback?.error ?? null) : playerState.error}
+                onRetry={youtubeSelection ? () => youtubeControls.current?.toggle() : () => player.toggle()}
+                shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+                onToggleShuffle={toggleShuffle}
+                repeat={repeat}
+                onCycleRepeat={handleCycleRepeat}
+                sourceLabel={youtubeSelection?.queueName}
+                onOpenLyrics={() => pushMobileSheet('lyrics')}
+                onOpenQueue={() => pushMobileSheet('queue')}
+              />
+            )}
+
+            {sheet.id === 'queue' && (
+              <QueuePanel
+                embedded
+                isMobile
+                current={currentTrack}
+                upcoming={activeUpcoming}
+                playing={activePlaying}
+                collectionName={youtubeSelection?.queueName}
+                userId={user?.id ?? null}
+                onRequireAuth={goToLogin}
+                onClose={popMobileSheet}
+                onOpenLyrics={() => pushMobileSheet('lyrics')}
+                onPlay={handleQueuePlay}
+                onReorder={reorderQueuedTrack}
+                onRemove={removeQueuedTrack}
+                onPlayRecent={handleQueuePlayRecent}
+                recentPlayed={recentPlayed}
+                favorites={favorites}
+                onToggleFavorite={toggleFavorite}
+                onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
+                onNavigate={(to) => {
+                  closeAllMobileSheets();
+                  navigate(to);
+                }}
+                onNotify={showToast}
+                onResolvePlay={handleBotPlay}
+                onResolveQueue={handleBotQueue}
+                onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+                onToggleShuffle={toggleShuffle}
+                repeat={repeat}
+                onCycleRepeat={handleCycleRepeat}
+              />
+            )}
+
+            {sheet.id === 'lyrics' && (
+              <section className="lyrics-rail" id="mobile-lyrics" aria-labelledby="mobile-lyrics-heading">
+                <header className="lyrics-rail-header">
+                  <div className="lyrics-rail-title-wrap">
+                    <h2 id="mobile-lyrics-heading">Lời bài hát</h2>
+                    {activeTrack && (
+                      <p title={`${activeTrack.title}${activeTrack.artist ? ` • ${activeTrack.artist}` : ''}`}>
+                        {activeTrack.title}{activeTrack.artist ? ` • ${activeTrack.artist}` : ''}
+                      </p>
+                    )}
+                  </div>
+                  <div className="sp-queue-nav-actions">
+                    <button
+                      type="button"
+                      className="sp-queue-mobile-switch-btn"
+                      onClick={() => pushMobileSheet('queue')}
+                      aria-label="Mở hàng đợi"
+                      title="Hàng đợi"
+                    >
+                      <ListMusic size={18} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-icon sp-queue-close-btn"
+                      onClick={popMobileSheet}
+                      aria-label="Đóng lời bài hát"
+                      title="Đóng (Esc)"
+                    >
+                      <X size={18} aria-hidden="true" />
+                    </button>
+                  </div>
+                </header>
+                <SyncedLyricsView embedded track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
+              </section>
+            )}
+
+            {sheet.id === 'playlist-add' && (
+              <AddToPlaylistPanel
+                userId={currentOwnerId}
+                playlist={activeAddPlaylist}
+                favorites={favorites}
+                onClose={popMobileSheet}
+                onNotify={showToast}
+                onPlaylistUpdated={() => setSidebarPlaylists(readPersonalPlaylists(currentOwnerId))}
+              />
+            )}
+          </div>
+        </div>
+      ))}
 
       {/* Sidebar Playlist Context Menu */}
       {sidebarMenu && user && (

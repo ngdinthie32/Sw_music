@@ -407,6 +407,15 @@ describe('YouTubePlaylistsPage', () => {
     const card = container.querySelector<HTMLElement>('.pl-edit-card');
     expect(card).not.toBeNull();
     expect(card?.querySelector<HTMLInputElement>('.pl-edit-input')?.value).toBe('Cà Phê Sáng');
+    expect(card?.querySelector('.pl-edit-title-mobile')?.textContent).toBe('Tên và thông tin chi tiết');
+    expect(card?.querySelector('.pl-edit-cancel-btn')?.textContent).toBe('Hủy');
+    expect(card?.querySelector('.pl-edit-delete-btn')?.textContent).toContain('Xóa danh sách phát');
     expect(container.querySelector('[data-testid="pl-search"]')?.textContent).toBe('?id=pl_2');
+
+    // Deleting from PlaylistEditDialog mobile action deletes immediately and shows Hoàn tác toast
+    act(() => card?.querySelector<HTMLButtonElement>('.pl-edit-delete-btn')?.click());
+    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Danh sách 1');
+    expect(container.querySelector('.toast-notice .toast-action-btn')?.textContent).toBe('Hoàn tác');
   });
 });
