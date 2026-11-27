@@ -107,17 +107,19 @@ export function NowPlayingSheet({
       </div>
 
       {activeTrack?.artwork_url ? (
-        <img
-          src={activeTrack.artwork_url}
-          alt={activeTrack.title}
-          className="sheet-artwork"
-        />
+        <div className="sheet-artwork-wrap">
+          <img
+            src={activeTrack.artwork_url}
+            alt={activeTrack.title}
+            className={`sheet-artwork${activeTrack.provider === 'youtube' || activeTrack.artwork_url.includes('i.ytimg.com') ? ' is-yt-crop' : ''}`}
+          />
+        </div>
       ) : (
         <div
-          className="sheet-artwork card-artwork-placeholder"
-          style={{display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--panel)'}}
+          className="sheet-artwork-wrap card-artwork-placeholder"
+          style={{display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--surface-card)'}}
         >
-          <Disc3 size={80} color="var(--accent)" />
+          <Disc3 size={80} color="var(--text-muted)" />
         </div>
       )}
 

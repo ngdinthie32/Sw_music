@@ -7,7 +7,16 @@ import {
   type Track,
 } from '@swmusic/contracts';
 export { OFFICIAL_YOUTUBE_ID_MAP, resolveOfficialYouTubeId };
-export type YouTubeVideo = {id: string; title: string; artist?: string; customTitle?: boolean; artwork_url?: string | null; duration_ms?: number; manual?: boolean};
+export type YouTubeVideo = {
+  id: string;
+  title: string;
+  artist?: string;
+  customTitle?: boolean;
+  artwork_url?: string | null;
+  duration_ms?: number;
+  manual?: boolean;
+  fromCollection?: boolean;
+};
 export type YouTubeSelection = YouTubeVideo & {
   playlist?: {id: string; watchUrl: string; startIndex?: number};
   queue?: YouTubeVideo[];
@@ -17,6 +26,22 @@ export type YouTubeSelection = YouTubeVideo & {
   deferAutoplay?: boolean;
   collectionIds?: string[];
 };
+
+export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
+  const cleanId = resolveOfficialYouTubeId(video.id);
+  return {
+    id: cleanId,
+    title: video.title,
+    artist: video.artist || 'YouTube',
+    artwork_url: `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
+    provider: 'youtube',
+    youtube_id: cleanId,
+    source_url: `https://www.youtube.com/watch?v=${cleanId}`,
+    streamable: true,
+    analytics_allowed: false,
+    duration_ms: Math.round(durationSeconds * 1000),
+  };
+}
 
 export function extractYouTubeId(value: string): string | null {
   const url = parseYouTubeUrl(value);

@@ -7,23 +7,21 @@ import {
   useRef,
   useState,
   type DragEvent,
-  type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   Disc3,
   GripVertical,
   Heart,
-  ListMusic,
   ListPlus,
   ListStart,
   MoreHorizontal,
   Play,
   Plus,
+  Search,
   Trash2,
   User,
   X,
@@ -34,15 +32,22 @@ import { normalizeMusicQuery } from '../data/openCatalog';
 import { cleanMusicTitle } from '../player/trackSources';
 import {
   addTrackToPersonalPlaylist,
-  createPersonalPlaylistWithTrack,
+  createInstantPersonalPlaylist,
   isTrackInPersonalPlaylist,
   isTrackSupportedInPersonalPlaylist,
   readPersonalPlaylists,
   subscribePersonalPlaylists,
   type UserPlaylist,
 } from '../player/personalPlaylists';
+import { PlaylistCoverArtwork } from './PlaylistArtwork';
 
-export type QueueEntry = { id: string; track: Track; context?: PlaybackContext; manual?: boolean };
+export type QueueEntry = {
+  id: string;
+  track: Track;
+  context?: PlaybackContext;
+  manual?: boolean;
+  fromCollection?: boolean;
+};
 
 type MenuSection = 'now' | 'manual' | 'auto' | 'recent';
 
@@ -137,11 +142,22 @@ function matchesFavoriteTrack(track: Track, favorites: readonly Track[]): boolea
 }
 
 const TrackThumb = memo(function TrackThumb({ track, playable = false }: { track: Track; playable?: boolean }) {
-  const [failed, setFailed] = useState(false);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = Boolean(track.artwork_url && failedUrl === track.artwork_url);
+  const isYt = track.provider === 'youtube'
+    || Boolean(track.youtube_id)
+    || track.id.startsWith('yt-')
+    || Boolean(track.artwork_url?.includes('i.ytimg.com'));
   return (
     <span className="sp-thumb" aria-hidden="true">
       {track.artwork_url && !failed ? (
-        <img src={track.artwork_url} alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img
+          src={track.artwork_url}
+          alt=""
+          loading="lazy"
+          className={isYt ? 'is-yt-crop' : undefined}
+          onError={() => setFailedUrl(track.artwork_url ?? null)}
+        />
       ) : <Disc3 size={20} className="sp-thumb-fallback" />}
       {playable && <span className="sp-thumb-hover"><Play size={16} fill="currentColor" /></span>}
     </span>
@@ -269,6 +285,9 @@ export interface QueuePanelProps {
   current: Track | null;
   upcoming: QueueEntry[];
   playing: boolean;
+  collectionName?: string;
+  userId?: string | null;
+  onRequireAuth?: () => void;
   onClose: () => void;
   onPlay: (id: string) => void;
   onRemove: (id: string) => void;
@@ -283,12 +302,16 @@ export interface QueuePanelProps {
   onNotify?: (message: string) => void;
   onResolvePlay?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
   onResolveQueue?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
+  embedded?: boolean;
 }
 
 export const QueuePanel = memo(function QueuePanel({
   current,
   upcoming,
   playing,
+  collectionName,
+  userId = null,
+  onRequireAuth,
   onClose,
   onPlay,
   onRemove,
@@ -301,28 +324,36 @@ export const QueuePanel = memo(function QueuePanel({
   onPlayNext,
   onNavigate,
   onNotify,
+  embedded = false,
 }: QueuePanelProps) {
   const media = '(min-width: 900px)';
-  const [isDocked, setDocked] = useState(() => window.matchMedia(media).matches);
+  const [isDocked, setDocked] = useState(() => embedded || window.matchMedia(media).matches);
   const [activeTab, setActiveTab] = useState<'queue' | 'recent'>('queue');
   const [dragState, setDragState] = useState<{ id: string; index: number } | null>(null);
   const [dropSlot, setDropSlot] = useState<number | null>(null);
-  const [playlists, setPlaylists] = useState<UserPlaylist[]>(readPersonalPlaylists);
   const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
   const [menuCoords, setMenuCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
-  const [playlistSubmenuOpen, setPlaylistSubmenuOpen] = useState(false);
-  const [isCreatingPlaylist, setIsCreatingPlaylist] = useState(false);
-  const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [submenuOpen, setSubmenuOpen] = useState(false);
+  const [submenuCoords, setSubmenuCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
+  const [playlistFilter, setPlaylistFilter] = useState('');
+  const [playlists, setPlaylists] = useState<UserPlaylist[]>(() => readPersonalPlaylists(userId));
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
 
   const dragRef = useRef<{ id: string; index: number } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const submenuRef = useRef<HTMLDivElement>(null);
+  const addPlaylistTriggerRef = useRef<HTMLButtonElement>(null);
+  const submenuCloseTimerRef = useRef<number | null>(null);
+  const focusSubmenuOnOpenRef = useRef(false);
   const suppressNextClickKeyRef = useRef<string | null>(null);
   const returnFocusOnCloseRef = useRef(false);
 
-  useEffect(() => subscribePersonalPlaylists(setPlaylists), []);
+  useEffect(() => {
+    setPlaylists(readPersonalPlaylists(userId));
+    return subscribePersonalPlaylists(userId, setPlaylists);
+  }, [userId]);
 
   useEffect(() => {
     if (!inlineNotice) return;
@@ -343,8 +374,10 @@ export const QueuePanel = memo(function QueuePanel({
 
   useEffect(() => {
     const sheet = dialog.current;
-    if (sheet && !sheet.open) sheet.showModal();
-    close.current?.focus({ preventScroll: true });
+    if (sheet && !sheet.open) {
+      sheet.showModal();
+      close.current?.focus({ preventScroll: true });
+    }
     return () => {
       if (sheet?.open) sheet.close();
     };
@@ -355,19 +388,83 @@ export const QueuePanel = memo(function QueuePanel({
     else setInlineNotice(message);
   }, [onNotify]);
 
+  const clearSubmenuCloseTimer = useCallback(() => {
+    if (submenuCloseTimerRef.current !== null) {
+      window.clearTimeout(submenuCloseTimerRef.current);
+      submenuCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearSubmenuCloseTimer(), [clearSubmenuCloseTimer]);
+
+  const closeSubmenuOnly = useCallback((restoreTriggerFocus = false) => {
+    clearSubmenuCloseTimer();
+    const subEl = submenuRef.current;
+    if (subEl) {
+      subEl.removeAttribute('data-bridge');
+      if (supportsPopover && subEl.matches(':popover-open')) {
+        try { subEl.hidePopover(); } catch { }
+      }
+    }
+    setSubmenuOpen(false);
+    if (restoreTriggerFocus && addPlaylistTriggerRef.current?.isConnected) {
+      queueMicrotask(() => addPlaylistTriggerRef.current?.focus({ preventScroll: true }));
+    }
+  }, [clearSubmenuCloseTimer]);
+
+  const scheduleSubmenuClose = useCallback(() => {
+    clearSubmenuCloseTimer();
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      submenuCloseTimerRef.current = null;
+      closeSubmenuOnly(false);
+    }, 150);
+  }, [clearSubmenuCloseTimer, closeSubmenuOnly]);
+
+  const openSubmenuNow = useCallback((focusInside = false) => {
+    if (!userId) return;
+    clearSubmenuCloseTimer();
+    focusSubmenuOnOpenRef.current = focusInside;
+    setSubmenuOpen(true);
+  }, [clearSubmenuCloseTimer, userId]);
+
+  const handleTriggerPointerLeave = useCallback((clientX: number, clientY: number) => {
+    if (!submenuOpen) return;
+    const subEl = submenuRef.current;
+    if (
+      subEl
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(hover: hover)').matches
+    ) {
+      const rect = subEl.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && (clientX < rect.left || clientX > rect.right)) {
+        subEl.style.setProperty('--pointer-x', `${clientX - rect.left}px`);
+        subEl.style.setProperty('--pointer-y', `${clientY - rect.top}px`);
+        subEl.setAttribute('data-bridge', '');
+      }
+    }
+    scheduleSubmenuClose();
+  }, [scheduleSubmenuClose, submenuOpen]);
+
   const closeMenu = useCallback((restoreFocus = false) => {
     const triggerEl = openMenu?.triggerEl;
+    clearSubmenuCloseTimer();
+    const subEl = submenuRef.current;
+    if (subEl) {
+      subEl.removeAttribute('data-bridge');
+      if (supportsPopover && subEl.matches(':popover-open')) {
+        try { subEl.hidePopover(); } catch { }
+      }
+    }
+    setSubmenuOpen(false);
+    setPlaylistFilter('');
     if (supportsPopover && menuRef.current?.matches(':popover-open')) {
-      try { menuRef.current.hidePopover(); } catch {}
+      try { menuRef.current.hidePopover(); } catch { }
     }
     setOpenMenu(null);
-    setPlaylistSubmenuOpen(false);
-    setIsCreatingPlaylist(false);
-    setNewPlaylistName('');
     if (restoreFocus && triggerEl && triggerEl.isConnected) {
       queueMicrotask(() => triggerEl.focus({ preventScroll: true }));
     }
-  }, [openMenu?.triggerEl]);
+  }, [clearSubmenuCloseTimer, openMenu?.triggerEl]);
 
   useEffect(() => {
     if (!openMenu?.queueId) return;
@@ -397,11 +494,10 @@ export const QueuePanel = memo(function QueuePanel({
       closeMenu(false);
       return;
     }
+    clearSubmenuCloseTimer();
+    setSubmenuOpen(false);
+    setPlaylistFilter('');
     const rect = event.currentTarget.getBoundingClientRect();
-    setPlaylists(readPersonalPlaylists());
-    setPlaylistSubmenuOpen(false);
-    setIsCreatingPlaylist(false);
-    setNewPlaylistName('');
     returnFocusOnCloseRef.current = event.detail === 0;
     setOpenMenu({
       rowKey,
@@ -411,7 +507,7 @@ export const QueuePanel = memo(function QueuePanel({
       anchorRect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
       triggerEl: event.currentTarget,
     });
-  }, [closeMenu, openMenu?.rowKey]);
+  }, [clearSubmenuCloseTimer, closeMenu, openMenu?.rowKey]);
 
   const openMenuAtPoint = useCallback((
     event: ReactMouseEvent<HTMLDivElement>,
@@ -422,11 +518,10 @@ export const QueuePanel = memo(function QueuePanel({
   ) => {
     event.preventDefault();
     event.stopPropagation();
+    clearSubmenuCloseTimer();
+    setSubmenuOpen(false);
+    setPlaylistFilter('');
     const triggerEl = event.currentTarget.querySelector<HTMLButtonElement>('.sp-more-btn');
-    setPlaylists(readPersonalPlaylists());
-    setPlaylistSubmenuOpen(false);
-    setIsCreatingPlaylist(false);
-    setNewPlaylistName('');
     returnFocusOnCloseRef.current = false;
     setOpenMenu({
       rowKey,
@@ -436,7 +531,7 @@ export const QueuePanel = memo(function QueuePanel({
       point: { x: event.clientX, y: event.clientY },
       triggerEl,
     });
-  }, []);
+  }, [clearSubmenuCloseTimer]);
 
   useLayoutEffect(() => {
     if (!openMenu) return;
@@ -444,7 +539,7 @@ export const QueuePanel = memo(function QueuePanel({
     if (!el) return;
 
     if (supportsPopover && !el.matches(':popover-open')) {
-      try { el.showPopover(); } catch {}
+      try { el.showPopover(); } catch { }
     }
 
     const rect = el.getBoundingClientRect();
@@ -478,17 +573,68 @@ export const QueuePanel = memo(function QueuePanel({
       left: Math.max(pad, Math.min(left, Math.max(pad, vw - menuW - pad))),
       top: Math.max(pad, Math.min(top, Math.max(pad, vh - menuH - pad))),
     });
-  }, [isCreatingPlaylist, openMenu, playlistSubmenuOpen, playlists.length]);
+  }, [openMenu]);
+
+  useLayoutEffect(() => {
+    if (!openMenu || !submenuOpen || !userId) return;
+    const subEl = submenuRef.current;
+    const menuEl = menuRef.current;
+    if (!subEl || !menuEl) return;
+
+    if (supportsPopover && !subEl.matches(':popover-open')) {
+      try {
+        (subEl as unknown as { showPopover(opts?: { source?: Element }): void })
+          .showPopover(addPlaylistTriggerRef.current ? { source: addPlaylistTriggerRef.current } : undefined);
+      } catch {
+        try { subEl.showPopover(); } catch { }
+      }
+    }
+
+    const menuRect = menuEl.getBoundingClientRect();
+    const menuLeft = menuRect.width > 0 ? menuRect.left : menuCoords.left;
+    const menuRight = menuRect.width > 0 ? menuRect.right : menuCoords.left + 232;
+    const triggerRect = addPlaylistTriggerRef.current?.getBoundingClientRect();
+    const anchorTop = triggerRect && triggerRect.height > 0
+      ? triggerRect.top
+      : (menuRect.height > 0 ? menuRect.top : menuCoords.top);
+
+    const subRect = subEl.getBoundingClientRect();
+    const subW = subRect.width > 0 ? subRect.width : 240;
+    const subH = subRect.height > 0 ? subRect.height : 280;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const pad = 8;
+    const gap = 6;
+
+    let left = menuLeft - subW - gap;
+    if (left < pad && menuRight + gap + subW <= vw - pad) {
+      left = menuRight + gap;
+    }
+
+    setSubmenuCoords({
+      left: Math.max(pad, Math.min(left, Math.max(pad, vw - subW - pad))),
+      top: Math.max(pad, Math.min(anchorTop - 5, Math.max(pad, vh - subH - pad))),
+    });
+  }, [menuCoords.left, menuCoords.top, openMenu, playlistFilter, playlists.length, submenuOpen, userId]);
 
   useEffect(() => {
-    if (!openMenu || isCreatingPlaylist) return;
+    if (!openMenu) return;
     const el = menuRef.current;
     if (!el) return;
     if (returnFocusOnCloseRef.current || !el.contains(document.activeElement)) {
       const firstItem = el.querySelector<HTMLButtonElement>('button:not(:disabled)');
       firstItem?.focus({ preventScroll: true });
     }
-  }, [isCreatingPlaylist, openMenu]);
+  }, [openMenu]);
+
+  useEffect(() => {
+    if (!submenuOpen || !focusSubmenuOnOpenRef.current) return;
+    focusSubmenuOnOpenRef.current = false;
+    const subEl = submenuRef.current;
+    if (!subEl) return;
+    const firstAction = subEl.querySelector<HTMLElement>('.sp-sub-create, input[type="search"], button:not(:disabled)');
+    firstAction?.focus({ preventScroll: true });
+  }, [submenuOpen]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -496,6 +642,7 @@ export const QueuePanel = memo(function QueuePanel({
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (menuRef.current?.contains(target)) return;
+      if (submenuRef.current?.contains(target)) return;
       if (openMenu.triggerEl?.contains(target)) return;
       suppressNextClickKeyRef.current = null;
       closeMenu(false);
@@ -504,7 +651,11 @@ export const QueuePanel = memo(function QueuePanel({
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      closeMenu(true);
+      if (submenuOpen) {
+        closeSubmenuOnly(true);
+      } else {
+        closeMenu(true);
+      }
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -512,43 +663,27 @@ export const QueuePanel = memo(function QueuePanel({
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [closeMenu, openMenu]);
+  }, [closeMenu, closeSubmenuOnly, openMenu, submenuOpen]);
 
   const handleMenuKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      if (isCreatingPlaylist) {
-        setIsCreatingPlaylist(false);
-        return;
-      }
-      if (playlistSubmenuOpen) {
-        setPlaylistSubmenuOpen(false);
-        return;
-      }
-      closeMenu(true);
+      if (submenuOpen) closeSubmenuOnly(true);
+      else closeMenu(true);
       return;
     }
 
-    const target = event.target;
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-
-    if (event.key === 'ArrowRight' && target instanceof HTMLButtonElement && target.dataset.submenuTrigger === 'true') {
+    if (event.key === 'ArrowRight' && userId && document.activeElement === addPlaylistTriggerRef.current) {
       event.preventDefault();
-      setPlaylistSubmenuOpen(true);
-      return;
-    }
-    if (event.key === 'ArrowLeft' && playlistSubmenuOpen) {
-      event.preventDefault();
-      setPlaylistSubmenuOpen(false);
-      setIsCreatingPlaylist(false);
-      menuRef.current?.querySelector<HTMLButtonElement>('[data-submenu-trigger="true"]')?.focus({ preventScroll: true });
+      event.stopPropagation();
+      openSubmenuNow(true);
       return;
     }
 
     if (supportsFocusGroup) return;
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)') ?? [])];
     if (!items.length) return;
     const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
     const nextIdx = event.key === 'Home'
@@ -561,7 +696,34 @@ export const QueuePanel = memo(function QueuePanel({
     event.preventDefault();
     event.stopPropagation();
     items[nextIdx]?.focus({ preventScroll: true });
-  }, [closeMenu, isCreatingPlaylist, playlistSubmenuOpen]);
+  }, [closeMenu, closeSubmenuOnly, openSubmenuNow, submenuOpen, userId]);
+
+  const handleSubmenuKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSubmenuOnly(true);
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && active.selectionStart !== null && active.selectionStart > 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeSubmenuOnly(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+    const controls = [...(submenuRef.current?.querySelectorAll<HTMLElement>('input[type="search"], button:not(:disabled)') ?? [])];
+    if (!controls.length) return;
+    const currentIdx = controls.indexOf(document.activeElement as HTMLElement);
+    const nextIdx = currentIdx < 0
+      ? 0
+      : (currentIdx + (event.key === 'ArrowUp' ? -1 : 1) + controls.length) % controls.length;
+    event.preventDefault();
+    event.stopPropagation();
+    controls[nextIdx]?.focus({ preventScroll: true });
+  }, [closeSubmenuOnly]);
 
   const canDrag = Boolean(onReorder || onMove) && upcoming.length > 1;
 
@@ -627,18 +789,34 @@ export const QueuePanel = memo(function QueuePanel({
     }
   }, [computeInsertSlot, dropSlot, handleDragEndRow, onMove, onReorder, upcoming]);
 
-  const { manualEntries, autoEntries } = useMemo(() => {
+  const { manualEntries, collectionEntries, autoEntries } = useMemo(() => {
     const manualList: Array<{ entry: QueueEntry; globalIndex: number }> = [];
+    const collectionList: Array<{ entry: QueueEntry; globalIndex: number }> = [];
     const autoList: Array<{ entry: QueueEntry; globalIndex: number }> = [];
     upcoming.forEach((entry, idx) => {
       if (entry.manual || entry.context?.context_id === 'play_next') {
         manualList.push({ entry, globalIndex: idx });
+      } else if (entry.fromCollection) {
+        collectionList.push({ entry, globalIndex: idx });
       } else {
         autoList.push({ entry, globalIndex: idx });
       }
     });
-    return { manualEntries: manualList, autoEntries: autoList };
+    return { manualEntries: manualList, collectionEntries: collectionList, autoEntries: autoList };
   }, [upcoming]);
+
+  const resolvedCollectionLabel = useMemo(() => {
+    if (collectionName?.trim()) return collectionName.trim();
+    const ctxId = collectionEntries[0]?.entry.context?.context_id;
+    if (ctxId && ctxId !== 'youtube' && ctxId !== 'queue') return ctxId;
+    return 'Danh sách phát';
+  }, [collectionEntries, collectionName]);
+
+  const filteredPlaylists = useMemo(() => {
+    const keyword = playlistFilter.trim().toLowerCase();
+    if (!keyword) return playlists;
+    return playlists.filter((pl) => pl.name.toLowerCase().includes(keyword));
+  }, [playlistFilter, playlists]);
 
   const menuDetails = useMemo(() => {
     if (!openMenu) return null;
@@ -669,37 +847,140 @@ export const QueuePanel = memo(function QueuePanel({
     };
   }, [favorites, onPlayNext, onToggleFavorite, openMenu]);
 
-  const handleAddToPlaylist = (playlist: UserPlaylist) => {
-    if (!menuDetails) return;
-    const result = addTrackToPersonalPlaylist(playlist.id, menuDetails.track);
-    if (result.ok) {
-      notifyUser(`Đã thêm “${menuDetails.displayTitle}” vào danh sách “${playlist.name}”.`);
-    } else if (result.status === 'duplicate') {
-      notifyUser(`Bài hát “${menuDetails.displayTitle}” đã có trong danh sách “${playlist.name}”.`);
-    } else {
-      notifyUser('Không thể thêm bài hát vào danh sách phát.');
-    }
-    closeMenu(false);
-  };
-
-  const handleCreatePlaylistSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!menuDetails) return;
-    const name = newPlaylistName.trim();
-    if (!name) return;
-    const result = createPersonalPlaylistWithTrack(name, menuDetails.track);
-    if (result.ok && result.playlist) {
-      notifyUser(`Đã thêm “${menuDetails.displayTitle}” vào danh sách “${result.playlist.name}”.`);
-      closeMenu(false);
-    } else {
-      notifyUser('Không thể tạo danh sách phát mới.');
-    }
-  };
-
   const menuProps = supportsFocusGroup
     ? ({ focusgroup: 'menu nomemory' } as Record<string, string>)
     : { role: 'menu' as const };
   const itemRoleProps = supportsFocusGroup ? {} : { role: 'menuitem' as const };
+
+  const renderGroupRows = (
+    items: Array<{ entry: QueueEntry; globalIndex: number }>,
+    isPlayNext: boolean,
+  ) => items.map(({ entry, globalIndex }) => {
+    const dropPos = dropSlot === globalIndex
+      ? 'before'
+      : dropSlot === globalIndex + 1
+        ? 'after'
+        : null;
+    return (
+      <QueueRow
+        key={entry.id}
+        id={entry.id}
+        index={globalIndex}
+        track={entry.track}
+        isPlayNext={isPlayNext}
+        canDrag={canDrag}
+        isDragging={dragState?.id === entry.id}
+        dropPosition={dropPos}
+        isMenuOpen={openMenu?.rowKey === entry.id}
+        onPlay={onPlay}
+        onOpenMenuFromButton={openMenuFromButton}
+        onSuppressTriggerClick={suppressTriggerClick}
+        onOpenMenuAtPoint={openMenuAtPoint}
+        onDragStartRow={handleDragStartRow}
+        onDragOverRow={handleDragOverRow}
+        onDropRow={handleDropRow}
+        onDragEndRow={handleDragEndRow}
+      />
+    );
+  });
+
+  const submenuNode = submenuOpen && userId && menuDetails?.canAddToPlaylist ? (
+    <div
+      ref={submenuRef}
+      className="sp-ctx-submenu"
+      role="menu"
+      {...(supportsPopover ? { popover: 'auto' as const } : {})}
+      aria-label="Chọn danh sách phát"
+      style={{ left: `${submenuCoords.left}px`, top: `${submenuCoords.top}px` }}
+      onMouseEnter={clearSubmenuCloseTimer}
+      onMouseLeave={(event) => {
+        const related = event.relatedTarget;
+        if (related instanceof Node && addPlaylistTriggerRef.current?.contains(related)) return;
+        scheduleSubmenuClose();
+      }}
+      onPointerMove={(event) => {
+        clearSubmenuCloseTimer();
+        if (event.target !== event.currentTarget) {
+          event.currentTarget.removeAttribute('data-bridge');
+        }
+      }}
+      onToggle={(event) => {
+        if (event.target === submenuRef.current && (event as unknown as { newState?: string }).newState === 'closed') {
+          setSubmenuOpen(false);
+        }
+      }}
+      onKeyDown={handleSubmenuKeyDown}
+    >
+      <div className="sp-sub-search">
+        <Search size={13} aria-hidden="true" />
+        <input
+          type="search"
+          value={playlistFilter}
+          aria-label="Tìm danh sách phát"
+          placeholder="Tìm danh sách phát"
+          onChange={(event) => setPlaylistFilter(event.currentTarget.value)}
+        />
+      </div>
+
+      <button
+        type="button"
+        className="sp-ctx-item sp-sub-create"
+        role="menuitem"
+        onClick={() => {
+          const created = createInstantPersonalPlaylist(userId, menuDetails.track);
+          if (created) {
+            closeMenu(false);
+            notifyUser(`Đã thêm vào “${created.name}”`);
+          } else {
+            notifyUser('Không thể tạo danh sách phát mới.');
+          }
+        }}
+      >
+        <Plus size={15} aria-hidden="true" />
+        <span>Danh sách phát mới</span>
+      </button>
+
+      <hr className="sp-ctx-sep" />
+
+      <div className="sp-sub-list" role="group" aria-label="Danh sách phát hiện có">
+        {filteredPlaylists.length > 0 ? filteredPlaylists.map((playlist) => {
+          const alreadyIn = isTrackInPersonalPlaylist(playlist, menuDetails.track);
+          return (
+            <button
+              key={playlist.id}
+              type="button"
+              className="sp-ctx-item sp-sub-item"
+              role="menuitemcheckbox"
+              aria-checked={alreadyIn}
+              onClick={() => {
+                const res = addTrackToPersonalPlaylist(userId, playlist.id, menuDetails.track);
+                if (res.ok) {
+                  closeMenu(false);
+                  notifyUser(`Đã thêm “${menuDetails.displayTitle}” vào danh sách “${playlist.name}”.`);
+                } else if (res.status === 'duplicate') {
+                  notifyUser(`Bài hát “${menuDetails.displayTitle}” đã có trong danh sách “${playlist.name}”.`);
+                } else {
+                  notifyUser('Không thể thêm bài hát vào danh sách phát.');
+                }
+              }}
+            >
+              <span className="sp-sub-thumb" aria-hidden="true">
+                <PlaylistCoverArtwork videos={playlist.videos} variant="thumb" />
+              </span>
+              <span className="sp-sub-name">{playlist.name}</span>
+              {alreadyIn && (
+                <Check size={14} strokeWidth={2} className="sp-sub-check" aria-label="Đã có trong danh sách" />
+              )}
+            </button>
+          );
+        }) : (
+          <p className="sp-sub-empty">
+            {playlists.length === 0 ? 'Chưa có danh sách phát nào.' : 'Không tìm thấy danh sách phù hợp.'}
+          </p>
+        )}
+      </div>
+    </div>
+  ) : null;
 
   const content = (
     <div className="sp-queue-root">
@@ -778,71 +1059,25 @@ export const QueuePanel = memo(function QueuePanel({
                       <div className="sp-subsection-label is-pinned">
                         Phát tiếp · Đã ghim ({manualEntries.length})
                       </div>
-                      {manualEntries.map(({ entry, globalIndex }) => {
-                        const dropPos = dropSlot === globalIndex
-                          ? 'before'
-                          : dropSlot === globalIndex + 1
-                            ? 'after'
-                            : null;
-                        return (
-                          <QueueRow
-                            key={entry.id}
-                            id={entry.id}
-                            index={globalIndex}
-                            track={entry.track}
-                            isPlayNext={true}
-                            canDrag={canDrag}
-                            isDragging={dragState?.id === entry.id}
-                            dropPosition={dropPos}
-                            isMenuOpen={openMenu?.rowKey === entry.id}
-                            onPlay={onPlay}
-                            onOpenMenuFromButton={openMenuFromButton}
-                            onSuppressTriggerClick={suppressTriggerClick}
-                            onOpenMenuAtPoint={openMenuAtPoint}
-                            onDragStartRow={handleDragStartRow}
-                            onDragOverRow={handleDragOverRow}
-                            onDropRow={handleDropRow}
-                            onDragEndRow={handleDragEndRow}
-                          />
-                        );
-                      })}
+                      {renderGroupRows(manualEntries, true)}
+                    </>
+                  )}
+                  {collectionEntries.length > 0 && (
+                    <>
+                      <div className="sp-subsection-label is-collection">
+                        Tiếp theo từ: {resolvedCollectionLabel}
+                      </div>
+                      {renderGroupRows(collectionEntries, false)}
                     </>
                   )}
                   {autoEntries.length > 0 && (
                     <>
-                      {manualEntries.length > 0 && (
+                      {(manualEntries.length > 0 || collectionEntries.length > 0) && (
                         <div className="sp-subsection-label">
-                          Tiếp theo tự động ({autoEntries.length})
+                          Tiếp theo tự động
                         </div>
                       )}
-                      {autoEntries.map(({ entry, globalIndex }) => {
-                        const dropPos = dropSlot === globalIndex
-                          ? 'before'
-                          : dropSlot === globalIndex + 1
-                            ? 'after'
-                            : null;
-                        return (
-                          <QueueRow
-                            key={entry.id}
-                            id={entry.id}
-                            index={globalIndex}
-                            track={entry.track}
-                            isPlayNext={false}
-                            canDrag={canDrag}
-                            isDragging={dragState?.id === entry.id}
-                            dropPosition={dropPos}
-                            isMenuOpen={openMenu?.rowKey === entry.id}
-                            onPlay={onPlay}
-                            onOpenMenuFromButton={openMenuFromButton}
-                            onSuppressTriggerClick={suppressTriggerClick}
-                            onOpenMenuAtPoint={openMenuAtPoint}
-                            onDragStartRow={handleDragStartRow}
-                            onDragOverRow={handleDragOverRow}
-                            onDropRow={handleDropRow}
-                            onDragEndRow={handleDragEndRow}
-                          />
-                        );
-                      })}
+                      {renderGroupRows(autoEntries, false)}
                     </>
                   )}
                 </div>
@@ -893,185 +1128,159 @@ export const QueuePanel = memo(function QueuePanel({
       </div>
 
       {openMenu && menuDetails && (
-        <div
-          ref={menuRef}
-          className="sp-ctx-menu"
-          {...(supportsPopover ? { popover: 'auto' as const } : {})}
-          {...menuProps}
-          aria-label={`Tùy chọn cho ${menuDetails.displayTitle}`}
-          style={{ left: `${menuCoords.left}px`, top: `${menuCoords.top}px` }}
-          onToggle={(event) => {
-            if ((event as unknown as { newState?: string }).newState === 'closed') {
-              setOpenMenu(null);
-              setPlaylistSubmenuOpen(false);
-              setIsCreatingPlaylist(false);
-              setNewPlaylistName('');
-            }
-          }}
-          onKeyDown={handleMenuKeyDown}
-        >
-          {menuDetails.canAddToPlaylist && (
-            <>
+        <>
+          <div
+            ref={menuRef}
+            className="sp-ctx-menu"
+            {...(supportsPopover ? { popover: 'auto' as const } : {})}
+            {...menuProps}
+            aria-label={`Tùy chọn cho ${menuDetails.displayTitle}`}
+            style={{ left: `${menuCoords.left}px`, top: `${menuCoords.top}px` }}
+            onToggle={(event) => {
+              if (event.target === menuRef.current && (event as unknown as { newState?: string }).newState === 'closed') {
+                clearSubmenuCloseTimer();
+                setSubmenuOpen(false);
+                setOpenMenu(null);
+              }
+            }}
+            onKeyDown={handleMenuKeyDown}
+          >
+            {menuDetails.canAddToPlaylist && (
+              <>
+                <button
+                  ref={addPlaylistTriggerRef}
+                  type="button"
+                  className="sp-ctx-item"
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(userId && submenuOpen)}
+                  {...itemRoleProps}
+                  onMouseEnter={() => {
+                    if (userId) openSubmenuNow(false);
+                  }}
+                  onMouseLeave={(event) => {
+                    if (userId) handleTriggerPointerLeave(event.clientX, event.clientY);
+                  }}
+                  onClick={() => {
+                    if (!userId) {
+                      closeMenu(false);
+                      if (onRequireAuth) {
+                        onRequireAuth();
+                      } else {
+                        notifyUser('Đăng nhập để tạo và quản lý danh sách phát cá nhân.');
+                      }
+                      return;
+                    }
+                    openSubmenuNow(false);
+                  }}
+                >
+                  <ListPlus size={15} aria-hidden="true" />
+                  <span>Thêm vào danh sách phát</span>
+                  <ChevronRight size={14} className="sp-ctx-chevron" aria-hidden="true" />
+                </button>
+                {supportsPopover && submenuNode}
+              </>
+            )}
+
+            {menuDetails.canShowFavorite && (
               <button
                 type="button"
                 className="sp-ctx-item"
-                data-submenu-trigger="true"
-                aria-haspopup="menu"
-                aria-expanded={playlistSubmenuOpen}
                 {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
                 onClick={() => {
-                  setPlaylistSubmenuOpen((prev) => !prev);
-                  setIsCreatingPlaylist(false);
+                  onToggleFavorite?.(menuDetails.track);
+                  closeMenu(false);
                 }}
               >
-                <ListPlus size={15} aria-hidden="true" />
-                <span>Thêm vào danh sách phát</span>
-                <span className="sp-ctx-hint" aria-hidden="true">
-                  {playlistSubmenuOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                </span>
+                <Heart
+                  size={15}
+                  fill={menuDetails.isLiked ? 'var(--accent)' : 'none'}
+                  color={menuDetails.isLiked ? 'var(--accent)' : 'currentColor'}
+                  aria-hidden="true"
+                />
+                <span>{menuDetails.isLiked ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}</span>
               </button>
-              {playlistSubmenuOpen && (
-                <div className="sp-ctx-submenu">
-                  <button
-                    type="button"
-                    className="sp-ctx-item is-create"
-                    {...itemRoleProps}
-                    onClick={() => setIsCreatingPlaylist((prev) => !prev)}
-                  >
-                    <Plus size={15} aria-hidden="true" />
-                    <span>Tạo danh sách mới</span>
-                  </button>
-                  {isCreatingPlaylist && (
-                    <form className="sp-ctx-create-form" onSubmit={handleCreatePlaylistSubmit}>
-                      <input
-                        type="text"
-                        placeholder="Tên danh sách phát..."
-                        aria-label="Tên danh sách phát mới"
-                        value={newPlaylistName}
-                        maxLength={80}
-                        autoFocus
-                        onChange={(event) => setNewPlaylistName(event.currentTarget.value)}
-                      />
-                      <button type="submit" className="sp-ctx-create-submit">Tạo</button>
-                    </form>
-                  )}
-                  {playlists.length > 0 ? (
-                    playlists.map((pl) => {
-                      const alreadyIn = isTrackInPersonalPlaylist(pl, menuDetails.track);
-                      return (
-                        <button
-                          key={pl.id}
-                          type="button"
-                          className="sp-ctx-item"
-                          {...itemRoleProps}
-                          onClick={() => handleAddToPlaylist(pl)}
-                        >
-                          {alreadyIn ? <Check size={14} className="is-accent" aria-hidden="true" /> : <ListMusic size={14} aria-hidden="true" />}
-                          <span>{pl.name}</span>
-                          <span className="sp-ctx-meta">{pl.videos.length}</span>
-                        </button>
-                      );
-                    })
-                  ) : !isCreatingPlaylist && (
-                    <p className="sp-ctx-empty">Chưa có danh sách phát nào.</p>
-                  )}
-                </div>
-              )}
-            </>
-          )}
+            )}
 
-          {menuDetails.canShowFavorite && (
-            <button
-              type="button"
-              className="sp-ctx-item"
-              {...itemRoleProps}
-              onClick={() => {
-                onToggleFavorite?.(menuDetails.track);
-                closeMenu(false);
-              }}
-            >
-              <Heart
-                size={15}
-                fill={menuDetails.isLiked ? 'var(--accent)' : 'none'}
-                color={menuDetails.isLiked ? 'var(--accent)' : 'currentColor'}
-                aria-hidden="true"
-              />
-              <span>{menuDetails.isLiked ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}</span>
-            </button>
-          )}
+            {menuDetails.canShowPlayNext && (
+              <button
+                type="button"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  onPlayNext?.(menuDetails.track);
+                  closeMenu(false);
+                }}
+              >
+                <ListStart size={15} aria-hidden="true" />
+                <span>Phát tiếp theo</span>
+              </button>
+            )}
 
-          {menuDetails.canShowPlayNext && (
-            <button
-              type="button"
-              className="sp-ctx-item"
-              {...itemRoleProps}
-              onClick={() => {
-                onPlayNext?.(menuDetails.track);
-                closeMenu(false);
-              }}
-            >
-              <ListStart size={15} aria-hidden="true" />
-              <span>Phát tiếp theo</span>
-            </button>
-          )}
+            {menuDetails.canShowRemove && menuDetails.queueId && (
+              <button
+                type="button"
+                className="sp-ctx-item is-danger"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  onRemove(menuDetails.queueId!);
+                  closeMenu(false);
+                  close.current?.focus({ preventScroll: true });
+                }}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>Xóa khỏi hàng đợi</span>
+              </button>
+            )}
 
-          {menuDetails.canShowRemove && menuDetails.queueId && (
-            <button
-              type="button"
-              className="sp-ctx-item is-danger"
-              {...itemRoleProps}
-              onClick={() => {
-                onRemove(menuDetails.queueId!);
-                closeMenu(false);
-                close.current?.focus({ preventScroll: true });
-              }}
-            >
-              <Trash2 size={15} aria-hidden="true" />
-              <span>Xóa khỏi hàng đợi</span>
-            </button>
-          )}
+            {menuDetails.showSeparator && <hr className="sp-ctx-sep" />}
 
-          {menuDetails.showSeparator && <hr className="sp-ctx-sep" />}
+            {menuDetails.primaryArtist && (
+              <button
+                type="button"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  const target = `/search?q=${encodeURIComponent(menuDetails.primaryArtist)}`;
+                  closeMenu(false);
+                  if (!isDocked) onClose();
+                  onNavigate?.(target);
+                }}
+              >
+                <User size={15} aria-hidden="true" />
+                <span>Đi tới nghệ sĩ</span>
+              </button>
+            )}
 
-          {menuDetails.primaryArtist && (
-            <button
-              type="button"
-              className="sp-ctx-item"
-              {...itemRoleProps}
-              onClick={() => {
-                const target = `/search?q=${encodeURIComponent(menuDetails.primaryArtist)}`;
-                closeMenu(false);
-                if (!isDocked) onClose();
-                onNavigate?.(target);
-              }}
-            >
-              <User size={15} aria-hidden="true" />
-              <span>Đi tới nghệ sĩ</span>
-            </button>
-          )}
-
-          {menuDetails.matchedAlbum && (
-            <button
-              type="button"
-              className="sp-ctx-item"
-              {...itemRoleProps}
-              onClick={() => {
-                const target = `/album/${menuDetails.matchedAlbum!.release_id}`;
-                closeMenu(false);
-                if (!isDocked) onClose();
-                onNavigate?.(target);
-              }}
-            >
-              <Disc3 size={15} aria-hidden="true" />
-              <span>Đi tới album</span>
-            </button>
-          )}
-        </div>
+            {menuDetails.matchedAlbum && (
+              <button
+                type="button"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  const target = `/album/${menuDetails.matchedAlbum!.release_id}`;
+                  closeMenu(false);
+                  if (!isDocked) onClose();
+                  onNavigate?.(target);
+                }}
+              >
+                <Disc3 size={15} aria-hidden="true" />
+                <span>Đi tới album</span>
+              </button>
+            )}
+          </div>
+          {!supportsPopover && submenuNode}
+        </>
       )}
     </div>
   );
 
-  return isDocked ? (
+  const effectiveDocked = embedded || isDocked;
+  return effectiveDocked ? (
     <aside
       className="queue-panel queue-docked"
       id="playback-queue"
@@ -1079,6 +1288,10 @@ export const QueuePanel = memo(function QueuePanel({
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
+          if (submenuOpen) {
+            closeSubmenuOnly(true);
+            return;
+          }
           if (openMenu) {
             closeMenu(true);
             return;
@@ -1097,6 +1310,10 @@ export const QueuePanel = memo(function QueuePanel({
       aria-label="Hàng đợi"
       onCancel={(event) => {
         event.preventDefault();
+        if (submenuOpen) {
+          closeSubmenuOnly(true);
+          return;
+        }
         if (openMenu) {
           closeMenu(true);
           return;

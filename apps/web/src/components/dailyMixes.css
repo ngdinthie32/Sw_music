@@ -1,143 +1,185 @@
 .daily-mixes-section {
-    max-width: 100%;
+  max-width: 100%;
 }
 
 .daily-mixes-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: end;
-    flex-wrap: wrap;
-    gap: 10px 16px;
-    margin-bottom: 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-bottom: 12px;
 }
 
 .daily-mixes-header .discovery-section-title {
-    margin: 0 0 5px;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .daily-mixes-header p {
-    margin: 0;
-    color: var(--text-secondary);
-    font-size: 13px;
+  font-size: 12.5px;
+  margin-top: 2px;
 }
 
 .daily-mixes-refresh {
-    gap: 8px;
-    min-height: 40px;
-    padding-inline: 14px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-full);
-    font-size: 13px;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-.daily-mixes-refresh:hover {
-    background: rgba(255, 255, 255, 0.08);
+  gap: 6px;
+  height: 34px;
+  padding-inline: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0;
+  box-shadow: var(--glass-edge);
+  color: var(--text-secondary);
+  transition: background-color var(--tr), box-shadow var(--tr), color var(--tr);
 }
 
 .daily-mixes-grid {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: clamp(12px, 1.8vw, 20px);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
 }
 
+/* Spotify Desktop-style horizontal Quick-Pick Daily Mix cards */
 .daily-mix-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    justify-content: stretch;
-    justify-items: stretch;
-    align-content: start;
-    align-items: start;
-    width: 100%;
-    min-width: 0;
-    gap: 4px;
-    padding: 12px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: rgba(255, 255, 255, 0.03);
-    text-align: start;
-    transition: transform var(--dur-normal) var(--ease-spring), background-color 140ms, border-color 140ms;
-}
-
-.daily-mix-card:hover {
-    background: rgba(255, 255, 255, 0.08);
-    border-color: var(--border-strong);
-    transform: translateY(-4px);
-}
-
-.daily-mix-card:active {
-    transform: scale(0.97);
+  position: relative;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  align-content: center;
+  column-gap: 12px;
+  row-gap: 2px;
+  width: 100%;
+  min-width: 0;
+  height: 72px;
+  padding: 0 12px 0 0;
+  border-radius: 8px;
+  border: 0;
+  box-shadow: var(--glass-edge);
+  background: var(--surface-card);
+  text-align: start;
+  overflow: hidden;
+  transition: background-color 160ms var(--ease), box-shadow 160ms var(--ease);
 }
 
 .daily-mix-artwork {
-    position: relative;
-    display: grid;
-    place-items: center;
-    width: 100%;
-    aspect-ratio: 1;
-    overflow: hidden;
-    border-radius: 10px;
-    box-shadow: var(--shadow-sm);
-    margin-bottom: 6px;
+  grid-column: 1;
+  grid-row: 1 / 3;
+  width: 72px;
+  height: 72px;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  background: var(--surface-card);
 }
 
 .daily-mix-artwork img {
-    transform: scale(1.35);
-    transition: transform 280ms var(--ease-spring);
-}
-
-.daily-mix-card:hover .daily-mix-artwork img {
-    transform: scale(1.42);
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 240ms var(--ease);
 }
 
 .daily-mix-artwork img[hidden] {
-    display: none;
+  display: none;
 }
 
 .daily-mix-artwork::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(140deg, #ffffff12, transparent 30%, rgba(8, 8, 10, 0.55));
-    pointer-events: none;
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms var(--ease);
 }
 
 .daily-mix-play {
-    inset-inline-end: 10px;
-    inset-block-end: 10px;
-    width: 40px;
-    height: 40px;
-}
-
-.daily-mix-card:hover .daily-mix-play {
-    background: #fff;
+  inset: 0;
+  margin: auto;
+  width: 36px;
+  height: 36px;
 }
 
 .daily-mix-title {
-    font-size: clamp(14px, 1.3vw, 16px);
-    font-weight: 700;
-    color: var(--text-primary);
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .daily-mix-theme {
-    font-size: 12.5px;
-    color: var(--text-secondary);
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  font-size: 12px;
+  line-height: 1.3;
 }
 
 .daily-mix-card :is(.daily-mix-title, .daily-mix-theme) {
-    min-width: 0;
+  min-width: 0;
 }
 
-@media (hover: none) {
-    .daily-mix-play {
-        opacity: 1;
-        transform: none;
-    }
+@media (hover: hover) and (pointer: fine) {
+  .daily-mixes-refresh:hover {
+    background: rgba(255, 255, 255, 0.12);
+    box-shadow: var(--glass-edge-hover);
+    color: #f4f4f5;
+  }
+
+  .daily-mix-card:hover {
+    background: var(--surface-elevated);
+    box-shadow: var(--glass-edge-hover);
+  }
+
+  .daily-mix-card:hover .daily-mix-artwork::after {
+    opacity: 1;
+  }
+
+  .daily-mix-card:hover .daily-mix-artwork img:not(.is-yt-crop) {
+    transform: scale(1.04);
+  }
+
+  .daily-mix-card:hover .daily-mix-artwork img.is-yt-crop {
+    transform: scale(1.42);
+  }
 }
 
-@media (max-width: 900px) {
-    .daily-mixes-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+@media (max-width: 1180px) {
+  .daily-mixes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .daily-mix-card {
+    grid-template-columns: 56px minmax(0, 1fr);
+    height: 56px;
+    column-gap: 10px;
+    padding-right: 8px;
+  }
+
+  .daily-mix-artwork {
+    width: 56px;
+    height: 56px;
+  }
+
+  .daily-mix-play {
+    width: 30px;
+    height: 30px;
+  }
+
+  .daily-mix-title {
+    font-size: 13px;
+  }
+
+  .daily-mix-theme {
+    font-size: 11px;
+  }
 }

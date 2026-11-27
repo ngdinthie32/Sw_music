@@ -89,7 +89,7 @@ export const VPOP_HOT_TREND_SHELF: CuratedShelfData = {
   category: 'vpop',
   moodTags: ['energy', 'genz', 'trend', 'vietnam'],
   tracks: [
-    ytTrack('pkl_anh_la_thang_toi', 'sxQCA_k_PcM', 'Anh Là Thằng Tồi', 'Phùng Khánh Linh', 'Giữa Một Vạn Người', 214000),
+    ytTrack('vpop_anh_la_thang_toi', 'sxQCA_k_PcM', 'Anh Là Thằng Tồi', 'Phùng Khánh Linh', 'Giữa Một Vạn Người', 214000),
     ytTrack('vpop_neu_luc_do', 'fyMgBQioTLo', 'Nếu Lúc Đó', 'tlinh ft. 2pillz', 'Ái', 260000),
     ytTrack('vpop_chim_sau', 'Yw9Ra2UiVLw', 'Chìm Sâu', 'RPT MCK ft. Trung Trần', '99%', 165000),
     ytTrack('vpop_co_em', 'DcCISK3sCYg', 'Có Em', 'Madihu ft. Low G', 'Có Em', 220000),

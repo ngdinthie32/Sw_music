@@ -29,17 +29,24 @@ describe('Catalog and Queue Synchronization', () => {
     vi.restoreAllMocks();
   });
 
-  it('validates that all 24 curated albums have 100% complete tracklists with valid 11-char YouTube IDs', () => {
+  it('validates that all 24 curated albums have complete tracklists, exact sums, max plays, and unique IDs', () => {
     expect(CURATED_ALBUMS.length).toBe(24);
     const ytPattern = /^[A-Za-z0-9_-]{11}$/;
 
     for (const album of CURATED_ALBUMS) {
       expect(album.tracks.length).toBe(album.total_tracks);
       expect(album.swmusic_tracks_count).toBe(album.total_tracks);
+      const expectedDuration = album.tracks.reduce((sum, t) => sum + t.duration_ms, 0);
+      expect(album.total_duration_ms).toBe(expectedDuration);
+      const expectedMaxPlays = Math.max(...album.tracks.map((t) => t.play_count));
+      expect(album.max_track_plays).toBe(expectedMaxPlays);
 
+      const seenYtIds = new Set<string>();
       for (const trk of album.tracks) {
         expect(trk.provider_track_id).toBeTruthy();
         expect(trk.provider_track_id).toMatch(ytPattern);
+        expect(seenYtIds.has(trk.provider_track_id!)).toBe(false);
+        seenYtIds.add(trk.provider_track_id!);
         expect(trk.provider).toBe('youtube');
         expect(trk.source_page_url).toBe(`https://www.youtube.com/watch?v=${trk.provider_track_id}`);
       }
@@ -217,6 +224,51 @@ describe('Catalog and Queue Synchronization', () => {
     expect(host.querySelector('.sp-clear-text-btn')).toBeNull();
   });
 
+  it('displays both "Tiếp theo từ: <Tên Album>" and "Tiếp theo tự động" groups when collection and radio tracks coexist', () => {
+    const albumTrack: Track = {
+      id: 'yt-alb-1',
+      youtube_id: 'lGutm8BT84Q',
+      title: 'căn gác mùa hè',
+      artist: 'Phùng Khánh Linh',
+      duration_ms: 215000,
+      source_url: 'https://www.youtube.com/watch?v=lGutm8BT84Q',
+      artwork_url: null,
+      streamable: false,
+    };
+    const radioTrack: Track = {
+      id: 'yt-rad-1',
+      youtube_id: 'eVli-tstM5E',
+      title: 'Espresso',
+      artist: 'Sabrina Carpenter',
+      duration_ms: 175000,
+      source_url: 'https://www.youtube.com/watch?v=eVli-tstM5E',
+      artwork_url: null,
+      streamable: false,
+    };
+
+    act(() => {
+      root.render(
+        createElement(QueuePanel, {
+          current: null,
+          collectionName: 'CITOPIA',
+          upcoming: [
+            { id: 'q-alb', track: albumTrack, context: { context_type: 'queue', context_id: 'CITOPIA' }, manual: false, fromCollection: true },
+            { id: 'q-rad', track: radioTrack, context: { context_type: 'queue', context_id: 'CITOPIA' }, manual: false, fromCollection: false },
+          ],
+          playing: false,
+          onClose: vi.fn(),
+          onPlay: vi.fn(),
+          onRemove: vi.fn(),
+          onPlayRecent: vi.fn(),
+          recentPlayed: [],
+        }),
+      );
+    });
+
+    const labels = [...host.querySelectorAll('.sp-subsection-label')].map((el) => el.textContent?.trim());
+    expect(labels).toEqual(['Tiếp theo từ: CITOPIA', 'Tiếp theo tự động']);
+  });
+
   it('supports drag-and-drop reordering and replaces inline ↑↓× controls with a single ••• context menu trigger', () => {
     const onReorder = vi.fn();
     const onRemove = vi.fn();
@@ -295,8 +347,52 @@ describe('Catalog and Queue Synchronization', () => {
     expect(onReorder).toHaveBeenCalledWith(0, 2);
   });
 
-  it('opens ••• menu with playlist, favorite, play next, remove, artist, and album actions, syncing directly to /playlists', () => {
-    createPersonalPlaylist('Tối Chill');
+  it('triggers onRequireAuth when an unauthenticated user clicks "Thêm vào danh sách phát" in QueuePanel', () => {
+    const onRequireAuth = vi.fn();
+    const ytTrack: Track = {
+      id: 'zepHPnUDROE',
+      youtube_id: 'zepHPnUDROE',
+      title: 'Từng Quen',
+      artist: 'Wren Evans',
+      provider: 'youtube',
+      duration_ms: 176000,
+      source_url: 'https://www.youtube.com/watch?v=zepHPnUDROE',
+      artwork_url: null,
+      streamable: false,
+    };
+
+    act(() => {
+      root.render(
+        createElement(QueuePanel, {
+          current: ytTrack,
+          upcoming: [],
+          playing: true,
+          userId: null,
+          onRequireAuth,
+          onClose: vi.fn(),
+          onPlay: vi.fn(),
+          onRemove: vi.fn(),
+          onPlayRecent: vi.fn(),
+          recentPlayed: [],
+        }),
+      );
+    });
+
+    const moreBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Tùy chọn cho Từng Quen"]')!;
+    act(() => moreBtn.click());
+    const addPlBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
+      b.textContent?.includes('Thêm vào danh sách phát'),
+    )!;
+    expect(addPlBtn).toBeDefined();
+    act(() => addPlBtn.click());
+
+    expect(onRequireAuth).toHaveBeenCalledOnce();
+    expect(host.querySelector('dialog.pl-dialog')).toBeNull();
+  });
+
+  it('opens ••• menu with Flyout Submenu (no modal) for logged-in users, syncing per userId to /playlists', () => {
+    const USER_ID = 'usr_queue_1';
+    createPersonalPlaylist(USER_ID, 'Tối Chill');
     const tungQuen: Track = {
       id: 'zepHPnUDROE',
       youtube_id: 'zepHPnUDROE',
@@ -333,6 +429,7 @@ describe('Catalog and Queue Synchronization', () => {
             { id: 'q-tq', track: tungQuen, context: { context_type: 'queue' }, manual: false },
           ],
           playing: true,
+          userId: USER_ID,
           onClose: vi.fn(),
           onPlay: vi.fn(),
           onRemove,
@@ -343,7 +440,7 @@ describe('Catalog and Queue Synchronization', () => {
           onPlayNext,
           onNavigate,
           onNotify,
-        })
+        }),
       );
     });
 
@@ -359,39 +456,54 @@ describe('Catalog and Queue Synchronization', () => {
     expect(menuText).toContain('Đi tới nghệ sĩ');
     expect(menuText).toContain('Đi tới album');
 
-    // Add to existing playlist -> writes to shared personal playlists & prevents duplicate
+    // Hover/click "Thêm vào danh sách phát" opens Flyout Submenu (NO modal)
     const addPlBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Thêm vào danh sách phát')
+      b.textContent?.includes('Thêm vào danh sách phát'),
     )!;
+    expect(addPlBtn.querySelector('.sp-ctx-chevron')).not.toBeNull();
     act(() => addPlBtn.click());
 
-    const plChoice = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-submenu button')].find((b) =>
-      b.textContent?.includes('Tối Chill')
+    expect(host.querySelector('dialog.pl-dialog')).toBeNull();
+    const submenu = host.querySelector<HTMLDivElement>('.sp-ctx-submenu')!;
+    expect(submenu).not.toBeNull();
+
+    const plChoice = [...submenu.querySelectorAll<HTMLButtonElement>('.sp-sub-item')].find((b) =>
+      b.textContent?.includes('Tối Chill'),
     )!;
     expect(plChoice).toBeDefined();
     act(() => plChoice.click());
 
-    const savedPlaylists = readPersonalPlaylists();
+    const savedPlaylists = readPersonalPlaylists(USER_ID);
     expect(savedPlaylists[0].videos.map((v) => v.id)).toEqual(['zepHPnUDROE']);
+    expect(readPersonalPlaylists('usr_queue_other')).toEqual([]);
     expect(onNotify).toHaveBeenCalledWith('Đã thêm “Từng Quen” vào danh sách “Tối Chill”.');
 
-    // Adding the same song again checks duplicate and does not duplicate entry
+    // Reopening Flyout Submenu shows Check mark and blocks duplicate
     act(() => tqMore.click());
     const addPlBtn2 = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Thêm vào danh sách phát')
+      b.textContent?.includes('Thêm vào danh sách phát'),
     )!;
     act(() => addPlBtn2.click());
-    const plChoice2 = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-submenu button')].find((b) =>
-      b.textContent?.includes('Tối Chill')
+    const submenu2 = host.querySelector<HTMLDivElement>('.sp-ctx-submenu')!;
+    const plChoice2 = [...submenu2.querySelectorAll<HTMLButtonElement>('.sp-sub-item')].find((b) =>
+      b.textContent?.includes('Tối Chill'),
     )!;
+    expect(plChoice2.querySelector('.sp-sub-check')).not.toBeNull();
+    expect(plChoice2.getAttribute('aria-checked')).toBe('true');
     act(() => plChoice2.click());
-    expect(readPersonalPlaylists()[0].videos).toHaveLength(1);
+    expect(readPersonalPlaylists(USER_ID)[0].videos).toHaveLength(1);
     expect(onNotify).toHaveBeenLastCalledWith('Bài hát “Từng Quen” đã có trong danh sách “Tối Chill”.');
 
+    // ArrowLeft closes only Flyout Submenu, keeping parent context menu open
+    act(() => {
+      submenu2.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    });
+    expect(host.querySelector('.sp-ctx-submenu')).toBeNull();
+    expect(host.querySelector('.sp-ctx-menu')).not.toBeNull();
+
     // Toggle favorite
-    act(() => tqMore.click());
     const favBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Thêm vào Yêu thích')
+      b.textContent?.includes('Thêm vào Yêu thích'),
     )!;
     act(() => favBtn.click());
     expect(onToggleFavorite).toHaveBeenCalledWith(tungQuen);
@@ -399,7 +511,7 @@ describe('Catalog and Queue Synchronization', () => {
     // Go to album for Từng Quen -> /album/album_loichoi
     act(() => tqMore.click());
     const albumBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Đi tới album')
+      b.textContent?.includes('Đi tới album'),
     )!;
     act(() => albumBtn.click());
     expect(onNavigate).toHaveBeenCalledWith('/album/album_loichoi');
@@ -414,28 +526,35 @@ describe('Catalog and Queue Synchronization', () => {
     expect(nowMenuText).toContain('Đi tới nghệ sĩ');
     expect(nowMenuText).not.toContain('Xóa khỏi hàng đợi');
     const artistBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Đi tới nghệ sĩ')
+      b.textContent?.includes('Đi tới nghệ sĩ'),
     )!;
     act(() => artistBtn.click());
     expect(onNavigate).toHaveBeenCalledWith('/search?q=%C4%90en');
 
-    // Verify /playlists page immediately sees the added track
+    // Verify /playlists page immediately sees the added track for USER_ID only
     act(() => {
       root.render(
-        createElement(MemoryRouter, null, createElement(YouTubePlaylistsPage))
+        createElement(MemoryRouter, null, createElement(YouTubePlaylistsPage, {
+          user: { id: USER_ID, email: 'q@example.com', displayName: 'Q' },
+        })),
       );
     });
     expect(host.textContent).toContain('Tối Chill');
     expect(host.textContent).toContain('Từng Quen');
   });
 
-  it('supports + Tạo danh sách mới inline, Esc/outside dismiss without closing QueuePanel, and hides favorite for local: tracks', () => {
+  it('supports instant "+ Danh sách phát mới" (no modal) and quick filter in Flyout Submenu, plus Esc menu dismissal', () => {
+    const USER_ID = 'usr_queue_2';
+    for (let i = 1; i <= 5; i++) {
+      createPersonalPlaylist(USER_ID, `List ${i}`);
+    }
     const onClose = vi.fn();
+    const onNotify = vi.fn();
     const onToggleFavorite = vi.fn();
     const ytTrack: Track = {
       id: 'zepHPnUDROE',
       youtube_id: 'zepHPnUDROE',
-      title: 'Từng Quen',
+      title: 'Từng Quen (Official MV)',
       artist: 'Wren Evans',
       provider: 'youtube',
       duration_ms: 176000,
@@ -459,13 +578,15 @@ describe('Catalog and Queue Synchronization', () => {
           current: localTrack,
           upcoming: [{ id: 'q-yt', track: ytTrack, context: { context_type: 'queue' }, manual: false }],
           playing: true,
+          userId: USER_ID,
           onClose,
           onPlay: vi.fn(),
           onRemove: vi.fn(),
           onPlayRecent: vi.fn(),
           recentPlayed: [],
           onToggleFavorite,
-        })
+          onNotify,
+        }),
       );
     });
 
@@ -483,28 +604,76 @@ describe('Catalog and Queue Synchronization', () => {
     expect(host.querySelector('.sp-ctx-menu')).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
 
-    // Open menu for ytTrack and create a brand new playlist inline
+    // Open menu for ytTrack -> ArrowRight opens Flyout Submenu -> filter & instant "+ Danh sách phát mới"
     const ytMore = host.querySelector<HTMLButtonElement>('button[aria-label="Tùy chọn cho Từng Quen"]')!;
     act(() => ytMore.click());
     const addPlBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
-      b.textContent?.includes('Thêm vào danh sách phát')
+      b.textContent?.includes('Thêm vào danh sách phát'),
     )!;
-    act(() => addPlBtn.click());
-    const createBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-submenu button')].find((b) =>
-      b.textContent?.includes('Tạo danh sách mới')
-    )!;
-    act(() => createBtn.click());
-    const input = host.querySelector<HTMLInputElement>('.sp-ctx-create-form input')!;
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'Đêm Khuya');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    act(() => {
-      input.form?.requestSubmit();
+      addPlBtn.focus();
+      addPlBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     });
 
-    const lists = readPersonalPlaylists();
-    expect(lists.some((pl) => pl.name === 'Đêm Khuya' && pl.videos.some((v) => v.id === 'zepHPnUDROE'))).toBe(true);
+    const submenu = host.querySelector<HTMLDivElement>('.sp-ctx-submenu')!;
+    expect(submenu).not.toBeNull();
+    const filterInput = submenu.querySelector<HTMLInputElement>('input[type="search"]')!;
+    expect(filterInput).not.toBeNull();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(filterInput, 'List 4');
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const visibleItems = [...submenu.querySelectorAll<HTMLButtonElement>('.sp-sub-item')];
+    expect(visibleItems.map((el) => el.textContent)).toEqual(['List 4']);
+
+    const createBtn = submenu.querySelector<HTMLButtonElement>('.sp-sub-create')!;
+    expect(createBtn.textContent).toContain('Danh sách phát mới');
+    act(() => createBtn.click());
+
+    expect(host.querySelector('dialog.pl-dialog')).toBeNull();
     expect(host.querySelector('.sp-ctx-menu')).toBeNull();
+    const lists = readPersonalPlaylists(USER_ID);
+    expect(lists.some((pl) => pl.name === 'Từng Quen' && pl.videos.some((v) => v.id === 'zepHPnUDROE'))).toBe(true);
+    expect(onNotify).toHaveBeenCalledWith('Đã thêm vào “Từng Quen”');
+  });
+
+  it('renders QueuePanel as docked aside inside right-panel-shell when embedded=true even on narrow viewports', async () => {
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        createElement(QueuePanel, {
+          embedded: true,
+          current: null,
+          upcoming: [],
+          playing: false,
+          onClose: vi.fn(),
+          onPlay: vi.fn(),
+          onRemove: vi.fn(),
+          onPlayRecent: vi.fn(),
+        }),
+      );
+    });
+
+    expect(host.querySelector('aside.queue-panel.queue-docked')).not.toBeNull();
+    expect(host.querySelector('dialog.queue-sheet')).toBeNull();
+
+    act(() => root.unmount());
+    host.remove();
+    window.matchMedia = origMatchMedia;
   });
 });

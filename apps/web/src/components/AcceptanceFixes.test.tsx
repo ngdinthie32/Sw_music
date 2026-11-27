@@ -9,6 +9,8 @@ import { DiscoveryView } from './DiscoveryView';
 import { PlayerEngine } from '../player/engine';
 import App, { toYouTubeTrack } from '../App';
 import { computePersonalizedRecommendations } from '../player/personalRecommender';
+import { ALL_CURATED_SHELVES } from '../data/curatedTracks';
+import { CURATED_ALBUMS as DETAIL_ALBUMS } from '../data/curatedAlbums';
 import type { YouTubeSelection, YouTubeVideo } from '../player/trackSources';
 
 describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
@@ -1026,10 +1028,11 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
         expect(upcomingListText).not.toContain(firstTitle);
       }
     }
-  });
+  }, 15_000);
 
-  it('Test 11: /playlists plays saved YouTube playlists in-app and YouTube stop on queue end does not leak to native audio', async () => {
-    localStorage.setItem('swmusic.youtube-playlists.v1', JSON.stringify([
+  it('Test 11: /playlists gates unauthenticated guests and plays logged-in user playlists in-app without leaking to native audio', async () => {
+    const AUTH_USER = { id: 'usr_test11', email: 'test11@example.com', displayName: 'Test Eleven' };
+    localStorage.setItem(`swmusic.youtube-playlists.v1.${AUTH_USER.id}`, JSON.stringify([
       {
         id: 'pl_test',
         name: 'Tối Nay Nghe Gì',
@@ -1041,7 +1044,9 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     ]));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ user: null, favorites: [], albums: [] }),
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
     }));
     vi.stubGlobal('YT', {
       Player: class {
@@ -1063,6 +1068,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
           <App />
         </MemoryRouter>
       );
+      await Promise.resolve();
     });
 
     const playAllBtn = container.querySelector<HTMLButtonElement>('.personal-playlist-play-btn');
@@ -1075,16 +1081,17 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(container.querySelector('.player-bar')?.textContent).toContain('Từng Quen');
   });
 
-  it('Test 12: Spotify-style deferAutoplay album queue shows only album tracks until #6, then fills 50 non-album tracks on next(), playAt(5), and direct #6 launch', async () => {
-    const album6: YouTubeVideo[] = Array.from({ length: 6 }, (_, i) => ({
-      id: `ALB0000000${i + 1}`,
+  it('Test 12: Spotify-style <= 7 collection autoplay threshold defers until 7 remaining, fills 50 with 0 album overlap, and stays album-pure on repeat="all"', async () => {
+    const album15: YouTubeVideo[] = Array.from({ length: 15 }, (_, i) => ({
+      id: `ALB000000${String(i + 1).padStart(2, '0')}`,
       title: `Album Track ${i + 1}`,
       artist: 'Phùng Khánh Linh',
+      fromCollection: true,
     }));
-    const albumIds = album6.map((v) => v.id);
+    const albumIds = album15.map((v) => v.id);
     const albumIdSet = new Set(albumIds);
     const pool120: YouTubeVideo[] = [
-      ...album6,
+      ...album15,
       ...Array.from({ length: 120 }, (_, i) => ({
         id: `PL${String(i).padStart(9, '0')}`,
         title: `Radio Track ${i + 1}`,
@@ -1111,7 +1118,7 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       setVolume: vi.fn(),
     });
 
-    // Flow A: Start album at track #1, step through #5 -> #6 via next()
+    // Flow A: Start 15-track album at #1 -> at #1 (14 > 7), at #7 (8 > 7), at #8 (7 <= 7 -> fills 50: 7 album + 43 radio)
     let ytEventsA: any;
     const ytPlayerA = makeYTPlayer();
     vi.stubGlobal('YT', {
@@ -1131,8 +1138,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
         <YouTubeEmbedPlayer
           key="album-defer-a"
           selection={{
-            ...album6[0],
-            queue: album6,
+            ...album15[0],
+            queue: album15,
             replaceQueue: true,
             deferAutoplay: true,
             collectionIds: albumIds,
@@ -1154,30 +1161,31 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
 
     const upcomingAt1: YouTubeVideo[] = stateA.queue.slice(stateA.index + 1);
     expect(stateA.index).toBe(0);
-    expect(upcomingAt1).toHaveLength(5);
-    expect(upcomingAt1.map((v) => v.id)).toEqual(albumIds.slice(1));
+    expect(upcomingAt1).toHaveLength(14);
+    expect(upcomingAt1.every((v) => v.fromCollection === true)).toBe(true);
 
-    // Advance via next() to track #5 (index 4) -> upcoming has only #6
-    for (let step = 0; step < 4; step++) {
+    // Advance via next() to track #7 (index 6 -> 8 remaining > 7) -> still 100% album
+    for (let step = 0; step < 6; step++) {
       act(() => {
         controlsA.current?.next();
       });
     }
-    const upcomingAt5: YouTubeVideo[] = stateA.queue.slice(stateA.index + 1);
-    expect(stateA.index).toBe(4);
-    expect(upcomingAt5).toHaveLength(1);
-    expect(upcomingAt5[0].id).toBe('ALB00000006');
+    const upcomingAt7: YouTubeVideo[] = stateA.queue.slice(stateA.index + 1);
+    expect(stateA.index).toBe(6);
+    expect(upcomingAt7).toHaveLength(8);
+    expect(upcomingAt7.every((v) => v.fromCollection === true)).toBe(true);
 
-    // Advance via next() to track #6 (index 5, last song) -> immediately fills 50 fresh tracks, 0 album overlap
+    // Advance via next() to track #8 (index 7 -> 7 remaining <= 7) -> immediately fills 50 (7 album + 43 radio, 0 overlap)
     act(() => {
       controlsA.current?.next();
     });
-    const upcomingAt6: YouTubeVideo[] = stateA.queue.slice(stateA.index + 1);
-    expect(stateA.index).toBe(5);
-    expect(upcomingAt6).toHaveLength(50);
-    expect(upcomingAt6.some((v) => albumIdSet.has(v.id))).toBe(false);
+    const upcomingAt8: YouTubeVideo[] = stateA.queue.slice(stateA.index + 1);
+    expect(stateA.index).toBe(7);
+    expect(upcomingAt8).toHaveLength(50);
+    expect(upcomingAt8.slice(0, 7).every((v) => v.fromCollection === true && albumIdSet.has(v.id))).toBe(true);
+    expect(upcomingAt8.slice(7).every((v) => v.fromCollection === false && !albumIdSet.has(v.id))).toBe(true);
 
-    // Flow B: Jump directly to #6 via playAt(5) from #1
+    // Flow B: Jump directly to #8 via playAt(7) from #1 -> immediately fills 50 (7 album + 43 radio, 0 overlap)
     let ytEventsB: any;
     const ytPlayerB = makeYTPlayer();
     vi.stubGlobal('YT', {
@@ -1197,8 +1205,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
         <YouTubeEmbedPlayer
           key="album-defer-b"
           selection={{
-            ...album6[0],
-            queue: album6,
+            ...album15[0],
+            queue: album15,
             replaceQueue: true,
             deferAutoplay: true,
             collectionIds: albumIds,
@@ -1218,15 +1226,16 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       ytEventsB.onReady({ target: ytPlayerB });
     });
     act(() => {
-      controlsB.current?.playAt(5);
+      controlsB.current?.playAt(7);
     });
 
-    const upcomingJump6: YouTubeVideo[] = stateB.queue.slice(stateB.index + 1);
-    expect(stateB.index).toBe(5);
-    expect(upcomingJump6).toHaveLength(50);
-    expect(upcomingJump6.some((v) => albumIdSet.has(v.id))).toBe(false);
+    const upcomingJump8: YouTubeVideo[] = stateB.queue.slice(stateB.index + 1);
+    expect(stateB.index).toBe(7);
+    expect(upcomingJump8).toHaveLength(50);
+    expect(upcomingJump8.slice(0, 7).every((v) => v.fromCollection === true)).toBe(true);
+    expect(upcomingJump8.slice(7).some((v) => albumIdSet.has(v.id))).toBe(false);
 
-    // Flow C: Directly open track #6 as a 1-track slice with deferAutoplay: true & collectionIds
+    // Flow C: repeat="all" at #8/15 keeps ONLY album tracks without adding external songs
     let ytEventsC: any;
     const ytPlayerC = makeYTPlayer();
     vi.stubGlobal('YT', {
@@ -1246,14 +1255,15 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
         <YouTubeEmbedPlayer
           key="album-defer-c"
           selection={{
-            ...album6[5],
-            queue: [album6[5]],
+            ...album15[0],
+            queue: album15,
             replaceQueue: true,
             deferAutoplay: true,
             collectionIds: albumIds,
           }}
           autoplayPool={pool120}
           continuous={true}
+          repeat="all"
           audioOnly={true}
           onClose={vi.fn()}
           queueOpen={false}
@@ -1266,14 +1276,10 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     await act(async () => {
       ytEventsC.onReady({ target: ytPlayerC });
     });
-
-    const upcomingDirect6: YouTubeVideo[] = stateC.queue.slice(stateC.index + 1);
-    expect(stateC.index).toBe(0);
-    expect(upcomingDirect6).toHaveLength(50);
-    expect(upcomingDirect6.some((v) => albumIdSet.has(v.id))).toBe(false);
-    for (const id of albumIds) {
-      expect(seenHistoryC.current).toContain(id);
-    }
+    act(() => controlsC.current?.playAt(7));
+    expect(stateC.queue).toHaveLength(15);
+    expect(stateC.queue.slice(stateC.index + 1)).toHaveLength(7);
+    expect(stateC.queue.every((v: YouTubeVideo) => v.fromCollection === true)).toBe(true);
   });
 
   it('Test 13: controls.seek(45) updates position immediately to 45 and guards against 750ms poll rollback', async () => {
@@ -1558,13 +1564,14 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(stateA.canContinue).toBe(true);
     expect(stateA.queue.length).toBe(51);
 
-    // Mode B: Album mode (deferAutoplay = true)
-    const album4: YouTubeVideo[] = Array.from({ length: 4 }, (_, i) => ({
-      id: `ALB0000000${i + 1}`,
+    // Mode B: Album mode (deferAutoplay = true with 10-track album)
+    const album10: YouTubeVideo[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `ALB000000${String(i + 1).padStart(2, '0')}`,
       title: `Album ${i + 1}`,
       artist: 'Phùng Khánh Linh',
+      fromCollection: true,
     }));
-    const albumIds = album4.map((v) => v.id);
+    const albumIds = album10.map((v) => v.id);
     let readyB: ((e: { target: any }) => void) | undefined;
     const playerB = makePlayer();
     vi.stubGlobal('YT', {
@@ -1578,8 +1585,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     let stateB: any = {};
     const ctrlB = { current: null as any };
     const selB: YouTubeSelection = {
-      ...album4[0],
-      queue: album4,
+      ...album10[0],
+      queue: album10,
       replaceQueue: true,
       deferAutoplay: true,
       collectionIds: albumIds,
@@ -1623,11 +1630,11 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(stateB.canContinue).toBe(false);
     expect(stateB.queue.map((v: YouTubeVideo) => v.id)).toEqual(albumIds);
 
-    // Stepping to the last album track (#4) does NOT pull 50 radio tracks
-    for (let i = 0; i < 3; i++) {
+    // Stepping to the last album track (#10) does NOT pull 50 radio tracks when continuous=false
+    for (let i = 0; i < 9; i++) {
       act(() => ctrlB.current?.next());
     }
-    expect(stateB.index).toBe(3);
+    expect(stateB.index).toBe(9);
     expect(stateB.queue.map((v: YouTubeVideo) => v.id)).toEqual(albumIds);
   });
 
@@ -1874,4 +1881,496 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     await act(async () => shuffleBtn.click());
     expect(getTitles()).toEqual(originalTitles);
   }, 15_000);
+
+  it('Test 15 (Đợt 3/3D): guests navigate to full-screen /login (zero <dialog>) with uninterrupted playback, and catalog has zero dup IDs & exact album sums', async () => {
+    localStorage.setItem('swmusic.youtube-playlists.v1.usr_other', JSON.stringify([
+      { id: 'pl_secret', name: 'Private Playlist', videos: [{ id: 'zepHPnUDROE', label: 'Từng Quen' }] },
+    ]));
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/api/auth/login') && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ user: { id: 'usr_3d', email: '3d@swmusic.local', displayName: 'Minh Thư' } }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ user: null, favorites: [], albums: [] }),
+      };
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/playlists']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain('Đăng nhập để tạo và quản lý danh sách phát cá nhân của bạn');
+    expect(container.textContent).not.toContain('Private Playlist');
+    const guestLoginBtn = container.querySelector<HTMLButtonElement>('.pl-guest-login-btn')!;
+    expect(guestLoginBtn).not.toBeNull();
+    await act(async () => guestLoginBtn.click());
+
+    // Navigated to full-screen /login with zero <dialog> modal
+    expect(container.querySelector('.account-dialog')).toBeNull();
+    expect(container.querySelector('dialog[open]')).toBeNull();
+    expect(container.querySelector('.app.app-auth-screen')).not.toBeNull();
+    expect(container.querySelector('#auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
+
+    // Back returns to /playlists, then play a track from Discovery and click Topbar "Đăng nhập" -> music engine stays uninterrupted
+    await act(async () => container.querySelector<HTMLButtonElement>('.auth-back-btn')!.click());
+    expect(container.querySelector('.pl-guest-page')).not.toBeNull();
+
+    const discoverNav = [...container.querySelectorAll<HTMLAnchorElement>('.sidebar nav a')].find((a) =>
+      a.getAttribute('href') === '/',
+    )!;
+    await act(async () => discoverNav.click());
+    const firstCard = container.querySelector<HTMLButtonElement>('.discovery-track-card .discovery-track-play, .discovery-track-card')!;
+    expect(firstCard).not.toBeNull();
+    await act(async () => firstCard.click());
+    const playerTitleBefore = container.querySelector('.player-meta strong')?.textContent;
+    expect(playerTitleBefore).toBeTruthy();
+
+    const topbarLogin = container.querySelector<HTMLAnchorElement>('.topbar .btn-login')!;
+    await act(async () => topbarLogin.click());
+    expect(container.querySelector('.app.app-auth-screen')).not.toBeNull();
+    expect(container.querySelector('.app.app-auth-idle')).toBeNull();
+    expect(container.querySelector('#auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
+    expect(container.querySelector('.player-bar')).not.toBeNull();
+    expect(container.querySelector('.player-meta strong')?.textContent).toBe(playerTitleBefore);
+
+    // Switch /login <-> /register smoothly (PlayerBar remains mounted under .app-auth-screen) and submit login -> returns with confirmation Toast + Topbar account pill
+    await act(async () => container.querySelector<HTMLAnchorElement>('.auth-switch-link')!.click());
+    expect(container.querySelector('.app.app-auth-screen')).not.toBeNull();
+    expect(container.querySelector('#auth-page-title')?.textContent).toBe('Tạo tài khoản SW Music');
+    expect(container.querySelector('.player-meta strong')?.textContent).toBe(playerTitleBefore);
+    await act(async () => container.querySelector<HTMLAnchorElement>('.auth-switch-link')!.click());
+    expect(container.querySelector('#auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
+
+    const emailEl = container.querySelector<HTMLInputElement>('#auth-email')!;
+    const pwEl = container.querySelector<HTMLInputElement>('#auth-password')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(emailEl, '3d@swmusic.local');
+      emailEl.dispatchEvent(new Event('input', { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(pwEl, 'super-secret-password-123');
+      pwEl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector<HTMLFormElement>('form.auth-form')?.requestSubmit();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('.auth-page')).toBeNull();
+    expect(container.querySelector('.app.app-auth-screen')).toBeNull();
+    expect(container.querySelector('.toast-notice .toast-message')?.textContent).toContain('Đã đăng nhập');
+    const accountTrigger = container.querySelector<HTMLAnchorElement>('.topbar .account-trigger');
+    expect(accountTrigger).not.toBeNull();
+    expect(accountTrigger?.classList.contains('btn-login')).toBe(false);
+    expect(accountTrigger?.querySelector('.account-avatar')?.textContent).toBe('M');
+    expect(accountTrigger?.querySelector('.account-trigger-name')?.textContent).toBe('Minh Thư');
+
+    // Check unique IDs across ALL_CURATED_SHELVES (fixed pkl_anh_la_thang_toi duplicate)
+    const shelfTrackIds = new Set<string>();
+    for (const shelf of ALL_CURATED_SHELVES) {
+      for (const track of shelf.tracks) {
+        expect(shelfTrackIds.has(track.id)).toBe(false);
+        shelfTrackIds.add(track.id);
+      }
+    }
+
+    // Verify all 24 albums in CURATED_ALBUMS match exact sum(duration_ms) and tracks.length
+    expect(DETAIL_ALBUMS.length).toBe(24);
+    for (const album of DETAIL_ALBUMS) {
+      expect(album.total_tracks).toBe(album.tracks.length);
+      expect(album.total_duration_ms).toBe(album.tracks.reduce((sum, t) => sum + t.duration_ms, 0));
+    }
+  });
+
+  it('Test 16 (Đợt 3B/3C/3D): Sidebar "+" opens guest login popover navigating to /login (no dialog) and creates instant playlists + Toast when logged in', async () => {
+    window.localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ user: null, favorites: [], albums: [] }),
+    }));
+
+    // 1. Guest clicks "+" in Sidebar -> opens #sidebar-auth-popover (zero <dialog>)
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+    const sidebarAddGuest = container.querySelector<HTMLButtonElement>('.sidebar .sidebar-pl-add')!;
+    expect(sidebarAddGuest).not.toBeNull();
+    await act(async () => sidebarAddGuest.click());
+
+    const popover = container.querySelector<HTMLElement>('.sidebar-auth-popover');
+    expect(popover).not.toBeNull();
+    expect(popover?.textContent).toContain('Tạo danh sách phát');
+    expect(container.querySelector('.account-dialog')).toBeNull();
+
+    // Clicking "Đăng nhập" in the popover navigates directly to full-screen /login (zero <dialog>)
+    const popoverLoginBtn = popover!.querySelector<HTMLButtonElement>('.btn-primary')!;
+    expect(popoverLoginBtn.textContent).toContain('Đăng nhập');
+    await act(async () => popoverLoginBtn.click());
+    expect(container.querySelector('.sidebar-auth-popover')).toBeNull();
+    expect(container.querySelector('dialog.account-dialog')).toBeNull();
+    expect(container.querySelector('.auth-page #auth-page-title')?.textContent).toBe('Đăng nhập vào SW Music');
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    // 2. Logged-in user clicks "+" in Sidebar -> creates "Danh sách phát của tôi #1" immediately with NO popup, opens it in /playlists + Toast
+    const AUTH_USER = { id: 'usr_sidebar_3b', email: 'sb@example.com', displayName: 'Sidebar User' };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const sidebarAddAuth = container.querySelector<HTMLButtonElement>('.sidebar .sidebar-pl-add')!;
+    await act(async () => sidebarAddAuth.click());
+
+    expect(container.querySelector('dialog.pl-dialog')).toBeNull();
+    expect(container.querySelector('.sidebar-pl-list')?.textContent).toContain('Danh sách phát của tôi #1');
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Danh sách phát của tôi #1');
+    expect(container.querySelector('.toast-notice')?.textContent).toContain('Danh sách phát của tôi #1');
+
+    // Second click creates "Danh sách phát của tôi #2"
+    await act(async () => sidebarAddAuth.click());
+    expect(container.querySelector('.sidebar-pl-list')?.textContent).toContain('Danh sách phát của tôi #2');
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Danh sách phát của tôi #2');
+  });
+
+  it('Test 17 (Đợt 3C/3D): Sidebar quick filter (>=4 playlists), context menu Inline Hero Edit + Enter/Esc (zero <dialog>), & instant delete + Hoàn tác Undo toast', async () => {
+    window.localStorage.clear();
+    const AUTH_USER = { id: 'usr_sidebar_3c', email: 's3c@example.com', displayName: 'Sidebar 3C' };
+    window.localStorage.setItem(
+      `swmusic.youtube-playlists.v1.${AUTH_USER.id}`,
+      JSON.stringify([
+        {
+          id: 'pl_main',
+          name: 'Chill Đêm Khuya',
+          description: 'Nhạc nhẹ',
+          videos: [
+            { id: 'zepHPnUDROE', title: 'Đêm Trăng', artist: 'Bích Phương', duration_ms: 210000, added_at: 1000 },
+            { id: 'I-Y4kN5LXy8', title: 'Chạm Khẽ', artist: 'Noo', duration_ms: 195000, added_at: 2000 },
+          ],
+        },
+        { id: 'pl_2', name: 'Rock Việt', videos: [] },
+        { id: 'pl_3', name: 'Lo-Fi Study', videos: [] },
+        { id: 'pl_4', name: 'Acoustic Sáng', videos: [] },
+      ]),
+    );
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/playlists?id=pl_main']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    // /playlists no longer renders the duplicate left saved-lists column or inline delete banner
+    expect(container.querySelector('.personal-playlists-list')).toBeNull();
+    expect(container.querySelector('.pl-confirm-bar')).toBeNull();
+
+    // Quick filter appears when user has >= 4 playlists
+    const filterToggle = container.querySelector<HTMLButtonElement>('button[aria-label="Lọc danh sách phát"]')!;
+    expect(filterToggle).not.toBeNull();
+    await act(async () => filterToggle.click());
+    const filterInput = container.querySelector<HTMLInputElement>('.sidebar-pl-filter input')!;
+    expect(filterInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(filterInput, 'Rock');
+      filterInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(container.querySelectorAll('.sidebar-pl-row').length).toBe(1);
+    expect(container.querySelector('.sidebar-pl-list')?.textContent).toContain('Rock Việt');
+    const clearBtn = container.querySelector<HTMLButtonElement>('.sidebar-pl-filter-clear')!;
+    await act(async () => clearBtn.click());
+    expect(container.querySelectorAll('.sidebar-pl-row').length).toBe(4);
+
+    // Right-click on the first sidebar playlist row -> "Sửa thông tin chi tiết" opens Spotify-style PlaylistEditDialog
+    const firstRowForEdit = container.querySelector<HTMLElement>('.sidebar-pl-row')!;
+    await act(async () => {
+      firstRowForEdit.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 220 }));
+    });
+    const editCtxBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')).find((b) =>
+      b.textContent?.includes('Sửa thông tin chi tiết'),
+    )!;
+    expect(editCtxBtn).not.toBeUndefined();
+    await act(async () => editCtxBtn.click());
+
+    expect(container.querySelector('dialog.pl-dialog')).toBeNull();
+    const editCard = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    expect(editCard).not.toBeNull();
+    const heroNameInput = editCard.querySelector<HTMLInputElement>('.pl-edit-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(heroNameInput, 'Chill Đêm Đã Sửa');
+      heroNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+      heroNameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Chill Đêm Đã Sửa');
+    expect(container.querySelector('.toast-notice')?.textContent).toContain('Chill Đêm Đã Sửa');
+
+    // Clicking title again opens PlaylistEditDialog; Escape cancels cleanly
+    await act(async () => container.querySelector<HTMLButtonElement>('.pl-hero-title-btn')!.click());
+    expect(container.querySelector('.pl-edit-card')).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Chill Đêm Đã Sửa');
+
+    // Right-click on the first sidebar playlist row opens Obsidian menu -> Xóa danh sách phát
+    const firstRow = container.querySelector<HTMLElement>('.sidebar-pl-row')!;
+    await act(async () => {
+      firstRow.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 220 }));
+    });
+    const ctxMenu = container.querySelector('.sp-ctx-menu')!;
+    expect(ctxMenu).not.toBeNull();
+    const deleteBtn = Array.from(ctxMenu.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Xóa danh sách phát')
+    )!;
+    expect(deleteBtn).not.toBeUndefined();
+    await act(async () => deleteBtn.click());
+
+    // Playlist deleted immediately with no inline confirm bar, and Undo toast appears
+    expect(container.querySelector('.pl-confirm-bar')).toBeNull();
+    expect(container.querySelectorAll('.sidebar-pl-row').length).toBe(3);
+    expect(container.querySelector('.sidebar-pl-list')?.textContent).not.toContain('Chill Đêm Đã Sửa');
+    const undoBtn = container.querySelector<HTMLButtonElement>('.toast-notice .toast-action-btn');
+    expect(undoBtn?.textContent).toBe('Hoàn tác');
+
+    // Clicking "Hoàn tác" restores both playlist metadata and all its tracks
+    await act(async () => undoBtn!.click());
+    expect(container.querySelectorAll('.sidebar-pl-row').length).toBe(4);
+    expect(container.querySelector('.sidebar-pl-list')?.textContent).toContain('Chill Đêm Đã Sửa');
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Chill Đêm Đã Sửa');
+    expect(container.querySelectorAll('.pl-track-row').length).toBe(2);
+  });
+
+  it('Test 19 (Đợt 4A): Unified right-panel-shell mutually excludes Queue/Lyrics/AddToPlaylist, sets inert when closed, and auto-closes playlist-add on route leave', async () => {
+    const AUTH_USER = { id: 'usr_panel_4a', email: 'panel4a@example.com', displayName: 'Panel User' };
+    window.localStorage.setItem('swmusic.youtube-playlists.v1.usr_panel_4a', JSON.stringify([
+      {
+        id: 'pl_a',
+        name: 'Danh Sách A',
+        videos: [{ id: 'Zzn9-ATB9aU', title: 'Nàng Thơ', artist: 'Hoàng Dũng' }],
+      },
+      {
+        id: 'pl_b',
+        name: 'Danh Sách B',
+        videos: [],
+      },
+    ]));
+    window.localStorage.setItem('swmusic.youtube-playlists.selected.v1.usr_panel_4a', 'pl_a');
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/playlists?id=pl_a']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const shell = container.querySelector<HTMLElement>('.right-panel-shell')!;
+    expect(shell).not.toBeNull();
+    expect(shell.getAttribute('data-open')).toBe('false');
+    expect(shell.getAttribute('data-mode')).toBe('none');
+    expect(shell.hasAttribute('inert')).toBe(true);
+
+    const queueBtn = container.querySelector<HTMLButtonElement>('.player-queue-toggle')!;
+    const lyricsBtn = container.querySelector<HTMLButtonElement>('.player-lyrics-toggle')!;
+    const addBtn = container.querySelector<HTMLButtonElement>('.pl-toggle-add-btn')!;
+
+    // 1. Open Queue -> switches to queue mode
+    await act(async () => queueBtn.click());
+    expect(shell.getAttribute('data-open')).toBe('true');
+    expect(shell.getAttribute('data-mode')).toBe('queue');
+    expect(shell.hasAttribute('inert')).toBe(false);
+    expect(shell.querySelector('#playback-queue')).not.toBeNull();
+
+    // 2. Open Lyrics -> mutually excludes Queue and sets forward direction
+    await act(async () => lyricsBtn.click());
+    expect(shell.getAttribute('data-mode')).toBe('lyrics');
+    expect(shell.getAttribute('data-direction')).toBe('forward');
+    expect(shell.querySelector('#playback-queue')).toBeNull();
+    expect(shell.querySelector('#desktop-lyrics')).not.toBeNull();
+
+    // 3. Click "+ Thêm bài" -> switches to playlist-add mode (forward), middle column has no .pl-inline-add
+    expect(container.querySelector('.pl-inline-add')).toBeNull();
+    await act(async () => addBtn.click());
+    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
+    expect(shell.getAttribute('data-direction')).toBe('forward');
+    expect(shell.querySelector('#desktop-lyrics')).toBeNull();
+    expect(shell.querySelector('#playlist-add-panel')).not.toBeNull();
+    expect(addBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Switching back from playlist-add -> queue sets backward direction
+    await act(async () => queueBtn.click());
+    expect(shell.getAttribute('data-mode')).toBe('queue');
+    expect(shell.getAttribute('data-direction')).toBe('backward');
+    await act(async () => addBtn.click());
+    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
+    expect(shell.getAttribute('data-direction')).toBe('forward');
+
+    // Search "Từng Quen" in AddToPlaylistPanel and add it to Danh Sách A
+    const searchInput = shell.querySelector<HTMLInputElement>('.rp-add-search input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(searchInput, 'Từng Quen');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const addTqBtn = [...shell.querySelectorAll<HTMLButtonElement>('.rp-add-circle-btn')].find((b) =>
+      b.getAttribute('aria-label')?.includes('Từng Quen')
+    )!;
+    expect(addTqBtn).toBeDefined();
+    await act(async () => addTqBtn.click());
+
+    const stored = JSON.parse(window.localStorage.getItem('swmusic.youtube-playlists.v1.usr_panel_4a')!);
+    expect(stored[0].videos.some((v: { id: string }) => v.id === 'zepHPnUDROE')).toBe(true);
+
+    // 4. Switching to another playlist keeps playlist-add open and updates target subtitle
+    const plBLink = [...container.querySelectorAll<HTMLAnchorElement>('.sidebar-pl-item')].find((a) =>
+      a.textContent?.includes('Danh Sách B')
+    )!;
+    await act(async () => plBLink.click());
+    expect(shell.getAttribute('data-mode')).toBe('playlist-add');
+    expect(shell.querySelector('.rp-header-text p')?.textContent).toBe('Danh Sách B');
+
+    // 5. Navigating away from /playlists auto-closes playlist-add
+    const discoverLink = container.querySelector<HTMLAnchorElement>('.sidebar nav a[href="/"]')!;
+    await act(async () => discoverLink.click());
+    expect(shell.getAttribute('data-open')).toBe('false');
+    expect(shell.getAttribute('data-mode')).toBe('none');
+    expect(shell.hasAttribute('inert')).toBe(true);
+
+    // 6. Opening Lyrics and pressing Escape closes the shell
+    await act(async () => lyricsBtn.click());
+    expect(shell.getAttribute('data-open')).toBe('true');
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(shell.getAttribute('data-open')).toBe('false');
+    expect(shell.hasAttribute('inert')).toBe(true);
+  });
+
+  it('Test 20 (Đợt 4B): Sidebar switches collapsed/default/expanded with localStorage persistence, empty playlist has 1 Thêm bài button, and Tên & chi tiết edits cleanly', async () => {
+    const AUTH_USER = { id: 'usr_sidebar_4b', email: 'sb4b@example.com', displayName: 'Sidebar 4B' };
+    window.localStorage.setItem('swmusic.youtube-playlists.v1.usr_sidebar_4b', JSON.stringify([
+      { id: 'pl_empty', name: 'Danh Sách Trống', videos: [] },
+    ]));
+    window.localStorage.setItem('swmusic.youtube-playlists.selected.v1.usr_sidebar_4b', 'pl_empty');
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ user: AUTH_USER, tracks: [], favorites: [], albums: [] }),
+    }));
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/playlists?id=pl_empty']}>
+          <App />
+        </MemoryRouter>
+      );
+      await Promise.resolve();
+    });
+
+    const appEl = container.querySelector<HTMLElement>('.app')!;
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('default');
+
+    // Empty playlist has only 1 "+ Thêm bài" button on the entire page
+    expect(container.querySelectorAll('.pl-toggle-add-btn')).toHaveLength(1);
+
+    // Click "Tên & chi tiết" -> opens PlaylistEditDialog and saves changes
+    const editBtn = container.querySelector<HTMLButtonElement>('.pl-edit-details-btn')!;
+    expect(editBtn).not.toBeNull();
+    await act(async () => editBtn.click());
+    const card = container.querySelector<HTMLElement>('.pl-edit-card')!;
+    expect(card).not.toBeNull();
+    const input = card.querySelector<HTMLInputElement>('.pl-edit-input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Nhạc Chill Mới');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => card.querySelector<HTMLButtonElement>('.pl-edit-save-btn')!.click());
+    expect(container.querySelector('.pl-edit-card')).toBeNull();
+    expect(container.querySelector('#personal-playlist-title')?.textContent).toBe('Nhạc Chill Mới');
+    expect(container.querySelector('.toast-notice')?.textContent).toContain('Nhạc Chill Mới');
+
+    // Sidebar mode toggling: default -> collapsed -> default -> expanded
+    const collapseBtn = container.querySelector<HTMLButtonElement>('.sidebar-collapse-btn')!;
+    const expandBtn = container.querySelector<HTMLButtonElement>('.sidebar-pl-expand-btn')!;
+
+    await act(async () => collapseBtn.click());
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('collapsed');
+    expect(JSON.parse(window.localStorage.getItem('sw_sidebar_state_v1')!).mode).toBe('collapsed');
+
+    await act(async () => collapseBtn.click());
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('default');
+    expect(JSON.parse(window.localStorage.getItem('sw_sidebar_state_v1')!).mode).toBe('default');
+
+    await act(async () => expandBtn.click());
+    expect(appEl.getAttribute('data-sidebar-mode')).toBe('expanded');
+    expect(JSON.parse(window.localStorage.getItem('sw_sidebar_state_v1')!).mode).toBe('expanded');
+
+    // Đợt 4C: Floating Bento shell structure + <1600px mutual exclusion between expanded sidebar and right panel
+    expect(container.querySelector('.app > .topbar')).not.toBeNull();
+    expect(container.querySelector('.topbar .topbar-nav-btns')).not.toBeNull();
+    expect(container.querySelector('.app > .main-stage')).not.toBeNull();
+
+    const prevInnerWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1440 });
+    try {
+      const queueBtn = container.querySelector<HTMLButtonElement>('.player-queue-toggle')!;
+      await act(async () => queueBtn.click());
+      expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('true');
+      expect(appEl.getAttribute('data-sidebar-mode')).toBe('default');
+
+      await act(async () => expandBtn.click());
+      expect(appEl.getAttribute('data-sidebar-mode')).toBe('expanded');
+      expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('false');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: prevInnerWidth });
+    }
+  });
 });

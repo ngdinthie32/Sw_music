@@ -110,7 +110,11 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
       <header className="album-hero">
         <div className="album-cover">
           {album.cover_url ? (
-            <img src={album.cover_url} alt={album.release_title} className="album-cover-img" />
+            <img
+              src={album.cover_url}
+              alt={album.release_title}
+              className={`album-cover-img${album.cover_url.includes('i.ytimg.com') ? ' is-yt-crop' : ''}`}
+            />
           ) : (
             <Disc3 size={60} aria-hidden="true" />
           )}
@@ -130,7 +134,12 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
       </header>
       <div className="album-body">
         <section className="album-tracks" aria-labelledby="album-track-heading">
-          <h2 id="album-track-heading">Danh sách bài hát</h2>
+          <h2 id="album-track-heading" className="visually-hidden">Danh sách bài hát</h2>
+          <div className="album-tracks-header" aria-hidden="true">
+            <span className="album-header-num">#</span>
+            <span>Tiêu đề</span>
+            <span className="album-header-duration">Thời lượng</span>
+          </div>
           <ol>
             {releaseTracks.map((track, index) => {
               const ready = playableByReleaseId.get(track.release_track_id);
@@ -144,7 +153,19 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               const seconds = Math.floor(track.duration_ms / 1000);
               return (
                 <li key={track.release_track_id} data-playing={isPlaying}>
-                  <span className="album-track-position">{track.disc_number > 1 ? track.disc_number + '.' : ''}{track.track_number}</span>
+                  <span className="album-track-position">
+                    <span className="album-track-num" aria-hidden="true">{track.disc_number > 1 ? track.disc_number + '.' : ''}{track.track_number}</span>
+                    {ready && (
+                      <button
+                        type="button"
+                        className="track-index-play"
+                        aria-label={`Phát ${track.title}`}
+                        onClick={() => handlePlayTrack(ready, index + 1, false)}
+                      >
+                        <Play size={14} fill="currentColor" aria-hidden="true" />
+                      </button>
+                    )}
+                  </span>
                   <div className="album-track-info">
                     <button type="button" disabled={!ready} onClick={() => ready && handlePlayTrack(ready, index + 1, false)}
                       data-track-id={ready?.id} data-context-type="album_detail" data-context-id={album.release_id} data-rank={index + 1}>
@@ -154,9 +175,10 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                   </div>
                   <span className="album-track-duration">
                     {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}
-                    {ready && onAddToQueue && <button type="button" className="track-action-btn"
+                    {ready && onAddToQueue ? <button type="button" className="track-action-btn"
                       onClick={() => onAddToQueue(ready, {context_type: 'album_detail', context_id: album.release_id, rank: index + 1})}
-                      aria-label={`Thêm ${track.title} vào hàng đợi`} title="Thêm vào hàng đợi"><ListPlus size={17} aria-hidden="true" /></button>}
+                      aria-label={`Thêm ${track.title} vào hàng đợi`} title="Thêm vào hàng đợi"><ListPlus size={17} aria-hidden="true" /></button>
+                      : <span className="album-track-action-spacer" aria-hidden="true" />}
                   </span>
                 </li>
               );

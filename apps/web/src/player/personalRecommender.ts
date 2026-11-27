@@ -2,7 +2,7 @@
 import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
 import type { AccountUser } from '../account/client';
 import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS, type CuratedShelfData } from '../data/curatedTracks';
-import { CURATED_ALBUMS } from '../data/curatedAlbums';
+import { albumTracksToAllPlayable, CURATED_ALBUMS } from '../data/curatedAlbums';
 import { resolveOfficialYouTubeId } from './trackSources';
 
 export type InteractionType = 'completed' | 'partial' | 'early_skip';
@@ -512,22 +512,37 @@ export function computePersonalizedRecommendations({
     ];
     const genreBalanced: Track[] = [];
     const usedIds = new Set<string>();
+    const tracksByCategory = new Map<string, Track[]>();
+    for (const cat of categories) {
+      const merged = catalog
+        .filter((s) => s.category === cat)
+        .flatMap((s) => s.tracks);
+      const uniqueCat = new Map<string, Track>();
+      for (const track of merged) {
+        const key = track.youtube_id || track.id;
+        if (!uniqueCat.has(key) && !isDirtyOrJunkTrack(track)) {
+          uniqueCat.set(key, track);
+        }
+      }
+      tracksByCategory.set(cat, [...uniqueCat.values()]);
+    }
 
-    for (let round = 0; round < 2; round++) {
+    for (let round = 0; round < 3 && genreBalanced.length < 10; round++) {
       for (const cat of categories) {
-        const shelf = catalog.find((s) => s.category === cat) || catalog[0];
-        if (shelf) {
-          const avail = shelf.tracks.filter((t) => !usedIds.has(t.id) && !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id)));
-          const offset = (seed + round) % Math.max(1, avail.length);
+        const catTracks = tracksByCategory.get(cat) ?? [];
+        const avail = catTracks.filter((t) => !usedIds.has(t.id) && !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id)));
+        if (avail.length > 0) {
+          const offset = (seed + round) % avail.length;
           const picked = avail[offset] || avail[0];
           if (picked && !usedIds.has(picked.id)) {
             usedIds.add(picked.id);
             genreBalanced.push(picked);
+            if (genreBalanced.length >= 10) break;
           }
         }
       }
     }
-    recommendedTracks = genreBalanced.length >= 6 ? genreBalanced.slice(0, 10) : candidateTracks.slice(0, 10);
+    recommendedTracks = genreBalanced.length >= 6 ? genreBalanced.slice(0, 10) : mmrSelected;
   }
 
   const cleanedTopArtists = topArtists.filter((a) => !isDirtyOrJunkTrack({ artist: a }));
@@ -591,4 +606,97 @@ export function computePersonalizedRecommendations({
     artistSpotlightShelf,
     recentShelf
   };
+}
+
+function trackCanonicalKey(track: { id: string; provider?: string; youtube_id?: string | null }): string {
+  const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
+  if (rawYt && (track.provider === 'youtube' || Boolean(track.youtube_id) || track.id.startsWith('yt-'))) {
+    return `yt:${resolveOfficialYouTubeId(rawYt)}`;
+  }
+  if (!track.provider || track.provider === 'youtube') {
+    const resolved = resolveOfficialYouTubeId(track.id);
+    if (/^[a-zA-Z0-9_-]{11}$/.test(resolved)) return `yt:${resolved}`;
+  }
+  return `id:${track.id}`;
+}
+
+const CLEAN_PLAYLIST_RECOMMENDATION_POOL: readonly { track: Track; category?: string }[] = (() => {
+  const seen = new Set<string>();
+  const items: Array<{ track: Track; category?: string }> = [];
+  const push = (track: Track, category?: string) => {
+    if (isDirtyOrJunkTrack(track)) return;
+    const key = trackCanonicalKey(track);
+    if (seen.has(key)) return;
+    seen.add(key);
+    items.push({ track, category });
+  };
+  for (const shelf of ALL_CURATED_SHELVES) {
+    for (const track of shelf.tracks) push(track, shelf.category);
+  }
+  for (const album of CURATED_ALBUMS) {
+    for (const track of albumTracksToAllPlayable(album.tracks ?? [], album.cover_url)) {
+      push(track);
+    }
+  }
+  return items;
+})();
+
+export function getPlaylistTrackRecommendations(
+  playlistVideos: ReadonlyArray<{ id: string; artist?: string; provider?: string; youtube_id?: string }>,
+  favorites: readonly Track[] = [],
+  seed = 0,
+  limit = 6,
+): Track[] {
+  const inPlaylist = new Set(playlistVideos.map((v) => trackCanonicalKey(v)));
+  const artistCounts = new Map<string, number>();
+  const categoryCounts = new Map<string, number>();
+
+  const seedItems = playlistVideos.length > 0 ? playlistVideos : favorites;
+  for (const item of seedItems) {
+    if (!item.artist) continue;
+    const norm = normalizeArtist(item.artist);
+    if (norm && !isDirtyOrJunkTrack({ artist: item.artist })) {
+      artistCounts.set(norm, (artistCounts.get(norm) ?? 0) + 1);
+    }
+  }
+
+  for (const { track, category } of CLEAN_PLAYLIST_RECOMMENDATION_POOL) {
+    if (!category) continue;
+    const key = trackCanonicalKey(track);
+    if (inPlaylist.has(key) || artistCounts.has(normalizeArtist(track.artist))) {
+      categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1);
+    }
+  }
+
+  const eligible = CLEAN_PLAYLIST_RECOMMENDATION_POOL.filter(({ track }) => !inPlaylist.has(trackCanonicalKey(track)));
+  const scored = eligible.map(({ track, category }) => {
+    const normArt = normalizeArtist(track.artist);
+    let score = (artistCounts.get(normArt) ?? 0) * 5;
+    for (const [seedArt, weight] of artistCounts) {
+      if (LOWERCASE_CLUSTERS.get(seedArt)?.includes(normArt)) {
+        score += weight * 3;
+      }
+    }
+    if (category && categoryCounts.has(category)) {
+      score += (categoryCounts.get(category) ?? 0) * 1.5;
+    }
+    if (seed > 0) {
+      let hash = 0;
+      const keyStr = `${track.id}:${seed}`;
+      for (let i = 0; i < keyStr.length; i++) {
+        hash = (hash * 31 + keyStr.charCodeAt(i)) % 97;
+      }
+      score += hash / 18;
+    }
+    return { track, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const windowSize = Math.min(scored.length, Math.max(limit * 3, limit));
+  const pool = scored.slice(0, windowSize).map((item) => item.track);
+  if (seed > 0 && pool.length > limit) {
+    const shift = (seed * 3) % pool.length;
+    return [...pool.slice(shift), ...pool.slice(0, shift)].slice(0, limit);
+  }
+  return pool.slice(0, limit);
 }

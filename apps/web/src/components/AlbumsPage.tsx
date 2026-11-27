@@ -211,24 +211,38 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
         className={`album-card${canPlay ? ' album-card-with-play' : ''}`}
         data-album-id={albumId}
       >
-        <Link to={`/album/${albumId}`} className="album-card-link">
-          <div className="album-card-artwork">
-            <div className="album-artwork-fallback" aria-hidden="true">
-              <Disc3 size={48} />
+        <div className="album-card-media">
+          <Link to={`/album/${albumId}`} className="album-card-art-link" aria-label={album.release_title}>
+            <div className="album-card-artwork">
+              <div className="album-artwork-fallback" aria-hidden="true">
+                <Disc3 size={48} />
+              </div>
+              {album.cover_url && (
+                <img
+                  src={album.cover_url}
+                  alt={album.release_title}
+                  loading="lazy"
+                  className={`album-cover-img${album.cover_url.includes('i.ytimg.com') ? ' is-yt-crop' : ''}`}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
             </div>
-            {album.cover_url && (
-              <img
-                src={album.cover_url}
-                alt={album.release_title}
-                loading="lazy"
-                className="album-cover-img"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-              />
-            )}
-          </div>
-
+          </Link>
+          {canPlay && (
+            <button
+              type="button"
+              className="album-quick-play"
+              disabled={isPlaying}
+              aria-label={`Phát album ${album.release_title}`}
+              onClick={(event) => void handlePlayCard(album, event)}
+            >
+              <Play size={18} fill="currentColor" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <Link to={`/album/${albumId}`} className="album-card-link">
           <div className="album-card-info">
             <strong className="album-card-title" title={album.release_title}>
               {album.release_title}
@@ -247,17 +261,6 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
             )}
           </div>
         </Link>
-        {canPlay && (
-          <button
-            type="button"
-            className="album-quick-play"
-            disabled={isPlaying}
-            aria-label={`Phát album ${album.release_title}`}
-            onClick={(event) => void handlePlayCard(album, event)}
-          >
-            <Play size={16} fill="currentColor" aria-hidden="true" /> Phát album
-          </button>
-        )}
       </article>
     );
   };

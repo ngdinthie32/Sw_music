@@ -31,6 +31,7 @@ it('routes play actions to native audio and links to the personal library', () =
       <DiscoveryView tracks={[licensedTrack]} onPlayAudio={onPlayAudio} onPlayRadio={onPlayRadio} />
     </MemoryRouter>));
 
+    expect(host.querySelector('.discovery-greeting-subtitle')?.textContent).toBe('Tuyển chọn theo nhịp nghe hôm nay');
     expect(host.querySelector('a[href="/library"]')?.textContent).toContain('Nhập tệp nhạc');
     expect(host.querySelector('iframe, a[href*="youtube.com"]')).toBeNull();
 
@@ -122,6 +123,112 @@ it('renders personalized recommendations when user is logged in', () => {
     // Personalized shelf "Dành riêng cho Huy" is displayed
     expect(host.textContent).toContain('Dành riêng cho Huy');
     expect(host.querySelector('.discovery-personalized-badge')?.textContent).toContain('Cá nhân hóa');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized reroll, hides reroll on recently played, and persists Daily Mix', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.localStorage.clear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const testUser = { id: 'usr_reroll', email: 'reroll@example.com', displayName: 'Khánh' };
+  const onPlayYouTube = vi.fn();
+  const recentA: Track = SPOTIFY_VPOP_HITS.tracks[0];
+  const recentB: Track = {
+    id: 'kpop_recent',
+    youtube_id: 'Y8JFxS1HlDo',
+    title: 'LOVE DIVE',
+    artist: 'IVE',
+    duration_ms: 177000,
+    provider: 'youtube',
+    source_url: 'https://www.youtube.com/watch?v=Y8JFxS1HlDo',
+    streamable: false,
+    artwork_url: null,
+  };
+
+  try {
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={testUser}
+        favorites={[recentA]}
+        recentPlayed={[recentA]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+
+    // Switch to 'Quốc tế' pill or inspect doja_cat_hits if present on 'all'
+    const getTitlesAndArtists = (carouselId: string) => {
+      const el = host.querySelector(carouselId);
+      const titles = [...(el?.querySelectorAll('.discovery-track-info strong') ?? [])].map((n) => n.textContent?.trim() ?? '');
+      const artists = [...(el?.querySelectorAll('.discovery-track-info small') ?? [])].map((n) => n.textContent?.trim() ?? '');
+      return { titles, artists };
+    };
+
+    // Assert artist shelf isolation across 5 rerolls on doja_cat_hits
+    const allDojaRerollBtn = host.querySelector('#shelf-doja_cat_hits')?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn');
+    if (allDojaRerollBtn) {
+      for (let i = 0; i < 5; i++) {
+        act(() => allDojaRerollBtn.click());
+        const { artists } = getTitlesAndArtists('#carousel-doja_cat_hits');
+        expect(artists.length).toBeGreaterThan(0);
+        for (const artist of artists) {
+          expect(artist.toLowerCase()).toContain('doja cat');
+        }
+      }
+    }
+
+    // Check anti A<->B loop on user_personalized_mix across 3 consecutive rerolls
+    const personalizedReroll = host.querySelector('#shelf-user_personalized_mix')?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn')!;
+    expect(personalizedReroll).not.toBeNull();
+    const b0 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    act(() => personalizedReroll.click());
+    const b1 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    act(() => personalizedReroll.click());
+    const b2 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    expect(b1).not.toEqual(b0);
+    expect(b2).not.toEqual(b1);
+    expect(b2).not.toEqual(b0);
+
+    // Daily Mix reroll changes mix tracks & persists variant cleanly in swmusic.daily-mix.v3 across reload
+    const readMix1Queue = () => {
+      const card = host.querySelector<HTMLButtonElement>('.daily-mix-card')!;
+      onPlayYouTube.mockClear();
+      act(() => card.click());
+      return (onPlayYouTube.mock.calls[0]?.[0]?.queue ?? []).map((v: { id: string }) => v.id);
+    };
+    const mixBefore = readMix1Queue();
+    const mixReroll = host.querySelector<HTMLButtonElement>('.daily-mixes-refresh')!;
+    act(() => mixReroll.click());
+    const mixAfter = readMix1Queue();
+    expect(mixAfter).not.toEqual(mixBefore);
+    const storedMix = JSON.parse(window.localStorage.getItem('swmusic.daily-mix.v3') ?? '{}');
+    expect(storedMix.variant).toBe(1);
+
+    // Switch to 'Dành cho bạn' tab -> recently_played_shelf must NOT show "Đổi gợi ý"
+    const forYouTab = [...host.querySelectorAll<HTMLButtonElement>('.discovery-filter-pill')].find((b) =>
+      b.textContent?.includes('Dành cho bạn'),
+    )!;
+    act(() => forYouTab.click());
+    const recentShelfSection = host.querySelector('#shelf-recently_played_shelf')?.closest('section');
+    expect(recentShelfSection).not.toBeNull();
+    expect(recentShelfSection?.querySelector('.discovery-shelf-btn')).toBeNull();
+
+    // Switch account -> profileSnapshot updates cleanly for new user
+    const user2 = { id: 'usr_other', email: 'other@example.com', displayName: 'Ngọc' };
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+    expect(host.querySelector('header h1')?.textContent).toContain('Ngọc');
+    const remountMix = readMix1Queue();
+    expect(remountMix).toEqual(mixAfter);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

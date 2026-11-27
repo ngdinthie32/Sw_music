@@ -1,25 +1,36 @@
-import { useCallback, useRef, useState, useEffect, useSyncExternalStore, useMemo } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useEffect, useSyncExternalStore, useMemo, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { NavLink, Route, Routes, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AudioLines,
+  ChevronLeft,
+  ChevronRight,
   ListPlus,
   ListStart,
   Disc3,
   Heart,
   Library,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  Search,
   Settings,
   Music,
   CheckCircle,
-  User,
+  Trash2,
   X,
   BarChart3,
-  ListMusic
+  ListMusic,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import type { EndReason, Track, PlaybackContext } from '@swmusic/contracts';
 import { player } from './player/engine';
 import { PlayerBar } from './components/PlayerBar';
 import { QueuePanel } from './components/QueuePanel';
-import { AuthModal } from './components/AuthModal';
+import { AuthPage } from './components/AuthPage';
 import { AccountPage } from './components/AccountPage';
 import { DemoFavoritesImport } from './components/DemoFavoritesImport';
 import { NowPlayingSheet } from './components/NowPlayingSheet';
@@ -30,12 +41,15 @@ import { AnalyticsStudioView } from './components/AnalyticsStudioView';
 import { AlbumDetailView, type AlbumDetailData } from './components/AlbumDetailView';
 import { AlbumsPage } from './components/AlbumsPage';
 import { DiscoveryView } from './components/DiscoveryView';
-import { YouTubePlaylistsPage } from './components/YouTubePlaylistsPage';
+import { YouTubePlaylistsPage, type ToastInput } from './components/YouTubePlaylistsPage';
+import { AddToPlaylistPanel } from './components/AddToPlaylistPanel';
+import { computeFloatingMenuCoords, PlaylistCoverArtwork } from './components/PlaylistArtwork';
 import { YouTubeEmbedPlayer, type YouTubeControls, type YouTubePlayback } from './components/YouTubeEmbedPlayer';
 import { CommandPaletteSearch } from './components/CommandPaletteSearch';
 import { TopbarSearch } from './components/TopbarSearch';
 import { SearchResultsPage } from './components/SearchResultsPage';
 import {
+  buildSearchableCatalogTracks,
   RECENT_SEARCH_KEY,
   readRichRecentSearches,
   upsertRichRecentSearch,
@@ -47,17 +61,65 @@ import { appendQueue, appendToEndQueue, currentIndex, deleteFromQueue, editUpcom
 import { audioRadioContext, audioRadioPool, buildComprehensiveRadioPool, extendAudioRadioQueue, licensedAudioContext, startAudioRadioQueue } from './player/audioRadio';
 import { nextQueueEntry, nextRepeatMode, previousQueueEntry, setQueueShuffle, type RepeatMode, type TransportQueue } from './player/queueTransport';
 import { useTelemetryConsent } from './analytics/useTelemetryConsent';
-import { getOpenCatalogTrack, normalizeMusicQuery, openCatalogShelves } from './data/openCatalog';
+import { getOpenCatalogTrack, normalizeMusicQuery } from './data/openCatalog';
 import { ALL_HOT_TRACKS, ALL_CURATED_SHELVES } from './data/curatedTracks';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from './data/curatedAlbums';
 import { youtubeCuratedSongPool } from './data/youtubeDiscoveryCatalog';
-import { youtubeTrackSelection, parseYouTubeSelection, resolveOfficialYouTubeId, isInAppTrack, type YouTubeSelection, type YouTubeVideo } from './player/trackSources';
+import {
+  youtubeTrackSelection,
+  parseYouTubeSelection,
+  resolveOfficialYouTubeId,
+  isInAppTrack,
+  toYouTubeTrack,
+  type YouTubeSelection,
+  type YouTubeVideo,
+} from './player/trackSources';
+import {
+  createInstantPersonalPlaylist,
+  deletePersonalPlaylist,
+  playlistItemToTrack,
+  readPersonalPlaylists,
+  restorePersonalPlaylist,
+  subscribePersonalPlaylists,
+  type UserPlaylist,
+} from './player/personalPlaylists';
 import { MAX_HISTORY, MAX_SEEN_HISTORY, TARGET_UPCOMING, shuffleYouTubeQueue, transitionYouTubeQueue } from './player/youtubeAutoplay';
 import { saveInteractionSignal, clearInteractionSignals } from './player/personalRecommender';
 import { useAccountState } from './account/useAccountState';
 
+type ToastNoticeState = {
+  id: number;
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs: number;
+};
+
+type SidebarPlaylistMenuState = {
+  playlist: UserPlaylist;
+  anchorRect?: { left: number; right: number; top: number; bottom: number };
+  point?: { x: number; y: number };
+  triggerEl: HTMLButtonElement | null;
+};
+
+const supportsPopover = typeof HTMLElement !== 'undefined'
+  && Object.hasOwn(HTMLElement.prototype, 'popover')
+  && !/jsdom|happy-dom/i.test(navigator.userAgent ?? '');
 const queueSessionKey = 'swmusic.queue_session.v1';
 const lastPlaybackKey = 'swmusic.last_playback.v1';
+
+function readRecentPlayedForAccount(ownerId: string | null): Track[] {
+  try {
+    const accountKey = `swmusic.recently_played.${ownerId ?? 'guest'}`;
+    const stored = localStorage.getItem(accountKey)
+      ?? (!ownerId ? localStorage.getItem('swmusic.recently_played') : null);
+    if (!stored) return [];
+    const parsed = JSON.parse(stored) as Track[];
+    return Array.isArray(parsed) ? parsed.filter((track) => track && typeof track.id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
 
 function loadSavedQueue(): TransportQueue {
   try {
@@ -80,21 +142,7 @@ function loadSavedQueue(): TransportQueue {
 const supportEmail = import.meta.env.VITE_SUPPORT_EMAIL?.trim();
 const supportLink = supportEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(supportEmail) ? `mailto:${supportEmail}` : undefined;
 
-export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
-  const cleanId = resolveOfficialYouTubeId(video.id);
-  return {
-    id: cleanId,
-    title: video.title,
-    artist: video.artist || 'YouTube',
-    artwork_url: `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
-    provider: 'youtube',
-    youtube_id: cleanId,
-    source_url: `https://www.youtube.com/watch?v=${cleanId}`,
-    streamable: true,
-    analytics_allowed: false,
-    duration_ms: Math.round(durationSeconds * 1000),
-  };
-}
+export { toYouTubeTrack };
 
 const CURATED_JUNK_REGEX = /tuy[eể]n\s*t[aậ]p|li[eê]n\s*kh[uú]c|\b\d+\s*b[aà]i|top\s*\d+|\bkaraoke\b|beat\s*chu[aâ]n|mashup|nonstop/i;
 
@@ -127,9 +175,12 @@ const licensedAudio = audioRadioPool([]);
 const trackIdentity = (track: Track) => `${normalizeMusicQuery(track.title)}|${normalizeMusicQuery(track.artist)}`;
 
 export default function App() {
-  const { pathname, search } = useLocation();
+  const location = useLocation();
+  const { pathname, search } = location;
   const navigate = useNavigate();
+  const appRef = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
+  const isAuthScreen = pathname === '/login' || pathname === '/register';
 
   // Search state
   const [query, setQuery] = useState('');
@@ -139,21 +190,47 @@ export default function App() {
   const urlSearchQuery = useMemo(() => (pathname === '/search' ? new URLSearchParams(search).get('q') ?? '' : ''), [pathname, search]);
 
   // Auth & UI state
-  const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [isLyricsOpen, setIsLyricsOpen] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(false);
+  type RightPanelMode = 'none' | 'queue' | 'lyrics' | 'playlist-add';
+  type RightPanelDirection = 'none' | 'forward' | 'backward';
+  const RIGHT_PANEL_ORDER: readonly Exclude<RightPanelMode, 'none'>[] = ['queue', 'lyrics', 'playlist-add'];
+  const [rightPanelState, setRightPanelState] = useState<{ mode: RightPanelMode; direction: RightPanelDirection }>({
+    mode: 'none',
+    direction: 'none',
+  });
+  const rightPanelMode = rightPanelState.mode;
+  const [addPanelPlaylistId, setAddPanelPlaylistId] = useState<string | null>(null);
+  type SidebarMode = 'collapsed' | 'default' | 'expanded';
+  const SIDEBAR_STORAGE_KEY = 'sw_sidebar_state_v1';
+  const DEFAULT_SIDEBAR_WIDTH = 280;
+  const MIN_SIDEBAR_WIDTH = 240;
+  const MAX_SIDEBAR_WIDTH = 420;
+  const [sidebarPrefs, setSidebarPrefs] = useState<{ mode: SidebarMode; width: number }>(() => {
+    try {
+      const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { mode?: string; width?: number };
+        const mode: SidebarMode = parsed.mode === 'collapsed' || parsed.mode === 'expanded' || parsed.mode === 'default'
+          ? parsed.mode
+          : 'default';
+        const width = typeof parsed.width === 'number' && Number.isFinite(parsed.width)
+          ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(parsed.width)))
+          : DEFAULT_SIDEBAR_WIDTH;
+        return { mode, width };
+      }
+    } catch {}
+    return { mode: 'default', width: DEFAULT_SIDEBAR_WIDTH };
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const sidebarModeRef = useRef<SidebarMode>(sidebarPrefs.mode);
+  sidebarModeRef.current = sidebarPrefs.mode;
+  const rightPanelModeRef = useRef<RightPanelMode>(rightPanelState.mode);
+  rightPanelModeRef.current = rightPanelState.mode;
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const lastLoggedTrackRef = useRef<{ trackId: string; userId: string | null } | null>(null);
-  const [recentPlayed, setRecentPlayed] = useState<Track[]>(() => {
-    try {
-      const stored = localStorage.getItem('swmusic.recently_played.guest') ?? localStorage.getItem('swmusic.recently_played');
-      if (!stored) return [];
-      const parsed = JSON.parse(stored) as Track[];
-      return parsed.filter((track) => track && typeof track.id === 'string');
-    } catch {
-      return [];
-    }
-  });
+  const [recentPlayedState, setRecentPlayedState] = useState<{ ownerId: string | null; tracks: Track[] }>(() => ({
+    ownerId: null,
+    tracks: readRecentPlayedForAccount(null),
+  }));
 
   // YouTube audio-only playback state (persistent queue & seen history across track switches)
   const [youtubeSelection, setYoutubeSelection] = useState<YouTubeSelection | null>(null);
@@ -300,7 +377,7 @@ export default function App() {
         ...selection,
         ...resolvedHead,
         queue: nextQueue,
-        queueName: selection.queueName ?? curSel?.queueName,
+        queueName: selection.replaceQueue ? selection.queueName : (selection.queueName ?? curSel?.queueName),
         playRequestId: nextPlayReqId,
       };
     }
@@ -467,8 +544,17 @@ export default function App() {
 
   const account = useAccountState();
   const telemetry = useTelemetryConsent(account.user?.id);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
+  const toastSeqRef = useRef(0);
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const goToLogin = useCallback(() => {
+    setIsMobileSheetOpen(false);
+    setPaletteOpen(false);
+    const existingFrom = (location.state as { from?: string } | null)?.from;
+    const from = isAuthScreen ? (existingFrom ?? '/') : `${pathname}${search}`;
+    navigate('/login', { state: { from } });
+  }, [isAuthScreen, location.state, navigate, pathname, search]);
   const [localTracks, setLocalTracks] = useState<LocalTrack[]>([]);
 
   const allCuratedSongs = useMemo(() => {
@@ -504,28 +590,100 @@ export default function App() {
   const [localLibraryLoading, setLocalLibraryLoading] = useState(true);
   const [localLibraryError, setLocalLibraryError] = useState('');
   const playerState = useSyncExternalStore(player.subscribe, player.getSnapshot);
-  const showLyricsRail = isLyricsOpen;
+  const effectiveRightPanelMode = isAuthScreen ? 'none' : rightPanelMode;
+  const effectiveRightPanelDirection = isAuthScreen ? 'none' : rightPanelState.direction;
+  const queueOpen = effectiveRightPanelMode === 'queue';
+  const showLyricsRail = effectiveRightPanelMode === 'lyrics';
+  const isPlaylistAddOpen = effectiveRightPanelMode === 'playlist-add';
   const [extendedPlayer, setExtendedPlayer] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, JSON.stringify(sidebarPrefs));
+    } catch {}
+  }, [sidebarPrefs]);
+
+  const toggleSidebarCollapse = useCallback(() => {
+    setSidebarPrefs((prev) => ({
+      ...prev,
+      mode: prev.mode === 'collapsed' ? 'default' : 'collapsed',
+    }));
+  }, []);
+
+  const toggleSidebarExpand = useCallback(() => {
+    const nextMode: SidebarMode = sidebarModeRef.current === 'expanded' ? 'default' : 'expanded';
+    setSidebarPrefs((prev) => ({ ...prev, mode: nextMode }));
+    if (nextMode === 'expanded' && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600) {
+      setRightPanelState({ mode: 'none', direction: 'none' });
+    }
+  }, []);
+
+  const handleSidebarResizeStart = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const resizerEl = event.currentTarget;
+    try { resizerEl.setPointerCapture(event.pointerId); } catch {}
+    setIsResizingSidebar(true);
+
+    let draftWidth = sidebarPrefs.width;
+    let draftCollapsed = sidebarModeRef.current === 'collapsed';
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.clientX < 160) {
+        if (!draftCollapsed) {
+          draftCollapsed = true;
+          appRef.current?.setAttribute('data-sidebar-mode', 'collapsed');
+        }
+        return;
+      }
+      if (draftCollapsed) {
+        draftCollapsed = false;
+        appRef.current?.setAttribute('data-sidebar-mode', 'default');
+      }
+      draftWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(moveEvent.clientX)));
+      appRef.current?.style.setProperty('--sidebar-custom-width', `${draftWidth}px`);
+    };
+
+    const onPointerUp = () => {
+      setIsResizingSidebar(false);
+      setSidebarPrefs((prev) => ({
+        mode: draftCollapsed ? 'collapsed' : 'default',
+        width: draftCollapsed ? prev.width : draftWidth,
+      }));
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  }, [sidebarPrefs.width]);
+
+  const handleSidebarResizeReset = useCallback(() => {
+    setSidebarPrefs({ mode: 'default', width: DEFAULT_SIDEBAR_WIDTH });
+  }, []);
 
   // Favorites state
   const { user } = account;
   const favorites = account.favorites;
+  const currentOwnerId = user?.id ?? null;
+  const [sidebarPlaylists, setSidebarPlaylists] = useState<UserPlaylist[]>(() => readPersonalPlaylists(currentOwnerId));
+  useEffect(() => {
+    setSidebarPlaylists(readPersonalPlaylists(currentOwnerId));
+    return subscribePersonalPlaylists(currentOwnerId, setSidebarPlaylists);
+  }, [currentOwnerId]);
+  const recentPlayed = recentPlayedState.ownerId === currentOwnerId
+    ? recentPlayedState.tracks
+    : readRecentPlayedForAccount(currentOwnerId);
 
   useEffect(() => {
     lastLoggedTrackRef.current = null;
-    const accountKey = `swmusic.recently_played.${user ? user.id : 'guest'}`;
-    try {
-      const stored = localStorage.getItem(accountKey);
-      if (stored) {
-        const parsed = JSON.parse(stored) as Track[];
-        setRecentPlayed(parsed.filter((track) => track && typeof track.id === 'string'));
-      } else {
-        setRecentPlayed([]);
-      }
-    } catch {
-      setRecentPlayed([]);
-    }
-  }, [user?.id]);
+    setRecentPlayedState({
+      ownerId: currentOwnerId,
+      tracks: readRecentPlayedForAccount(currentOwnerId),
+    });
+  }, [currentOwnerId]);
   const queueRef = useRef<TransportQueue>(loadSavedQueue());
   const [queueState, setQueueState] = useState(queueRef.current);
   const updateQueue = useCallback((update: (queue: TransportQueue) => TransportQueue) => {
@@ -586,13 +744,27 @@ export default function App() {
     } catch {}
   }, [playerState.track?.id, Math.floor(playerState.position / 5)]);
 
-  const showToast = useCallback((msg: string) => setToastMessage(msg), []);
+  const showToast = useCallback((notice: ToastInput) => {
+    const id = ++toastSeqRef.current;
+    setToastPaused(false);
+    if (typeof notice === 'string') {
+      setToastNotice({ id, message: notice, durationMs: 3500 });
+    } else {
+      setToastNotice({
+        id,
+        message: notice.message,
+        actionLabel: notice.actionLabel,
+        onAction: notice.onAction,
+        durationMs: notice.durationMs ?? 3500,
+      });
+    }
+  }, []);
 
   useEffect(() => {
-    if (!toastMessage) return;
-    const timeout = setTimeout(() => setToastMessage(null), 3500);
+    if (!toastNotice || toastPaused) return;
+    const timeout = setTimeout(() => setToastNotice(null), toastNotice.durationMs);
     return () => clearTimeout(timeout);
-  }, [toastMessage]);
+  }, [toastNotice, toastPaused]);
 
   useEffect(() => {
     const current: Track | null = youtubeSelection && youtubePlayback?.video
@@ -606,14 +778,17 @@ export default function App() {
     }
     lastLoggedTrackRef.current = { trackId: current.id, userId: currentUserId };
 
-    setRecentPlayed((prev) => {
-      const filtered = prev.filter((t) => t.id !== current.id);
+    setRecentPlayedState((prev) => {
+      const baseTracks = prev.ownerId === currentUserId
+        ? prev.tracks
+        : readRecentPlayedForAccount(currentUserId);
+      const filtered = baseTracks.filter((t) => t.id !== current.id);
       const updated = [current, ...filtered].slice(0, 30);
       try {
         const accountKey = `swmusic.recently_played.${currentUserId ?? 'guest'}`;
         localStorage.setItem(accountKey, JSON.stringify(updated));
       } catch { }
-      return updated;
+      return { ownerId: currentUserId, tracks: updated };
     });
   }, [playerState.track?.id, playerState.playing, youtubeSelection?.id, youtubePlayback?.video?.id, youtubePlayback?.playing, user?.id]);
 
@@ -892,18 +1067,60 @@ export default function App() {
     setLocalLibraryError('');
   }, []);
 
-  function closeLyrics() {
-    setIsLyricsOpen(false);
-    if (document.activeElement?.closest('.lyrics-rail')) {
-      document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
+  const closeRightPanel = useCallback(() => {
+    setRightPanelState((prev) => {
+      if (prev.mode === 'lyrics' && document.activeElement?.closest('.lyrics-rail')) {
+        document.querySelector<HTMLButtonElement>('.player-lyrics-toggle')?.focus();
+      }
+      return { mode: 'none', direction: 'none' };
+    });
+  }, []);
+
+  const toggleRightPanel = useCallback((mode: 'queue' | 'lyrics' | 'playlist-add') => {
+    const willClose = rightPanelModeRef.current === mode;
+    if (!willClose && typeof window !== 'undefined' && (window.innerWidth || 1440) < 1600 && sidebarModeRef.current === 'expanded') {
+      setSidebarPrefs((prev) => (prev.mode === 'expanded' ? { ...prev, mode: 'default' } : prev));
     }
-  }
+    setRightPanelState((prev) => {
+      if (prev.mode === mode) return { mode: 'none', direction: 'none' };
+      if (prev.mode === 'none') return { mode, direction: 'none' };
+      const prevIdx = RIGHT_PANEL_ORDER.indexOf(prev.mode);
+      const nextIdx = RIGHT_PANEL_ORDER.indexOf(mode);
+      return {
+        mode,
+        direction: nextIdx >= prevIdx ? 'forward' : 'backward',
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!pathname.startsWith('/playlists')) {
+      setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+    }
+  }, [pathname]);
+
+  useEffect(() => {
+    if (effectiveRightPanelMode === 'none') return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || paletteOpen) return;
+      const activeEl = document.activeElement;
+      if (activeEl?.closest('.pl-edit-card, .pl-hero-edit-form')) return;
+      if (document.querySelector('.pl-edit-backdrop, .sp-ctx-menu, dialog[open]')) return;
+      event.preventDefault();
+      closeRightPanel();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeRightPanel, effectiveRightPanelMode, paletteOpen]);
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
     const closeHiddenPanels = (event: MediaQueryListEvent) => {
-      if (event.matches) setIsLyricsOpen(false);
-      else setIsMobileSheetOpen(false);
+      if (event.matches) {
+        setRightPanelState((prev) => (prev.mode === 'lyrics' ? { mode: 'none', direction: 'none' } : prev));
+      } else {
+        setIsMobileSheetOpen(false);
+      }
     };
     media.addEventListener('change', closeHiddenPanels);
     return () => media.removeEventListener('change', closeHiddenPanels);
@@ -1081,14 +1298,13 @@ export default function App() {
       if (event.defaultPrevented || event.isComposing) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === 'k') {
-        if (isAuthOpen || isMobileSheetOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
+        if (isAuthScreen || isMobileSheetOpen || document.querySelector('dialog[open]:not(.cmd-palette)')) return;
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
         return;
       }
       if (document.querySelector('dialog[open]')) return;
-      if (event.key === 'Escape' && isLyricsOpen) closeLyrics();
-      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthOpen || isMobileSheetOpen) return;
+      if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || isMobileSheetOpen) return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
       if (event.ctrlKey) {
@@ -1102,42 +1318,9 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isLyricsOpen, isAuthOpen, isMobileSheetOpen, togglePlayback, handleNext, handlePrev]);
+  }, [isAuthScreen, isMobileSheetOpen, togglePlayback, handleNext, handlePrev]);
 
-  const allSearchableTracks: Track[] = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Track[] = [];
-    const pushTrack = (track: Track) => {
-      const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
-      const key = (track.provider === 'youtube' || track.youtube_id) && rawYt
-        ? `yt:${resolveOfficialYouTubeId(rawYt)}`
-        : `id:${track.id}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        list.push(track);
-      }
-    };
-
-    for (const track of ALL_HOT_TRACKS) pushTrack(track);
-    for (const shelf of ALL_CURATED_SHELVES) {
-      for (const track of shelf.tracks) pushTrack(track);
-    }
-    for (const album of CURATED_ALBUMS) {
-      for (const t of albumTracksToAllPlayable(album.tracks ?? [], album.cover_url)) {
-        pushTrack({ ...t, album: t.album ?? album.release_title });
-      }
-    }
-    for (const video of youtubeCuratedSongPool) {
-      pushTrack(toYouTubeTrack(video, (video.duration_ms ?? 210000) / 1000));
-    }
-    for (const shelf of openCatalogShelves) {
-      for (const track of shelf.tracks) {
-        pushTrack({ ...track, album: track.album ?? shelf.title });
-      }
-    }
-
-    return list;
-  }, []);
+  const allSearchableTracks: Track[] = useMemo(() => buildSearchableCatalogTracks(), []);
 
   const saveRecentSearch = useCallback((entry: RichRecentSearch) => {
     setRecentSearches((previous) => upsertRichRecentSearch(previous, entry));
@@ -1153,7 +1336,7 @@ export default function App() {
 
   const toggleFavorite = (track: Track) => {
     if (!user) {
-      setIsAuthOpen(true);
+      goToLogin();
       return;
     }
     let targetTrack = track;
@@ -1179,7 +1362,10 @@ export default function App() {
     const first = tracks[0];
     const isYt = first.provider === 'youtube' || Boolean(first.youtube_id);
     if (isYt) {
-      const videoQueue = tracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
+      const videoQueue = tracks
+        .map((t) => youtubeTrackSelection(t))
+        .filter((v): v is NonNullable<typeof v> => v !== null)
+        .map((v) => ({ ...v, fromCollection: true }));
       if (videoQueue.length > 0) {
         const allAlbumVideoIds = videoQueue.map((v) => resolveOfficialYouTubeId(v.id));
         openYouTube({
@@ -1209,10 +1395,16 @@ export default function App() {
           : [resolveOfficialYouTubeId(video.id)];
         const clickedIdx = allTracks.findIndex((t) => t.id === track.id || t.youtube_id === track.youtube_id);
         const remainingTracks = clickedIdx >= 0 ? allTracks.slice(clickedIdx) : allTracks;
-        const queue = remainingTracks.map((t) => youtubeTrackSelection(t)).filter((v): v is NonNullable<typeof v> => v !== null);
+        const queue = remainingTracks
+          .map((t) => youtubeTrackSelection(t))
+          .filter((v): v is NonNullable<typeof v> => v !== null)
+          .map((v) => ({ ...v, fromCollection: true }));
+        const albumName = (context.context_id ? CURATED_ALBUMS.find((a) => a.release_id === context.context_id)?.release_title : undefined) ?? track.album;
         openYouTube({
           ...video,
-          queue: queue.length ? queue : [video],
+          fromCollection: true,
+          queue: queue.length ? queue : [{ ...video, fromCollection: true }],
+          queueName: albumName,
           replaceQueue: true,
           deferAutoplay: true,
           collectionIds: allAlbumVideoIds,
@@ -1248,7 +1440,8 @@ export default function App() {
         id: `yt-queue-${video.id}-${idx}`,
         track: toYouTubeTrack(video),
         context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
-        manual: Boolean(video.manual)
+        manual: Boolean(video.manual),
+        fromCollection: Boolean(video.fromCollection),
       }));
     }
     return upcomingQueue;
@@ -1307,7 +1500,7 @@ export default function App() {
     });
   }, [syncYouTubeQueue, updateQueue]);
 
-  const closeQueuePanel = useCallback(() => setQueueOpen(false), []);
+  const closeQueuePanel = closeRightPanel;
 
   const handleQueuePlay = useCallback((id: string) => {
     if (youtubeSelection) {
@@ -1361,8 +1554,7 @@ export default function App() {
     ? () => toggleFavorite(currentTrack)
     : undefined;
   const toggleQueue = () => {
-    setIsLyricsOpen(false);
-    setQueueOpen((open) => !open);
+    toggleRightPanel('queue');
   };
 
   // Render individual track row
@@ -1385,6 +1577,19 @@ export default function App() {
     const durationMin = Math.floor(track.duration_ms / 60000);
     const durationSec = String(Math.floor((track.duration_ms / 1000) % 60)).padStart(2, '0');
 
+    const handleRowPlay = () => {
+      if (audio) {
+        playTrack(track, { ...context, rank: index + 1 });
+      } else if (ytSelection) {
+        openYouTube({
+          ...ytSelection,
+          queue: [ytSelection],
+          queueName: context.context_id === 'favorites' ? 'Bài hát yêu thích' : undefined,
+          replaceQueue: false,
+        });
+      }
+    };
+
     return (
       <article className={`track-row ${isPlaying ? 'is-playing' : ''}`} key={track.id}>
         <div className="track-index-col">
@@ -1395,7 +1600,19 @@ export default function App() {
               <span className="eq-bar" />
             </div>
           ) : (
-            String(index + 1).padStart(2, '0')
+            <>
+              <span className="track-index-num">{String(index + 1).padStart(2, '0')}</span>
+              {canPlay && (
+                <button
+                  type="button"
+                  className="track-index-play"
+                  aria-label={`Phát ${track.title}`}
+                  onClick={handleRowPlay}
+                >
+                  <Play size={14} fill="currentColor" aria-hidden="true" />
+                </button>
+              )}
+            </>
           )}
         </div>
 
@@ -1410,18 +1627,7 @@ export default function App() {
           className="track-main-info"
           data-track-id={track.id} data-context-type={context.context_type} data-context-id={context.context_id} data-rank={index + 1}
           disabled={!canPlay}
-          onClick={() => {
-            if (audio) {
-              playTrack(track, { ...context, rank: index + 1 });
-            } else if (ytSelection) {
-              openYouTube({
-                ...ytSelection,
-                queue: [ytSelection],
-                queueName: context.context_id === 'favorites' ? 'Bài hát yêu thích' : undefined,
-                replaceQueue: false,
-              });
-            }
-          }}
+          onClick={handleRowPlay}
         >
           <strong className="track-title">{track.title}</strong>
           <span className="track-artist">{track.artist}{!canPlay && ' · Cần bản audio'}{isPlaying && ' · Đang phát'}{failed && ' · Tạm thời không phát được'}</span>
@@ -1475,13 +1681,516 @@ export default function App() {
 
   const libraryTracksList = useMemo(() => [...audioById.values()], [audioById]);
 
+  const activeSidebarPlaylistId = useMemo(() => {
+    if (pathname === '/playlists') return new URLSearchParams(search).get('id') ?? '';
+    if (pathname.startsWith('/playlists/')) return decodeURIComponent(pathname.slice('/playlists/'.length));
+    return '';
+  }, [pathname, search]);
+
+  const [guestPopoverOpen, setGuestPopoverOpen] = useState(false);
+  const [guestPopoverCoords, setGuestPopoverCoords] = useState<{ left: number; top: number }>({ left: 224, top: 240 });
+  const sidebarAddBtnRef = useRef<HTMLButtonElement>(null);
+  const guestPopoverRef = useRef<HTMLDivElement>(null);
+
+  const [sidebarPlFilterOpen, setSidebarPlFilterOpen] = useState(false);
+  const [sidebarPlFilter, setSidebarPlFilter] = useState('');
+  const [sidebarMenu, setSidebarMenu] = useState<SidebarPlaylistMenuState | null>(null);
+  const [sidebarMenuCoords, setSidebarMenuCoords] = useState<{ left: number; top: number }>({ left: 8, top: 8 });
+  const sidebarMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (user) setGuestPopoverOpen(false);
+    if (!user || sidebarPlaylists.length < 4) {
+      setSidebarPlFilterOpen(false);
+      setSidebarPlFilter('');
+    }
+  }, [sidebarPlaylists.length, user]);
+
+  const closeGuestPopover = useCallback((restoreFocus = false) => {
+    if (supportsPopover && guestPopoverRef.current?.matches(':popover-open')) {
+      try { guestPopoverRef.current.hidePopover(); } catch {}
+    }
+    setGuestPopoverOpen(false);
+    if (restoreFocus && sidebarAddBtnRef.current?.isConnected) {
+      queueMicrotask(() => sidebarAddBtnRef.current?.focus({ preventScroll: true }));
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!guestPopoverOpen || user) return;
+    const popEl = guestPopoverRef.current;
+    const btnEl = sidebarAddBtnRef.current;
+    if (!popEl || !btnEl) return;
+    if (supportsPopover && !popEl.matches(':popover-open')) {
+      try {
+        (popEl as unknown as { showPopover(opts?: { source?: Element }): void }).showPopover({ source: btnEl });
+      } catch {
+        try { popEl.showPopover(); } catch {}
+      }
+    }
+    const btnRect = btnEl.getBoundingClientRect();
+    const popRect = popEl.getBoundingClientRect();
+    const popW = popRect.width > 0 ? popRect.width : 276;
+    const popH = popRect.height > 0 ? popRect.height : 150;
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const pad = 8;
+    let left = btnRect.right + 10;
+    if (left + popW > vw - pad) left = Math.max(pad, vw - popW - pad);
+    const top = Math.max(pad, Math.min(btnRect.top - 8, Math.max(pad, vh - popH - pad)));
+    setGuestPopoverCoords({ left, top });
+  }, [guestPopoverOpen, user]);
+
+  useEffect(() => {
+    if (!guestPopoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (guestPopoverRef.current?.contains(target)) return;
+      if (sidebarAddBtnRef.current?.contains(target)) return;
+      closeGuestPopover(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeGuestPopover(true);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [closeGuestPopover, guestPopoverOpen]);
+
+  const closeSidebarMenu = useCallback((restoreFocus = false) => {
+    const triggerEl = sidebarMenu?.triggerEl;
+    if (supportsPopover && sidebarMenuRef.current?.matches(':popover-open')) {
+      try { sidebarMenuRef.current.hidePopover(); } catch {}
+    }
+    setSidebarMenu(null);
+    if (restoreFocus && triggerEl && triggerEl.isConnected) {
+      queueMicrotask(() => triggerEl.focus({ preventScroll: true }));
+    }
+  }, [sidebarMenu?.triggerEl]);
+
+  useLayoutEffect(() => {
+    if (!sidebarMenu) return;
+    const el = sidebarMenuRef.current;
+    if (!el) return;
+    if (supportsPopover && !el.matches(':popover-open')) {
+      try { el.showPopover(); } catch {}
+    }
+    setSidebarMenuCoords(computeFloatingMenuCoords(el, sidebarMenu, 224, 190));
+  }, [sidebarMenu]);
+
+  useEffect(() => {
+    if (!sidebarMenu) return;
+    const el = sidebarMenuRef.current;
+    if (el && !el.contains(document.activeElement)) {
+      el.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (sidebarMenuRef.current?.contains(target)) return;
+      if (sidebarMenu.triggerEl?.contains(target)) return;
+      closeSidebarMenu(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeSidebarMenu(true);
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [closeSidebarMenu, sidebarMenu]);
+
+  const handlePlayPlaylistTracks = useCallback((
+    tracks: Track[],
+    playlistName: string,
+    startIndex = 0,
+    replaceQueue = true,
+  ) => {
+    const clicked = tracks[startIndex] || tracks[0];
+    if (!clicked) return;
+    const videos = tracks
+      .map((t) => youtubeTrackSelection(t))
+      .filter((v): v is YouTubeVideo => v !== null)
+      .map((v) => (replaceQueue ? { ...v, fromCollection: true } : v));
+    const clickedVideo = youtubeTrackSelection(clicked);
+    const startVideo = clickedVideo
+      ? (replaceQueue ? { ...clickedVideo, fromCollection: true } : clickedVideo)
+      : videos[0];
+    if (startVideo) {
+      const collectionIds = videos.map((v) => resolveOfficialYouTubeId(v.id));
+      const ytStartIdx = videos.findIndex((v) => resolveOfficialYouTubeId(v.id) === resolveOfficialYouTubeId(startVideo.id));
+      const queueSlice = replaceQueue && ytStartIdx >= 0 ? videos.slice(ytStartIdx) : videos;
+      openYouTube({
+        ...startVideo,
+        queue: queueSlice.length ? queueSlice : [startVideo],
+        queueName: playlistName,
+        replaceQueue,
+        ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+      });
+    } else {
+      playTrack(clicked, { context_type: 'playlist', context_id: playlistName, rank: startIndex + 1 }, 'track_switched', tracks);
+    }
+  }, [openYouTube]);
+
+  const handleAddPlaylistToQueue = useCallback((targetPlaylist: UserPlaylist) => {
+    if (!targetPlaylist.videos.length) return;
+    const tracks = targetPlaylist.videos.map((v) => playlistItemToTrack(v, targetPlaylist.name));
+    const ytVideos = tracks
+      .map((t) => youtubeTrackSelection(t))
+      .filter((v): v is YouTubeVideo => v !== null)
+      .map((v) => ({ ...v, manual: true }));
+
+    if (youtubeSelectionRef.current) {
+      if (ytVideos.length === 0) {
+        showToast('Không thể chèn nhạc CC BY 4.0 vào hàng đợi YouTube.');
+        return;
+      }
+      const curSel = youtubeSelectionRef.current;
+      const curPlay = youtubePlaybackRef.current;
+      const curQueue = youtubeQueueStateRef.current.queue.length
+        ? youtubeQueueStateRef.current.queue
+        : (curPlay?.queue ?? curSel.queue ?? [curSel]);
+      const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+      let insertIdx = curIdx + 1;
+      while (insertIdx < curQueue.length && curQueue[insertIdx]?.manual) insertIdx++;
+      const nextQueue = [...curQueue.slice(0, insertIdx), ...ytVideos, ...curQueue.slice(insertIdx)];
+      syncYouTubeQueue(nextQueue, { count: nextQueue.length });
+      showToast(`Đã thêm ${ytVideos.length} bài hát từ “${targetPlaylist.name}” vào hàng đợi.`);
+      return;
+    }
+
+    const nativeAudioTracks = tracks.map((t) => resolveAudio(t)).filter((t): t is QueueTrack => t !== undefined);
+    if (player.getSnapshot().track && nativeAudioTracks.length > 0) {
+      updateQueue((current) => {
+        let next = current;
+        for (const audioTrack of nativeAudioTracks) {
+          next = appendToEndQueue(next, audioTrack, { context_type: 'playlist', context_id: targetPlaylist.name });
+        }
+        return next;
+      });
+      showToast(`Đã thêm ${nativeAudioTracks.length} bài hát từ “${targetPlaylist.name}” vào hàng đợi.`);
+      return;
+    }
+
+    if (ytVideos.length > 0) {
+      const collectionIds = ytVideos.map((v) => resolveOfficialYouTubeId(v.id));
+      openYouTube({
+        ...ytVideos[0],
+        queue: ytVideos,
+        queueName: targetPlaylist.name,
+        replaceQueue: true,
+        deferAutoplay: true,
+        collectionIds,
+      });
+      showToast(`Đã thêm ${ytVideos.length} bài hát từ “${targetPlaylist.name}” vào hàng đợi.`);
+      return;
+    }
+
+    if (nativeAudioTracks.length > 0) {
+      updateQueue((current) => {
+        let next = current;
+        for (const audioTrack of nativeAudioTracks) {
+          next = appendToEndQueue(next, audioTrack, { context_type: 'playlist', context_id: targetPlaylist.name });
+        }
+        return next;
+      });
+      showToast(`Đã thêm ${nativeAudioTracks.length} bài hát từ “${targetPlaylist.name}” vào hàng đợi.`);
+    }
+  }, [openYouTube, resolveAudio, showToast, syncYouTubeQueue, updateQueue]);
+
+  const handleSidebarDeletePlaylist = useCallback((targetPlaylist: UserPlaylist) => {
+    if (!user) return;
+    const ownerId = user.id;
+    const currentList = readPersonalPlaylists(ownerId);
+    const targetIndex = currentList.findIndex((item) => item.id === targetPlaylist.id);
+    if (targetIndex < 0) return;
+
+    const snapshot: UserPlaylist = {
+      id: targetPlaylist.id,
+      name: targetPlaylist.name,
+      ...(targetPlaylist.description ? { description: targetPlaylist.description } : {}),
+      videos: targetPlaylist.videos.map((v) => ({ ...v })),
+    };
+
+    if (!deletePersonalPlaylist(ownerId, targetPlaylist.id)) {
+      showToast('Không thể xóa danh sách phát.');
+      return;
+    }
+
+    const next = readPersonalPlaylists(ownerId);
+    setSidebarPlaylists(next);
+    const viewingDeleted = (pathname === '/playlists' || pathname.startsWith('/playlists/'))
+      && (activeSidebarPlaylistId === targetPlaylist.id || (!activeSidebarPlaylistId && targetIndex === 0));
+    if (viewingDeleted) {
+      navigate(next[0] ? `/playlists?id=${encodeURIComponent(next[0].id)}` : '/playlists');
+    }
+
+    showToast({
+      message: `Đã xóa danh sách phát “${snapshot.name}”.`,
+      actionLabel: 'Hoàn tác',
+      durationMs: 6000,
+      onAction: () => {
+        const restored = restorePersonalPlaylist(ownerId, snapshot, targetIndex);
+        if (!restored) return;
+        setSidebarPlaylists(readPersonalPlaylists(ownerId));
+        navigate(`/playlists?id=${encodeURIComponent(restored.id)}`);
+      },
+    });
+  }, [activeSidebarPlaylistId, navigate, pathname, showToast, user]);
+
+  const handleSidebarCreatePlaylist = useCallback(() => {
+    if (!user) {
+      setGuestPopoverOpen((prev) => !prev);
+      return;
+    }
+    const created = createInstantPersonalPlaylist(user.id);
+    if (!created) {
+      showToast('Không thể tạo danh sách phát mới.');
+      return;
+    }
+    showToast(`Đã tạo danh sách phát “${created.name}”.`);
+    navigate(`/playlists?id=${encodeURIComponent(created.id)}`);
+  }, [navigate, showToast, user]);
+
+  function openSidebarMenuFromButton(event: ReactMouseEvent<HTMLButtonElement>, pl: UserPlaylist) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (sidebarMenu?.playlist.id === pl.id) {
+      closeSidebarMenu(false);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    setSidebarMenu({
+      playlist: pl,
+      anchorRect: { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom },
+      triggerEl: event.currentTarget,
+    });
+  }
+
+  function openSidebarMenuAtPoint(event: ReactMouseEvent<HTMLLIElement>, pl: UserPlaylist) {
+    event.preventDefault();
+    event.stopPropagation();
+    const triggerEl = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-pl-more');
+    setSidebarMenu({
+      playlist: pl,
+      point: { x: event.clientX, y: event.clientY },
+      triggerEl,
+    });
+  }
+
+  function handleSidebarMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSidebarMenu(true);
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const items = [...(sidebarMenuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    const nextIdx = event.key === 'Home'
+      ? 0
+      : event.key === 'End'
+        ? items.length - 1
+        : idx < 0
+          ? 0
+          : (idx + (event.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+    event.preventDefault();
+    event.stopPropagation();
+    items[nextIdx]?.focus({ preventScroll: true });
+  }
+
+  const filteredSidebarPlaylists = useMemo(() => {
+    if (!sidebarPlFilterOpen || !sidebarPlFilter.trim()) return sidebarPlaylists;
+    const normTerm = normalizeMusicQuery(sidebarPlFilter);
+    const rawTerm = sidebarPlFilter.trim().toLocaleLowerCase('vi');
+    return sidebarPlaylists.filter((pl) =>
+      normTerm ? normalizeMusicQuery(pl.name).includes(normTerm) : pl.name.toLocaleLowerCase('vi').includes(rawTerm),
+    );
+  }, [sidebarPlFilter, sidebarPlFilterOpen, sidebarPlaylists]);
+
+  const handleToggleAddPanel = useCallback((playlistId?: string) => {
+    if (playlistId) setAddPanelPlaylistId(playlistId);
+    toggleRightPanel('playlist-add');
+  }, [toggleRightPanel]);
+
+  const handleActivePlaylistChange = useCallback((playlistId: string | null) => {
+    setAddPanelPlaylistId(playlistId);
+    if (!playlistId) {
+      setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+    }
+  }, []);
+
+  const handlePlaylistDeleted = useCallback(() => {
+    setRightPanelState((prev) => (prev.mode === 'playlist-add' ? { mode: 'none', direction: 'none' } : prev));
+  }, []);
+
+  const activeAddPlaylist = useMemo(() => {
+    if (!sidebarPlaylists.length) return null;
+    if (addPanelPlaylistId) {
+      return sidebarPlaylists.find((p) => p.id === addPanelPlaylistId) ?? sidebarPlaylists[0];
+    }
+    return sidebarPlaylists[0];
+  }, [addPanelPlaylistId, sidebarPlaylists]);
+
+  const playlistsRouteElement = (
+    <YouTubePlaylistsPage
+      user={user}
+      favorites={favorites}
+      onOpenAuth={goToLogin}
+      onPlayNext={(track) => playNextInQueue(track, { context_type: 'playlist' })}
+      onToggleFavorite={toggleFavorite}
+      onAddPlaylistToQueue={handleAddPlaylistToQueue}
+      onNotify={showToast}
+      isAddPanelOpen={isPlaylistAddOpen}
+      onToggleAddPanel={handleToggleAddPanel}
+      onActivePlaylistChange={handleActivePlaylistChange}
+      onPlaylistDeleted={handlePlaylistDeleted}
+      onPlayTracks={handlePlayPlaylistTracks}
+      onPlayYouTubeVideo={(video, queue, queueName, replaceQueue = true) => {
+        const taggedQueue = replaceQueue ? queue.map((v) => ({ ...v, fromCollection: true })) : queue;
+        const collectionIds = taggedQueue.map((v) => resolveOfficialYouTubeId(v.id));
+        openYouTube({
+          ...(replaceQueue ? { ...video, fromCollection: true } : video),
+          queue: taggedQueue.length ? taggedQueue : [replaceQueue ? { ...video, fromCollection: true } : video],
+          queueName,
+          replaceQueue,
+          ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
+        });
+      }}
+    />
+  );
+
+  const routeTint = pathname === '/'
+    ? 'discovery'
+    : pathname.startsWith('/albums')
+      ? 'albums'
+      : pathname.startsWith('/album/')
+        ? 'album-detail'
+        : pathname.startsWith('/favorites')
+          ? 'favorites'
+          : pathname.startsWith('/playlists')
+            ? 'playlists'
+            : pathname.startsWith('/library')
+              ? 'library'
+              : 'neutral';
+
   return (
-    <div className={'app' + (showLyricsRail ? ' app-with-lyrics' : '') + (queueOpen ? ' app-with-queue' : '')}>
+    <div
+      ref={appRef}
+      className={
+        'app'
+        + (isAuthScreen ? ' app-auth-screen' : '')
+        + (effectiveRightPanelMode !== 'none' ? ' app-with-right-panel' : '')
+        + (showLyricsRail ? ' app-with-lyrics' : '')
+        + (queueOpen ? ' app-with-queue' : '')
+        + (isResizingSidebar ? ' is-resizing' : '')
+      }
+      data-sidebar-mode={sidebarPrefs.mode}
+      style={!isAuthScreen ? ({ '--sidebar-custom-width': `${sidebarPrefs.width}px` } as CSSProperties) : undefined}
+    >
       <a className="skip-link" href="#main">Đến nội dung chính</a>
+
+      {/* Full-Width Topbar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <Link className="brand" to="/" aria-label="SW Music · Trang chủ">
+            <AudioLines className="brand-glyph" size={20} aria-hidden="true" />
+            <span>SW<span> Music</span></span>
+          </Link>
+          <div className="topbar-nav-btns" role="group" aria-label="Điều hướng">
+            <button
+              type="button"
+              className="topbar-nav-btn"
+              aria-label="Quay lại"
+              title="Quay lại"
+              onClick={() => navigate(-1)}
+            >
+              <ChevronLeft size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="topbar-nav-btn"
+              aria-label="Đi tiếp"
+              title="Đi tiếp"
+              onClick={() => navigate(1)}
+            >
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <TopbarSearch
+          query={query}
+          onQueryChange={setQuery}
+          pathname={pathname}
+          isPaletteOpen={paletteOpen}
+          recentSearches={recentSearches}
+          onSaveRecent={saveRecentSearch}
+          onRemoveRecent={removeRecentSearch}
+          onClearRecentAll={clearRecentSearches}
+          onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
+          albums={CURATED_ALBUMS}
+          curatedTracks={allSearchableTracks}
+          libraryTracks={libraryTracksList}
+          onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
+          onPlayYouTube={openYouTube}
+          onPlayAlbum={handlePlayAlbum}
+          onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
+          onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+        />
+        <div className="topbar-actions">
+          <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
+          {user ? (
+            <Link to="/account" className="account-trigger" data-account-trigger aria-label="Tài khoản" title={user.displayName}>
+              <span className="account-avatar" aria-hidden="true">
+                {(user.displayName || user.email || 'U').trim().charAt(0).toUpperCase() || 'U'}
+              </span>
+              <span className="account-trigger-name">{user.displayName}</span>
+            </Link>
+          ) : (
+            <Link
+              to="/login"
+              state={{ from: isAuthScreen ? ((location.state as { from?: string } | null)?.from ?? '/') : `${pathname}${search}` }}
+              className="btn-login"
+              data-account-trigger
+            >
+              Đăng nhập
+            </Link>
+          )}
+        </div>
+      </header>
 
       {/* Desktop Left Sidebar */}
       <aside className="sidebar">
-        <Link className="sidebar-brand" to="/" aria-label="SW Music · Trang chủ"><AudioLines className="brand-glyph" size={22} aria-hidden="true" /><span>SW Music</span></Link>
+        <div className="sidebar-top-row">
+          <span className="sidebar-heading">Không gian nghe</span>
+          <button
+            type="button"
+            className="sidebar-collapse-btn"
+            aria-label={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+            title={sidebarPrefs.mode === 'collapsed' ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên'}
+            onClick={toggleSidebarCollapse}
+          >
+            {sidebarPrefs.mode === 'collapsed' ? (
+              <PanelLeftOpen size={17} aria-hidden="true" />
+            ) : (
+              <PanelLeftClose size={17} aria-hidden="true" />
+            )}
+          </button>
+        </div>
         <div className="nav-group">
           <span className="nav-label">Nghe nhạc</span>
           <nav aria-label="Nghe nhạc">
@@ -1508,49 +2217,187 @@ export default function App() {
           </nav>
         </div>
 
+        <section className="sidebar-playlists" aria-label="Danh sách phát">
+          <div className="sidebar-playlists-header">
+            <span>Danh sách phát</span>
+            <div className="sidebar-pl-actions">
+              {user && sidebarPlaylists.length >= 4 && (
+                <button
+                  type="button"
+                  className="sidebar-pl-search-btn"
+                  aria-label="Lọc danh sách phát"
+                  aria-expanded={sidebarPlFilterOpen}
+                  title="Lọc danh sách phát"
+                  onClick={() => {
+                    setSidebarPlFilterOpen((prev) => {
+                      if (prev) setSidebarPlFilter('');
+                      return !prev;
+                    });
+                  }}
+                >
+                  <Search size={14} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                ref={sidebarAddBtnRef}
+                type="button"
+                className="sidebar-pl-add"
+                aria-label="Tạo danh sách phát mới"
+                aria-expanded={!user ? guestPopoverOpen : undefined}
+                aria-controls={!user && guestPopoverOpen ? 'sidebar-auth-popover' : undefined}
+                title="Tạo danh sách phát mới"
+                onClick={handleSidebarCreatePlaylist}
+              >
+                <Plus size={16} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="sidebar-pl-expand-btn"
+                aria-label={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ danh sách phát' : 'Mở rộng danh sách phát'}
+                aria-pressed={sidebarPrefs.mode === 'expanded'}
+                title={sidebarPrefs.mode === 'expanded' ? 'Thu nhỏ danh sách phát' : 'Mở rộng danh sách phát'}
+                onClick={toggleSidebarExpand}
+              >
+                {sidebarPrefs.mode === 'expanded' ? (
+                  <Minimize2 size={14} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={14} aria-hidden="true" />
+                )}
+              </button>
+              {guestPopoverOpen && !user && (
+                <div
+                  ref={guestPopoverRef}
+                  id="sidebar-auth-popover"
+                  className="sidebar-auth-popover"
+                  aria-labelledby="sidebar-auth-popover-title"
+                  {...(supportsPopover ? { popover: 'auto' as const } : {})}
+                  style={{ left: `${guestPopoverCoords.left}px`, top: `${guestPopoverCoords.top}px` }}
+                  onToggle={(event) => {
+                    if ((event as unknown as { newState?: string }).newState === 'closed') {
+                      setGuestPopoverOpen(false);
+                    }
+                  }}
+                >
+                  <h3 id="sidebar-auth-popover-title">Tạo danh sách phát</h3>
+                  <p>Đăng nhập để tạo và lưu danh sách phát của riêng bạn</p>
+                  <div className="sidebar-auth-popover-actions">
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => closeGuestPopover(true)}
+                    >
+                      Để sau
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => {
+                        closeGuestPopover(false);
+                        goToLogin();
+                      }}
+                    >
+                      Đăng nhập
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+          {user && sidebarPlaylists.length >= 4 && sidebarPlFilterOpen && (
+            <div className="sidebar-pl-filter">
+              <Search size={13} aria-hidden="true" />
+              <input
+                type="search"
+                value={sidebarPlFilter}
+                aria-label="Lọc danh sách phát theo tên"
+                placeholder="Tìm danh sách phát..."
+                autoFocus
+                onChange={(event) => setSidebarPlFilter(event.currentTarget.value)}
+              />
+              {sidebarPlFilter && (
+                <button
+                  type="button"
+                  className="sidebar-pl-filter-clear"
+                  aria-label="Xóa lọc danh sách phát"
+                  onClick={() => setSidebarPlFilter('')}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+          {user && sidebarPlaylists.length > 0 && (
+            filteredSidebarPlaylists.length > 0 ? (
+              <ul className="sidebar-pl-list">
+                {filteredSidebarPlaylists.map((pl) => {
+                  const isActive = activeSidebarPlaylistId
+                    ? activeSidebarPlaylistId === pl.id
+                    : pathname === '/playlists' && sidebarPlaylists[0]?.id === pl.id;
+                  const isMenuOpen = sidebarMenu?.playlist.id === pl.id;
+                  return (
+                    <li
+                      key={pl.id}
+                      className={`sidebar-pl-row${isActive ? ' active' : ''}`}
+                      data-menu-open={isMenuOpen ? 'true' : undefined}
+                      onContextMenu={(event) => openSidebarMenuAtPoint(event, pl)}
+                    >
+                      <Link
+                        to={`/playlists?id=${encodeURIComponent(pl.id)}`}
+                        className={`sidebar-pl-item${isActive ? ' active' : ''}`}
+                        aria-current={isActive ? 'page' : undefined}
+                        title={pl.name}
+                      >
+                        <span className="sidebar-pl-art" aria-hidden="true">
+                          <PlaylistCoverArtwork videos={pl.videos} variant="thumb" />
+                        </span>
+                        <span className="sidebar-pl-meta">
+                          <strong className="sidebar-pl-name">{pl.name}</strong>
+                          <small className="sidebar-pl-count">{pl.videos.length} bài hát</small>
+                        </span>
+                      </Link>
+                      <button
+                        type="button"
+                        className="sidebar-pl-more sp-more-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={isMenuOpen}
+                        aria-label={`Tùy chọn cho ${pl.name}`}
+                        title="Tùy chọn"
+                        onClick={(event) => openSidebarMenuFromButton(event, pl)}
+                      >
+                        <MoreHorizontal size={15} aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="sidebar-pl-empty">Không tìm thấy danh sách phù hợp.</p>
+            )
+          )}
+          {!user && (
+            <div className="sidebar-pl-guest-card">
+              <strong>Tạo danh sách phát đầu tiên</strong>
+              <p>Lưu bài hát yêu thích và đồng bộ trên mọi thiết bị.</p>
+              <button type="button" className="sidebar-pl-guest-cta" onClick={goToLogin}>
+                Đăng nhập
+              </button>
+            </div>
+          )}
+        </section>
+
+        <div
+          className="sidebar-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Kéo để chỉnh độ rộng thanh bên"
+          title="Kéo để chỉnh độ rộng · Nháy đúp để đặt lại"
+          onPointerDown={handleSidebarResizeStart}
+          onDoubleClick={handleSidebarResizeReset}
+        />
       </aside>
 
-      {/* Workspace Column: Ambient Glow + Sticky Topbar + Main */}
-      <div className="app-center">
-        <div
-          className="ambient-artwork-glow"
-          aria-hidden="true"
-          style={activeTrack?.artwork_url ? { backgroundImage: `url(${activeTrack.artwork_url})`, opacity: 0.16 } : { opacity: 0 }}
-        />
-
-        <header className="topbar">
-          <Link className="brand" to="/" aria-label="SW Music · Trang chủ">
-            <AudioLines className="brand-glyph" size={22} aria-hidden="true" />
-            <span>SW<span> Music</span></span>
-          </Link>
-          <TopbarSearch
-            query={query}
-            onQueryChange={setQuery}
-            pathname={pathname}
-            isPaletteOpen={paletteOpen}
-            recentSearches={recentSearches}
-            onSaveRecent={saveRecentSearch}
-            onRemoveRecent={removeRecentSearch}
-            onClearRecentAll={clearRecentSearches}
-            onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
-            albums={CURATED_ALBUMS}
-            curatedTracks={allSearchableTracks}
-            libraryTracks={libraryTracksList}
-            onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
-            onPlayYouTube={openYouTube}
-            onPlayAlbum={handlePlayAlbum}
-            onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
-            onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
-          />
-          <div className="topbar-actions">
-            <Link to="/settings" className="topbar-icon" aria-label="Cài đặt" title="Cài đặt"><Settings size={19} /></Link>
-            {user ? <Link to="/account" className="btn-login account-trigger" data-account-trigger aria-label="Tài khoản" title={user.displayName}>
-              <User size={16} aria-hidden="true" /><span>{user.displayName}</span>
-            </Link> : (
-              <button type="button" className="btn-login" data-account-trigger onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
-            )}
-          </div>
-        </header>
+      {/* Workspace Column: Atmospheric Tint + Main */}
+      <div className="app-center main-stage" data-route-tint={routeTint}>
 
         {/* Main Content Area */}
         <main id="main" ref={main} tabIndex={-1}>
@@ -1584,7 +2431,7 @@ export default function App() {
                 canPlayTrack={(track) => Boolean(resolveAudio(track) || youtubeTrackSelection(track))}
                 loading={account.sessionLoading || Boolean(user && !account.favoritesReady && !account.favoritesError)}
                 loadError={account.favoritesError} onRetry={account.retryFavorites}
-                onOpenProfile={() => setIsAuthOpen(true)}
+                onOpenProfile={goToLogin}
                 onPlay={(track, context, queue, replaceQueue) => {
                   const audio = resolveAudio(track);
                   const ytVideo = youtubeTrackSelection(track);
@@ -1602,39 +2449,31 @@ export default function App() {
                 }}
                 renderTrack={renderTrackRow} />
             } />
-            <Route path="/playlists" element={
-              <YouTubePlaylistsPage
-                onPlayTracks={(tracks, playlistName, startIndex = 0, replaceQueue = true) => {
-                  const clicked = tracks[startIndex] || tracks[0];
-                  if (!clicked) return;
-                  const videos = tracks.map((t) => youtubeTrackSelection(t)).filter((v): v is YouTubeVideo => v !== null);
-                  const startVideo = youtubeTrackSelection(clicked) ?? videos[0];
-                  if (startVideo) {
-                    const collectionIds = videos.map((v) => resolveOfficialYouTubeId(v.id));
-                    const queueSlice = replaceQueue ? videos.slice(startIndex) : videos;
-                    openYouTube({
-                      ...startVideo,
-                      queue: queueSlice.length ? queueSlice : [startVideo],
-                      queueName: playlistName,
-                      replaceQueue,
-                      ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
-                    });
-                  } else {
-                    playTrack(clicked, { context_type: 'playlist', context_id: playlistName, rank: startIndex + 1 }, 'track_switched', tracks);
-                  }
-                }}
-                onPlayYouTubeVideo={(video, queue, queueName, replaceQueue = true) => {
-                  const collectionIds = queue.map((v) => resolveOfficialYouTubeId(v.id));
-                  openYouTube({
-                    ...video,
-                    queue: queue.length ? queue : [video],
-                    queueName,
-                    replaceQueue,
-                    ...(replaceQueue ? { deferAutoplay: true, collectionIds } : {}),
-                  });
-                }}
-              />
-            } />
+            <Route path="/playlists" element={playlistsRouteElement} />
+            <Route path="/playlists/:id" element={playlistsRouteElement} />
+
+            <Route
+              path="/login"
+              element={
+                <AuthPage
+                  mode="login"
+                  user={user}
+                  onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
+                  onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
+                />
+              }
+            />
+            <Route
+              path="/register"
+              element={
+                <AuthPage
+                  mode="register"
+                  user={user}
+                  onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
+                  onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
+                />
+              }
+            />
 
             <Route path="/account" element={user ? (
               <AccountPage key={user.id} user={user} onUpdateProfile={account.updateProfile} onChangePassword={account.changePassword}
@@ -1654,7 +2493,7 @@ export default function App() {
               <section className="account-page" aria-labelledby="signed-out-account-title">
                 <header className="account-page-header"><h1 id="signed-out-account-title">Tài khoản</h1></header>
                 <p>{account.sessionLoading ? 'Đang kiểm tra phiên đăng nhập…' : account.sessionError || 'Đăng nhập để quản lý hồ sơ và bài yêu thích.'}</p>
-                <button type="button" className="account-primary" onClick={() => setIsAuthOpen(true)}>Đăng nhập</button>
+                <button type="button" className="account-primary" onClick={goToLogin}>Đăng nhập</button>
               </section>
             )} />
 
@@ -1707,7 +2546,10 @@ export default function App() {
                     <p>Khi nghe audio trực tiếp, dùng <kbd>Space</kbd> để phát hoặc tạm dừng, <kbd>Ctrl + ←</kbd> và <kbd>Ctrl + →</kbd> để đổi bài, <kbd>Ctrl + ↑</kbd> và <kbd>Ctrl + ↓</kbd> để chỉnh âm lượng, <kbd>M</kbd> để bật hoặc tắt tiếng.</p>
                     <label><input type="checkbox" checked={extendedPlayer} onChange={(event) => {
                       setExtendedPlayer(event.currentTarget.checked);
-                      if (!event.currentTarget.checked) { setIsLyricsOpen(false); setIsMobileSheetOpen(false); }
+                      if (!event.currentTarget.checked) {
+                        setRightPanelState((prev) => (prev.mode === 'lyrics' ? { mode: 'none', direction: 'none' } : prev));
+                        setIsMobileSheetOpen(false);
+                      }
                     }} /> Hiện màn hình đang phát và lời bài hát</label>
                   </section>
                   <section className="settings-panel">
@@ -1760,7 +2602,7 @@ export default function App() {
         queueOpen={queueOpen}
         onToggleQueue={toggleQueue}
         onOpenMobileSheet={() => setIsMobileSheetOpen(true)}
-        onToggleLyrics={() => { setQueueOpen(false); setIsLyricsOpen(!isLyricsOpen); }}
+        onToggleLyrics={() => toggleRightPanel('lyrics')}
         lyricsOpen={showLyricsRail}
         liked={currentLiked}
         onFavorite={favoriteCurrent}
@@ -1768,7 +2610,7 @@ export default function App() {
         onToggleShuffle={toggleShuffle}
         repeat={repeat}
         onCycleRepeat={handleCycleRepeat}
-        shortcutsEnabled={!isAuthOpen && !isMobileSheetOpen}
+        shortcutsEnabled={!isAuthScreen && !isMobileSheetOpen}
         youtube={youtubePlayback}
         onYouTubeSeek={(seconds) => youtubeControls.current?.seek(seconds)}
         onYouTubeVolume={handleVolumeChange}
@@ -1798,26 +2640,92 @@ export default function App() {
         />
       )}
 
-      {queueOpen && (
-        <QueuePanel
-          current={currentTrack}
-          upcoming={activeUpcoming}
-          playing={activePlaying}
-          onClose={closeQueuePanel}
-          onPlay={handleQueuePlay}
-          onReorder={reorderQueuedTrack}
-          onRemove={removeQueuedTrack}
-          onPlayRecent={handleQueuePlayRecent}
-          recentPlayed={recentPlayed}
-          favorites={favorites}
-          onToggleFavorite={toggleFavorite}
-          onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
-          onNavigate={(to) => navigate(to)}
-          onNotify={showToast}
-          onResolvePlay={handleBotPlay}
-          onResolveQueue={handleBotQueue}
-        />
-      )}
+      {/* Unified Right Panel Shell (Queue · Lyrics · Add to Playlist) */}
+      <div
+        className="right-panel-backdrop"
+        data-open={effectiveRightPanelMode !== 'none' ? 'true' : 'false'}
+        aria-hidden="true"
+        onClick={closeRightPanel}
+      />
+      <aside
+        className="right-panel-shell"
+        data-mode={effectiveRightPanelMode}
+        data-direction={effectiveRightPanelDirection}
+        data-open={effectiveRightPanelMode !== 'none' ? 'true' : 'false'}
+        aria-label={
+          effectiveRightPanelMode === 'queue'
+            ? 'Hàng đợi'
+            : effectiveRightPanelMode === 'lyrics'
+              ? 'Lời bài hát'
+              : effectiveRightPanelMode === 'playlist-add'
+                ? 'Thêm vào danh sách phát'
+                : 'Khung phụ'
+        }
+        inert={effectiveRightPanelMode === 'none' ? true : undefined}
+      >
+        <div className="right-panel-inner">
+          {effectiveRightPanelMode !== 'none' && (
+            <div className="right-panel-stage" data-direction={effectiveRightPanelDirection} key={effectiveRightPanelMode}>
+              {effectiveRightPanelMode === 'queue' && (
+                <QueuePanel
+                  embedded
+                  current={currentTrack}
+                  upcoming={activeUpcoming}
+                  playing={activePlaying}
+                  collectionName={youtubeSelection?.queueName}
+                  userId={user?.id ?? null}
+                  onRequireAuth={goToLogin}
+                  onClose={closeQueuePanel}
+                  onPlay={handleQueuePlay}
+                  onReorder={reorderQueuedTrack}
+                  onRemove={removeQueuedTrack}
+                  onPlayRecent={handleQueuePlayRecent}
+                  recentPlayed={recentPlayed}
+                  favorites={favorites}
+                  onToggleFavorite={toggleFavorite}
+                  onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
+                  onNavigate={(to) => navigate(to)}
+                  onNotify={showToast}
+                  onResolvePlay={handleBotPlay}
+                  onResolveQueue={handleBotQueue}
+                />
+              )}
+
+              {effectiveRightPanelMode === 'lyrics' && (
+                <section className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
+                  <header className="lyrics-rail-header">
+                    <div>
+                      <h2 id="lyrics-rail-heading">Lời bài hát</h2>
+                      {activeTrack && <p title={activeTrack.title}>{activeTrack.title}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-icon sp-queue-close-btn"
+                      onClick={closeRightPanel}
+                      aria-label="Đóng lời bài hát"
+                      title="Đóng (Esc)"
+                    >
+                      <X size={18} aria-hidden="true" />
+                    </button>
+                  </header>
+                  <SyncedLyricsView embedded track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
+                </section>
+              )}
+
+              {effectiveRightPanelMode === 'playlist-add' && (
+                <AddToPlaylistPanel
+                  userId={currentOwnerId}
+                  playlist={activeAddPlaylist}
+                  favorites={favorites}
+                  onClose={closeRightPanel}
+                  onNotify={showToast}
+                  onPlaylistUpdated={() => setSidebarPlaylists(readPersonalPlaylists(currentOwnerId))}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
 
       <CommandPaletteSearch
         isOpen={paletteOpen}
@@ -1833,21 +2741,6 @@ export default function App() {
         onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
         onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
       />
-
-      {showLyricsRail && (
-        <aside className="lyrics-rail" id="desktop-lyrics" aria-labelledby="lyrics-rail-heading">
-          <header className="lyrics-rail-header">
-            <div>
-              <h2 id="lyrics-rail-heading">Đang phát</h2>
-              {activeTrack && <p title={activeTrack.title}>{activeTrack.title}</p>}
-            </div>
-            <button type="button" className="ctrl-btn" onClick={closeLyrics} aria-label="Đóng lời bài hát">
-              <X size={19} />
-            </button>
-          </header>
-          <SyncedLyricsView track={activeTrack} position={activePosition} duration={activeDuration} onSeek={activeSeek} />
-        </aside>
-      )}
 
       {/* Mobile Navigation Bar */}
       <nav className="mobile-nav" aria-label="Điều hướng trên điện thoại">
@@ -1893,19 +2786,112 @@ export default function App() {
         onRetry={youtubeSelection ? () => youtubeControls.current?.toggle() : () => player.toggle()}
       />
 
-      {/* Authentication Modal */}
-      <AuthModal
-        isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
-        onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
-      />
+      {/* Sidebar Playlist Context Menu */}
+      {sidebarMenu && user && (
+        <div
+          ref={sidebarMenuRef}
+          className="sp-ctx-menu"
+          role="menu"
+          {...(supportsPopover ? { popover: 'auto' as const } : {})}
+          aria-label={`Tùy chọn cho ${sidebarMenu.playlist.name}`}
+          style={{ left: `${sidebarMenuCoords.left}px`, top: `${sidebarMenuCoords.top}px` }}
+          onToggle={(event) => {
+            if ((event as unknown as { newState?: string }).newState === 'closed') {
+              setSidebarMenu(null);
+            }
+          }}
+          onKeyDown={handleSidebarMenuKeyDown}
+        >
+          <button
+            type="button"
+            className="sp-ctx-item"
+            role="menuitem"
+            disabled={sidebarMenu.playlist.videos.length === 0}
+            onClick={() => {
+              const target = sidebarMenu.playlist;
+              closeSidebarMenu(false);
+              const tracks = target.videos.map((v) => playlistItemToTrack(v, target.name));
+              handlePlayPlaylistTracks(tracks, target.name, 0, true);
+            }}
+          >
+            <Play size={15} aria-hidden="true" />
+            <span>Phát tất cả</span>
+          </button>
+
+          <button
+            type="button"
+            className="sp-ctx-item"
+            role="menuitem"
+            disabled={sidebarMenu.playlist.videos.length === 0}
+            onClick={() => {
+              const target = sidebarMenu.playlist;
+              closeSidebarMenu(false);
+              handleAddPlaylistToQueue(target);
+            }}
+          >
+            <ListPlus size={15} aria-hidden="true" />
+            <span>Thêm vào hàng đợi</span>
+          </button>
+
+          <button
+            type="button"
+            className="sp-ctx-item"
+            role="menuitem"
+            onClick={() => {
+              const target = sidebarMenu.playlist;
+              closeSidebarMenu(false);
+              navigate(`/playlists?id=${encodeURIComponent(target.id)}&edit=1`);
+            }}
+          >
+            <Pencil size={15} aria-hidden="true" />
+            <span>Sửa thông tin chi tiết</span>
+          </button>
+
+          <hr className="sp-ctx-sep" />
+
+          <button
+            type="button"
+            className="sp-ctx-item is-danger"
+            role="menuitem"
+            onClick={() => {
+              const target = sidebarMenu.playlist;
+              closeSidebarMenu(false);
+              handleSidebarDeletePlaylist(target);
+            }}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            <span>Xóa danh sách phát</span>
+          </button>
+        </div>
+      )}
 
       {/* Toast Notice */}
-      {toastMessage && (
-        <div className="toast-notice" role="status" aria-live="polite">
-          <CheckCircle size={18} color="var(--accent)" />
-          <span>{toastMessage}</span>
+      {toastNotice && (
+        <div
+          className={`toast-notice${toastNotice.actionLabel ? ' has-action' : ''}`}
+          role="status"
+          aria-live="polite"
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocusCapture={() => setToastPaused(true)}
+          onBlurCapture={() => setToastPaused(false)}
+        >
+          <CheckCircle size={16} className="toast-icon" aria-hidden="true" />
+          <span className="toast-message">{toastNotice.message}</span>
+          {toastNotice.actionLabel && toastNotice.onAction && (
+            <button
+              type="button"
+              className="toast-action-btn"
+              onClick={() => {
+                const action = toastNotice.onAction;
+                setToastNotice(null);
+                setToastPaused(false);
+                action?.();
+              }}
+            >
+              {toastNotice.actionLabel}
+            </button>
+          )}
         </div>
       )}
 

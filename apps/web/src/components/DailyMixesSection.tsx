@@ -1,23 +1,10 @@
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Disc3, Play, Shuffle } from 'lucide-react';
-import type { Track } from '@swmusic/contracts';
 import { generateDailyMixes, getTodayDateString, millisecondsUntilVietnamDayChanges } from '../player/dailyMixEngine';
-import { cleanMusicTitle, youtubeTrackSelection, type YouTubeSelection } from '../player/trackSources';
-import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
-import { ALL_CURATED_SHELVES } from '../data/curatedTracks';
+import { youtubeTrackSelection, type YouTubeSelection } from '../player/trackSources';
 import './dailyMixes.css';
 
 const storageKey = 'swmusic.daily-mix.v3';
-
-const JUNK_TITLE_REGEX = /tuyển\s*tập|liên\s*khúc|\b\d+\s*bài|top\s*\d+|cover|guitar\s*cover|nhạc\s*không\s*lời|karaoke|beat\s*chuẩn|mashup\s*\d+/i;
-
-function isValidSingleSong(item: any): boolean {
-  const title = (item.title || '').trim();
-  const durationSec = (item.duration_ms || 210000) / 1000;
-  if (!title || durationSec < 30 || durationSec > 420) return false;
-  if (JUNK_TITLE_REGEX.test(title)) return false;
-  return true;
-}
 
 function readMix(day: string) {
   try {
@@ -39,10 +26,7 @@ export const DailyMixesSection = memo(function DailyMixesSection({
   recentTrackIds?: string[];
 }) {
   const [{ day, variant }, setMix] = useState(() => readMix(getTodayDateString()));
-  const [freshTracksByMix, setFreshTracksByMix] = useState<Record<string, Track[]>>({});
   const [excludeSnapshot, setExcludeSnapshot] = useState<string[]>(() => recentTrackIds ?? []);
-  const seenIdsRef = useRef<Set<string>>(new Set());
-  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let timer: number;
@@ -57,36 +41,13 @@ export const DailyMixesSection = memo(function DailyMixesSection({
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', refreshDay);
-      abortRef.current?.abort();
     };
   }, []);
 
-  const baseMixes = useMemo(
+  const mixes = useMemo(
     () => generateDailyMixes(day, variant, { excludeTrackIds: excludeSnapshot }),
     [day, variant, excludeSnapshot]
   );
-
-  useEffect(() => {
-    for (const mix of baseMixes) {
-      for (const t of mix.tracks) {
-        if (t.youtube_id) seenIdsRef.current.add(t.youtube_id);
-      }
-    }
-  }, [baseMixes]);
-
-  const mixes = useMemo(() => {
-    return baseMixes.map((mix) => {
-      const freshForMix = freshTracksByMix[mix.id];
-      if (freshForMix && freshForMix.length >= 4) {
-        return {
-          ...mix,
-          coverImage: freshForMix[0]?.artwork_url || mix.coverImage,
-          tracks: freshForMix.slice(0, 8),
-        };
-      }
-      return mix;
-    });
-  }, [baseMixes, freshTracksByMix]);
 
   function reroll() {
     const today = getTodayDateString();
@@ -100,53 +61,6 @@ export const DailyMixesSection = memo(function DailyMixesSection({
     } catch {
       // Keep the new selection for this tab even when storage is unavailable.
     }
-
-    // Cancel any in-flight reroll request
-    abortRef.current?.abort();
-
-    // Generate instant clean variants purely from verified single tracks of each mood
-    // Excludes tracks currently displayed on the same Daily Mix
-    const currentDisplayedIds = new Set<string>();
-    for (const m of mixes) {
-      for (const t of m.tracks) {
-        if (t.id) currentDisplayedIds.add(t.id);
-        if (t.youtube_id) currentDisplayedIds.add(t.youtube_id);
-      }
-    }
-
-    const vpopAlbums = CURATED_ALBUMS.filter((a) => a.category === 'vpop' || a.category === 'indie');
-    const intlAlbums = CURATED_ALBUMS.filter((a) => a.category === 'international');
-    const kpopAlbums = CURATED_ALBUMS.filter((a) => a.category === 'kpop');
-
-    const vpopShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.category === 'vpop').flatMap((s) => s.tracks);
-    const genzShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.id === 'vpop_hot_trend' || s.id === 'indie_viet_chill').flatMap((s) => s.tracks);
-    const intlShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.category === 'international').flatMap((s) => s.tracks);
-    const kpopShelfTracks = ALL_CURATED_SHELVES.filter((s) => s.id.includes('kpop') || s.id.includes('asian')).flatMap((s) => s.tracks);
-
-    const makeCuratedTracks = (albums: typeof CURATED_ALBUMS, extraTracks: Track[], seedOffset: number) => {
-      const fromAlbums = albums.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
-      const combined = [...fromAlbums, ...extraTracks];
-      const valid = combined.filter(isValidSingleSong);
-      const unique = new Map<string, Track>();
-      for (const t of valid) {
-        if (t.id && !unique.has(t.id)) unique.set(t.id, t);
-      }
-      const allUnique = [...unique.values()];
-      const unshown = allUnique.filter((t) => !currentDisplayedIds.has(t.id) && (!t.youtube_id || !currentDisplayedIds.has(t.youtube_id)));
-      const pool = unshown.length >= 8 ? unshown : allUnique;
-      const offset = (nextVariant * 3 + seedOffset) % Math.max(1, pool.length);
-      const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
-      return rotated.slice(0, 8);
-    };
-
-    const newMixTracks: Record<string, Track[]> = {
-      daily_mix_vpop: makeCuratedTracks(vpopAlbums, vpopShelfTracks, 1),
-      daily_mix_genz: makeCuratedTracks(vpopAlbums, genzShelfTracks, 3),
-      daily_mix_international: makeCuratedTracks(intlAlbums, intlShelfTracks, 5),
-      daily_mix_asian: makeCuratedTracks(kpopAlbums, kpopShelfTracks, 7),
-    };
-
-    setFreshTracksByMix(newMixTracks);
   }
 
   return (
@@ -188,6 +102,7 @@ export const DailyMixesSection = memo(function DailyMixesSection({
                       src={mix.coverImage}
                       alt=""
                       loading="lazy"
+                      className={mix.coverImage.includes('i.ytimg.com') ? 'is-yt-crop' : undefined}
                       onError={({ currentTarget: image }) => { image.hidden = true; }}
                     />
                   )}

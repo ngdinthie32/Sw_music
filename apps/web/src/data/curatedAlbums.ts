@@ -72,7 +72,55 @@ function albTrk(
   };
 }
 
-export const CURATED_ALBUMS: AlbumDetailData[] = [
+export function normalizeCuratedAlbum(album: AlbumDetailData): AlbumDetailData {
+  const tracks = album.tracks ?? [];
+  const total_tracks = tracks.length;
+  const swmusic_tracks_count = total_tracks;
+  const total_duration_ms = tracks.reduce(
+    (sum, track) => sum + (Number.isFinite(track.duration_ms) ? track.duration_ms : 0),
+    0,
+  );
+  const total_album_plays = tracks.reduce(
+    (sum, track) => sum + (Number.isFinite(track.play_count) ? track.play_count : 0),
+    0,
+  );
+  let topTrack: AlbumTrackItem | null = null;
+  for (const track of tracks) {
+    if (!topTrack || track.play_count > topTrack.play_count) {
+      topTrack = track;
+    }
+  }
+  const max_track_plays = topTrack ? topTrack.play_count : 0;
+  const top_track_title = topTrack ? topTrack.title : album.top_track_title;
+  const hit_concentration_ratio_pct =
+    total_album_plays > 0
+      ? Math.round((max_track_plays / total_album_plays) * 1000) / 10
+      : null;
+  const concentration_tier =
+    hit_concentration_ratio_pct === null
+      ? 'Chưa có dữ liệu'
+      : hit_concentration_ratio_pct < 25
+        ? 'Phân bổ đều'
+        : hit_concentration_ratio_pct < 50
+          ? 'Tập trung trung bình'
+          : hit_concentration_ratio_pct < 75
+            ? 'Tập trung cao'
+            : 'Tập trung rất cao';
+
+  return {
+    ...album,
+    total_tracks,
+    swmusic_tracks_count,
+    total_duration_ms,
+    total_album_plays,
+    max_track_plays,
+    top_track_title,
+    hit_concentration_ratio_pct,
+    concentration_tier,
+  };
+}
+
+const RAW_CURATED_ALBUMS: AlbumDetailData[] = [
   // 1. Phùng Khánh Linh - CITOPIA
   {
     release_id: 'album_citopia',
@@ -838,10 +886,12 @@ export const CURATED_ALBUMS: AlbumDetailData[] = [
       albTrk('jungkook', 8, 'Somebody', 'Jung Kook', 168000, 'ONxOGXC_YNk', 330000),
       albTrk('jungkook', 9, 'Too Sad to Dance', 'Jung Kook', 175000, 'uQ9A0xF7lAM', 360000),
       albTrk('jungkook', 10, 'Shot Glass of Tears', 'Jung Kook', 167000, 'vpnQilFlc_4', 340000),
-      albTrk('jungkook', 11, 'Seven (Clean Ver.)', 'Jung Kook ft. Latto', 184000, 'QU9c0053UAU', 450000)
+      albTrk('jungkook', 11, 'Seven (Clean Ver.)', 'Jung Kook ft. Latto', 184000, '1QYBiNRu1ok', 450000)
     ]
   }
 ];
+
+export const CURATED_ALBUMS: AlbumDetailData[] = RAW_CURATED_ALBUMS.map(normalizeCuratedAlbum);
 
 export function getCuratedAlbumById(id: string): AlbumDetailData | null {
   return CURATED_ALBUMS.find((a) => a.release_id === id) ?? null;

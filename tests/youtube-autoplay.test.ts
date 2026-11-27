@@ -1,5 +1,11 @@
 import {describe, expect, it} from 'vitest';
-import {fillSlidingWindowQueue, nextYouTubeSongs, shuffleYouTubeQueue, transitionYouTubeQueue} from '../apps/web/src/player/youtubeAutoplay';
+import {
+  COLLECTION_AUTOPLAY_THRESHOLD,
+  fillSlidingWindowQueue,
+  nextYouTubeSongs,
+  shuffleYouTubeQueue,
+  transitionYouTubeQueue,
+} from '../apps/web/src/player/youtubeAutoplay';
 
 const songIds = ['AAAAAAAAAAA', 'BBBBBBBBBBB', 'CCCCCCCCCCC', 'DDDDDDDDDDD'];
 const pool = songIds.map((id) => ({id, title: id}));
@@ -106,16 +112,112 @@ describe('transitionYouTubeQueue', () => {
     expect(upcomingIds.length).toBe(50);
   });
 
-  it('defers fillSlidingWindowQueue while remaining album tracks exist when deferAutoplay=true, and fills 50 non-album tracks from the last track', () => {
-    const album6 = Array.from({ length: 6 }, (_, i) => mkVideo(`ALB0000000${i + 1}`, false, 'Album Artist'));
-    const albumIds = album6.map((v) => v.id);
+  it('defers fillSlidingWindowQueue while remaining collection tracks exceed COLLECTION_AUTOPLAY_THRESHOLD (7), then fills to 50 once <= 7', () => {
+    expect(COLLECTION_AUTOPLAY_THRESHOLD).toBe(7);
+    const album15 = Array.from({ length: 15 }, (_, i) => mkVideo(`ALB000000${String(i + 1).padStart(2, '0')}`, false, 'Album Artist'));
+    const albumIds = album15.map((v) => v.id);
+    const albumIdSet = new Set(albumIds);
     const pool120 = [
-      ...album6,
+      ...album15,
       ...Array.from({ length: 120 }, (_, i) => mkVideo(`PL${String(i).padStart(9, '0')}`, false, `Pool Artist ${i % 10}`)),
     ];
 
-    // 1. Start playing track #1 with deferAutoplay: true -> upcoming has ONLY #2..#6 (length 5)
-    const startRes = transitionYouTubeQueue({
+    // 1. Play track #1 (14 remaining > 7) -> upcoming has ONLY #2..#15 (length 14), 100% fromCollection: true
+    const atTrack1 = transitionYouTubeQueue({
+      currentQueue: [],
+      currentSlot: 0,
+      hasActiveSession: false,
+      selection: {
+        ...album15[0],
+        queue: album15,
+        replaceQueue: true,
+        deferAutoplay: true,
+        collectionIds: albumIds,
+      },
+      pool: pool120,
+      seenHistory: [],
+      unavailableIds: new Set(),
+      continuous: true,
+    });
+
+    expect(atTrack1.deferAutoplayActive).toBe(true);
+    const up1 = atTrack1.queue.slice(atTrack1.currentSlot + 1);
+    expect(up1).toHaveLength(14);
+    expect(up1.every((v) => v.fromCollection === true)).toBe(true);
+
+    // 2. Track #7 (8 remaining > 7) -> still pure album upcoming (length 8)
+    const atTrack7 = transitionYouTubeQueue({
+      currentQueue: album15,
+      currentSlot: 5,
+      hasActiveSession: true,
+      selection: {
+        ...album15[6],
+        queue: album15.slice(6),
+        replaceQueue: true,
+        deferAutoplay: true,
+        collectionIds: albumIds,
+      },
+      pool: pool120,
+      seenHistory: [],
+      unavailableIds: new Set(),
+      continuous: true,
+    });
+    expect(atTrack7.deferAutoplayActive).toBe(true);
+    const up7 = atTrack7.queue.slice(atTrack7.currentSlot + 1);
+    expect(up7).toHaveLength(8);
+    expect(up7.every((v) => v.fromCollection === true)).toBe(true);
+
+    // 3. Track #8 (7 remaining <= 7) -> immediately fills 50 (7 album fromCollection:true + 43 radio fromCollection:false, 0 album dup)
+    const atTrack8 = transitionYouTubeQueue({
+      currentQueue: album15,
+      currentSlot: 6,
+      hasActiveSession: true,
+      selection: {
+        ...album15[7],
+        queue: album15.slice(7),
+        replaceQueue: true,
+        deferAutoplay: true,
+        collectionIds: albumIds,
+      },
+      pool: pool120,
+      seenHistory: [],
+      unavailableIds: new Set(),
+      continuous: true,
+    });
+    expect(atTrack8.deferAutoplayActive).toBe(false);
+    for (const id of albumIds) {
+      expect(atTrack8.seenHistory).toContain(id);
+    }
+    const up8 = atTrack8.queue.slice(atTrack8.currentSlot + 1);
+    expect(up8).toHaveLength(50);
+    expect(up8.slice(0, 7).every((v) => v.fromCollection === true && albumIdSet.has(v.id))).toBe(true);
+    expect(up8.slice(7).every((v) => v.fromCollection === false && v.manual === false && !albumIdSet.has(v.id))).toBe(true);
+
+    // 4. Repeat='all' at track #8/15 -> does NOT load external tracks, keeps only remaining album tracks
+    const atTrack8Repeat = transitionYouTubeQueue({
+      currentQueue: album15,
+      currentSlot: 6,
+      hasActiveSession: true,
+      selection: {
+        ...album15[7],
+        queue: album15.slice(7),
+        replaceQueue: true,
+        deferAutoplay: true,
+        collectionIds: albumIds,
+      },
+      pool: pool120,
+      seenHistory: [],
+      unavailableIds: new Set(),
+      continuous: true,
+      repeat: 'all',
+    });
+    expect(atTrack8Repeat.deferAutoplayActive).toBe(true);
+    expect(atTrack8Repeat.queue.slice(1)).toHaveLength(7);
+    expect(atTrack8Repeat.queue.slice(1).every((v) => v.fromCollection === true)).toBe(true);
+
+    // 5. Short album <= 8 tracks (e.g. 6 tracks -> 5 remaining <= 7) fills immediately at track #1 with 0 overlap
+    const album6 = album15.slice(0, 6);
+    const shortRes = transitionYouTubeQueue({
       currentQueue: [],
       currentSlot: 0,
       hasActiveSession: false,
@@ -124,44 +226,18 @@ describe('transitionYouTubeQueue', () => {
         queue: album6,
         replaceQueue: true,
         deferAutoplay: true,
-        collectionIds: albumIds,
+        collectionIds: album6.map((v) => v.id),
       },
       pool: pool120,
       seenHistory: [],
       unavailableIds: new Set(),
       continuous: true,
     });
-
-    expect(startRes.deferAutoplayActive).toBe(true);
-    expect(startRes.queue.map((v) => v.id)).toEqual(albumIds);
-    expect(startRes.queue.slice(startRes.currentSlot + 1)).toHaveLength(5);
-
-    // 2. Open directly from track #6 (the last album track) -> flushes all 6 album IDs into seenHistory and fills 50 non-album tracks
-    const lastRes = transitionYouTubeQueue({
-      currentQueue: album6,
-      currentSlot: 0,
-      hasActiveSession: true,
-      selection: {
-        ...album6[5],
-        queue: [album6[5]],
-        replaceQueue: true,
-        deferAutoplay: true,
-        collectionIds: albumIds,
-      },
-      pool: pool120,
-      seenHistory: [],
-      unavailableIds: new Set(),
-      continuous: true,
-    });
-
-    expect(lastRes.deferAutoplayActive).toBe(false);
-    for (const id of albumIds) {
-      expect(lastRes.seenHistory).toContain(id);
-    }
-    const lastUpcoming = lastRes.queue.slice(lastRes.currentSlot + 1);
-    expect(lastUpcoming).toHaveLength(50);
-    const albumIdSet = new Set(albumIds);
-    expect(lastUpcoming.some((v) => albumIdSet.has(v.id))).toBe(false);
+    expect(shortRes.deferAutoplayActive).toBe(false);
+    const shortUp = shortRes.queue.slice(1);
+    expect(shortUp).toHaveLength(50);
+    expect(shortUp.slice(0, 5).every((v) => v.fromCollection === true)).toBe(true);
+    expect(shortUp.slice(5).every((v) => v.fromCollection === false && !new Set(album6.map((x) => x.id)).has(v.id))).toBe(true);
   });
 
   it('shuffles only non-manual upcoming tracks and restores original order when disabled', () => {

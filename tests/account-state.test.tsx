@@ -6,6 +6,13 @@ import type {Track} from '@swmusic/contracts';
 
 vi.mock('../apps/web/src/analytics/client', () => ({configureTracking: vi.fn()}));
 import {useAccountState} from '../apps/web/src/account/useAccountState';
+import {
+  createInstantPersonalPlaylist,
+  deletePersonalPlaylist,
+  readPersonalPlaylists,
+  restorePersonalPlaylist,
+  savePersonalPlaylists,
+} from '../apps/web/src/player/personalPlaylists';
 
 const first = {id: '10000000-0000-4000-8000-000000000001', email: 'first@example.test', displayName: 'First'};
 const second = {id: '10000000-0000-4000-8000-000000000002', email: 'second@example.test', displayName: 'Second'};
@@ -79,4 +86,36 @@ it('preserves the active account when the favorites quota rejects a scoped JSON 
   expect(account.user).toEqual(first);
   expect(account.favoritesReady).toBe(true);
   expect(fetchMock.mock.calls.filter(([path]) => path === '/api/auth/session')).toHaveLength(1);
+});
+
+it('deletes and restores a user playlist at its original index with full metadata and tracks', () => {
+  window.localStorage.clear();
+  savePersonalPlaylists(first.id, [
+    {
+      id: 'pl_a',
+      name: 'Danh sách đầu',
+      description: 'Mô tả gốc',
+      videos: [
+        {id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans', duration_ms: 200000, added_at: 111},
+        {id: 'I-Y4kN5LXy8', title: 'Đêm', artist: 'Sơn Tùng', duration_ms: 190000, added_at: 222},
+      ],
+    },
+    {id: 'pl_b', name: 'Danh sách hai', videos: []},
+  ]);
+
+  const created = createInstantPersonalPlaylist(first.id)!;
+  expect(created.name).toBe('Danh sách phát của tôi #1');
+  const [removed] = readPersonalPlaylists(first.id);
+  expect(deletePersonalPlaylist(first.id, 'pl_a')).toBe(true);
+  expect(readPersonalPlaylists(first.id).map((p) => p.id)).toEqual(['pl_b', created.id]);
+
+  const restored = restorePersonalPlaylist(first.id, removed, 0);
+  expect(restored).not.toBeNull();
+  const afterRestore = readPersonalPlaylists(first.id);
+  expect(afterRestore.map((p) => p.id)).toEqual(['pl_a', 'pl_b', created.id]);
+  expect(afterRestore[0].description).toBe('Mô tả gốc');
+  expect(afterRestore[0].videos).toHaveLength(2);
+  expect(afterRestore[0].videos[0].added_at).toBe(111);
+  // Restoring does not leak into another account
+  expect(readPersonalPlaylists(second.id)).toEqual([]);
 });

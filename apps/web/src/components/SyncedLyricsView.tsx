@@ -16,9 +16,10 @@ interface SyncedLyricsViewProps {
   position: number;
   duration?: number;
   onSeek?: (seconds: number) => void;
+  embedded?: boolean;
 }
 
-export function SyncedLyricsView({track, position, duration = 0, onSeek}: SyncedLyricsViewProps) {
+export function SyncedLyricsView({track, position, duration = 0, onSeek, embedded = false}: SyncedLyricsViewProps) {
   const activeLineRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const userScrollingRef = useRef(false);
@@ -121,18 +122,22 @@ export function SyncedLyricsView({track, position, duration = 0, onSeek}: Synced
   };
 
   return (
-    <section className="synced-lyrics-panel" aria-label="Lời bài hát">
+    <section className={embedded ? 'synced-lyrics-panel is-embedded' : 'synced-lyrics-panel'} aria-label="Lời bài hát">
       <div className="synced-lyrics-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: '8px'}}>
-          <Mic2 size={16} color="var(--accent)" />
-          <span style={{fontWeight: 600, fontSize: '13.5px', color: 'var(--text)'}}>
-            Lời bài hát
-          </span>
-          {lyrics.length > 0 && <span className="source-badge" style={{fontSize: '10px'}}>{source}</span>}
+        <div className="synced-lyrics-title-row">
+          {!embedded && (
+            <>
+              <Mic2 size={16} color="var(--accent)" aria-hidden="true" />
+              <span className="synced-lyrics-heading">Lời bài hát</span>
+            </>
+          )}
+          {lyrics.length > 0 && <span className="source-badge synced-lyrics-source">{source}</span>}
         </div>
-        {lyrics.length > 0 && <span style={{fontSize: '11px', color: 'var(--muted)'}}>
-          Chọn một câu để tua đến đoạn đó
-        </span>}
+        {lyrics.length > 0 && (
+          <span className="synced-lyrics-hint">
+            Chọn câu để tua
+          </span>
+        )}
       </div>
 
       {lyrics.length === 0 && !trackRemote?.status && <p className="lyrics-rail-empty">{track ? 'Bài này chưa có lời đồng bộ.' : 'Chọn một bài hát để xem lời.'}</p>}

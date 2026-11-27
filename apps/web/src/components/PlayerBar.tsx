@@ -216,7 +216,7 @@ export function PlayerBar({
             <strong title={title}>{title ?? 'Chọn một bài để nghe'}</strong>
             <span title={artist}>{artist ?? 'Khám phá âm nhạc độc lập.'}</span>
             {isYouTube ? (
-              <span className="attribution-badge" style={{ fontSize: '10px', color: 'var(--accent)', fontWeight: 600 }}>
+              <span className="attribution-badge player-source-tag">
                 YouTube
               </span>
             ) : (
@@ -402,6 +402,9 @@ export function PlayerBar({
         </div>
       )}
       {!isYouTube && state.error && !phaseMessage && <p className="player-error" role="alert">{state.error}</p>}
+      <div className="mini-player-progress" aria-hidden="true">
+        <span style={{ transform: `scaleX(${duration > 0 ? Math.min(1, Math.max(0, position / duration)) : 0})` }} />
+      </div>
     </footer>
   );
 }

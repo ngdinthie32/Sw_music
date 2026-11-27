@@ -3,14 +3,49 @@ import { isMusicTrackCandidate, type PlaybackContext, type Track } from '@swmusi
 import type { AlbumDetailData, AlbumTrackItem } from './AlbumDetailView';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
 import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS } from '../data/curatedTracks';
+import { youtubeCuratedSongPool } from '../data/youtubeDiscoveryCatalog';
 import { normalizeMusicQuery, openCatalogShelves } from '../data/openCatalog';
 import {
   cleanMusicTitle,
   parseYouTubeSelection,
   resolveOfficialYouTubeId,
+  toYouTubeTrack,
   youtubeTrackSelection,
   type YouTubeSelection,
 } from '../player/trackSources';
+
+export function buildSearchableCatalogTracks(): Track[] {
+  const seen = new Set<string>();
+  const list: Track[] = [];
+  const pushTrack = (track: Track) => {
+    const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
+    const key = (track.provider === 'youtube' || track.youtube_id) && rawYt
+      ? `yt:${resolveOfficialYouTubeId(rawYt)}`
+      : `id:${track.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(track);
+    }
+  };
+  for (const track of ALL_HOT_TRACKS) pushTrack(track);
+  for (const shelf of ALL_CURATED_SHELVES) {
+    for (const track of shelf.tracks) pushTrack(track);
+  }
+  for (const album of CURATED_ALBUMS) {
+    for (const t of albumTracksToAllPlayable(album.tracks ?? [], album.cover_url)) {
+      pushTrack({ ...t, album: t.album ?? album.release_title });
+    }
+  }
+  for (const video of youtubeCuratedSongPool) {
+    pushTrack(toYouTubeTrack(video, (video.duration_ms ?? 210000) / 1000));
+  }
+  for (const shelf of openCatalogShelves) {
+    for (const track of shelf.tracks) {
+      pushTrack({ ...track, album: track.album ?? shelf.title });
+    }
+  }
+  return list;
+}
 
 export interface OnlineAlbumResult {
   id: string;

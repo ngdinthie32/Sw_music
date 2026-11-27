@@ -4,6 +4,7 @@ import type { YouTubeSelection, YouTubeVideo } from './trackSources';
 export const TARGET_UPCOMING = 50;
 export const MAX_HISTORY = 20;
 export const MAX_SEEN_HISTORY = 120;
+export const COLLECTION_AUTOPLAY_THRESHOLD = 7;
 
 const maxBatchSize = 12;
 
@@ -231,7 +232,7 @@ export function fillSlidingWindowQueue(
     const pickedNormId = resolveOfficialYouTubeId(picked.id);
     activeIds.add(picked.id);
     activeIds.add(pickedNormId);
-    appended.push({ ...picked, manual: false });
+    appended.push({ ...picked, manual: false, fromCollection: false });
     lastArtist = primaryArtistKey(picked.artist);
   }
 
@@ -253,6 +254,7 @@ function toCleanYouTubeVideo(video: YouTubeVideo, manual = false): YouTubeVideo 
     ...(video.artwork_url !== undefined ? { artwork_url: video.artwork_url } : {}),
     ...(video.duration_ms !== undefined ? { duration_ms: video.duration_ms } : {}),
     manual,
+    ...(video.fromCollection !== undefined ? { fromCollection: video.fromCollection } : {}),
   };
 }
 
@@ -279,7 +281,7 @@ export interface TransitionYouTubeQueueParams {
  * - Excludes both A and B (and unavailableIds) from upcoming so A never drops into "Phát tiếp theo".
  * - replaceQueue = false: replaces only active track with B, keeps existing upcoming (both manual & auto), refills via fillSlidingWindowQueue.
  * - replaceQueue = true: keeps all manual: true pinned tracks right after B, replaces automatic upcoming with new collection, refills if continuous.
- * - deferAutoplay = true: delays fillSlidingWindowQueue while remaining non-manual collection tracks exist ahead of slot 0; flushes all collectionIds into seenHistory and fills 50 once at last track.
+ * - deferAutoplay = true: delays fillSlidingWindowQueue while remaining non-manual collection tracks exceed COLLECTION_AUTOPLAY_THRESHOLD (7) and repeat === 'off'; once remainingCollectionCount <= 7, flushes all collectionIds into seenHistory and fills remaining slots up to 50 with fromCollection: false.
  */
 export function transitionYouTubeQueue({
   currentQueue,
@@ -297,8 +299,14 @@ export function transitionYouTubeQueue({
   deferAutoplay,
   collectionIds,
 }: TransitionYouTubeQueueParams): SlidingWindowResult {
+  const effectiveDeferAutoplay = deferAutoplay ?? Boolean(selection.deferAutoplay);
+  const rawCollectionIds = collectionIds ?? selection.collectionIds ?? [];
   const cleanBId = resolveOfficialYouTubeId(selection.id);
-  const videoB = toCleanYouTubeVideo({ ...selection, id: cleanBId }, false);
+  const videoB = toCleanYouTubeVideo({
+    ...selection,
+    id: cleanBId,
+    ...(effectiveDeferAutoplay && selection.fromCollection === undefined ? { fromCollection: true } : {}),
+  }, false);
 
   const safeSlot = currentQueue.length > 0
     ? Math.max(0, Math.min(currentSlot, currentQueue.length - 1))
@@ -341,7 +349,8 @@ export function transitionYouTubeQueue({
       const nid = resolveOfficialYouTubeId(v.id);
       if (seenUpcoming.has(nid)) continue;
       seenUpcoming.add(nid);
-      newAuto.push(toCleanYouTubeVideo(v, false));
+      const tagged = effectiveDeferAutoplay && v.fromCollection === undefined ? { ...v, fromCollection: true } : v;
+      newAuto.push(toCleanYouTubeVideo(tagged, false));
     }
 
     baseQueue = [videoB, ...pinnedManual, ...newAuto];
@@ -367,17 +376,21 @@ export function transitionYouTubeQueue({
       const nid = resolveOfficialYouTubeId(v.id);
       if (seenUpcoming.has(nid)) continue;
       seenUpcoming.add(nid);
-      initialUpcoming.push(toCleanYouTubeVideo(v, Boolean(v.manual)));
+      const isManual = Boolean(v.manual);
+      const tagged = effectiveDeferAutoplay && !isManual && v.fromCollection === undefined
+        ? { ...v, fromCollection: true }
+        : v;
+      initialUpcoming.push(toCleanYouTubeVideo(tagged, isManual));
     }
     baseQueue = [videoB, ...initialUpcoming];
   }
 
-  const effectiveDeferAutoplay = deferAutoplay ?? Boolean(selection.deferAutoplay);
-  const rawCollectionIds = collectionIds ?? selection.collectionIds ?? [];
-
   if (effectiveDeferAutoplay) {
-    const hasRemainingCollection = baseQueue.slice(1).some((v) => !v.manual);
-    if (hasRemainingCollection || repeat !== 'off') {
+    const remainingCollectionCount = baseQueue
+      .slice(1)
+      .filter((v) => v.fromCollection && !v.manual)
+      .length;
+    if (repeat !== 'off' || remainingCollectionCount > COLLECTION_AUTOPLAY_THRESHOLD) {
       return {
         queue: baseQueue,
         currentSlot: 0,

@@ -9,6 +9,7 @@ import {
 } from '../player/trackSources';
 import {
   appendSeenHistory,
+  COLLECTION_AUTOPLAY_THRESHOLD,
   fillSlidingWindowQueue,
   transitionYouTubeQueue,
   MAX_HISTORY,
@@ -371,15 +372,24 @@ export function YouTubeEmbedPlayer({
     let pendingPlayOnReady = false;
     let playableArea = audioOnly ? true : false;
     let attemptStart = true;
+    const normalizeQueueVideos = (items: readonly YouTubeVideo[], isDefer: boolean): YouTubeVideo[] =>
+      items.map((item) => (
+        isDefer && !item.manual && item.fromCollection === undefined
+          ? { ...item, fromCollection: true }
+          : { ...item }
+      ));
+    const initialDefer = Boolean(initSel.deferAutoplay);
     const initialQueueVideos: YouTubeVideo[] = initSel.queue?.length
-      ? initSel.queue.map((item) => ({ ...item }))
+      ? normalizeQueueVideos(initSel.queue, initialDefer)
       : (initSel.id
           ? [{
               id: initSel.id,
               title: initSel.title,
               artist: initSel.artist,
               artwork_url: initSel.artwork_url,
-              duration_ms: initSel.duration_ms
+              duration_ms: initSel.duration_ms,
+              ...(initialDefer && initSel.fromCollection === undefined ? { fromCollection: true } : {}),
+              ...(initSel.fromCollection !== undefined ? { fromCollection: initSel.fromCollection } : {}),
             }]
           : []);
     deferAutoplayRef.current = Boolean(initSel.deferAutoplay);
@@ -441,7 +451,11 @@ export function YouTubeEmbedPlayer({
         : 0;
       const changed = nextVideos.length !== loadedVideos.length
         || clampedSlot !== currentSlotRef.current
-        || nextVideos.some((v, idx) => v.id !== loadedVideos[idx]?.id || v.manual !== loadedVideos[idx]?.manual);
+        || nextVideos.some((v, idx) => (
+          v.id !== loadedVideos[idx]?.id
+          || v.manual !== loadedVideos[idx]?.manual
+          || v.fromCollection !== loadedVideos[idx]?.fromCollection
+        ));
       loadedVideos = nextVideos;
       loadedIds = loadedVideos.map((v) => v.id);
       currentSlotRef.current = clampedSlot;
@@ -472,8 +486,11 @@ export function YouTubeEmbedPlayer({
       if (listed || repeatRef.current !== 'off') return;
       const pool = autoplayPoolRef.current ?? [];
       if (deferAutoplayRef.current) {
-        const hasRemainingCollection = loadedVideos.slice(currentSlotRef.current + 1).some((v) => !v.manual);
-        if (hasRemainingCollection) {
+        const remainingCollectionCount = loadedVideos
+          .slice(currentSlotRef.current + 1)
+          .filter((v) => v.fromCollection && !v.manual)
+          .length;
+        if (remainingCollectionCount > COLLECTION_AUTOPLAY_THRESHOLD) {
           const trimmed = fillSlidingWindowQueue(
             loadedVideos,
             currentSlotRef.current,
@@ -556,7 +573,7 @@ export function YouTubeEmbedPlayer({
         return;
       }
       const slot = currentSlotRef.current;
-      const trimmed = loadedVideos.filter((v, idx) => idx <= slot || v.manual === true);
+      const trimmed = loadedVideos.filter((v, idx) => idx <= slot || v.manual === true || v.fromCollection === true);
       const changed = syncLoadedState(trimmed, slot, true);
       if (!changed) {
         onPlaybackRef.current({ canContinue: canContinue() });
@@ -684,11 +701,16 @@ export function YouTubeEmbedPlayer({
 
       const cleanTargetId = resolveOfficialYouTubeId(nextSel.id);
       if (nextSel.playRequestId !== undefined) {
-        deferAutoplayRef.current = Boolean(nextSel.deferAutoplay);
+        const nextDefer = Boolean(nextSel.deferAutoplay);
+        deferAutoplayRef.current = nextDefer;
         collectionIdsRef.current = nextSel.collectionIds ? [...nextSel.collectionIds] : [];
         const nextVideos: YouTubeVideo[] = nextSel.queue?.length
-          ? nextSel.queue.map((item) => ({ ...item }))
-          : [{ ...nextSel, id: cleanTargetId }];
+          ? normalizeQueueVideos(nextSel.queue, nextDefer)
+          : [{
+              ...nextSel,
+              id: cleanTargetId,
+              ...(nextDefer && nextSel.fromCollection === undefined ? { fromCollection: true } : {}),
+            }];
         const nextSlot = Math.max(
           0,
           nextVideos.findIndex((item) => item.id === nextSel.id || resolveOfficialYouTubeId(item.id) === cleanTargetId)

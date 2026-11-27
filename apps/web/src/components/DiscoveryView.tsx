@@ -13,7 +13,7 @@ import {
   Shuffle,
   UserCheck
 } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { AccountUser } from '../account/client';
 import { DailyMixesSection } from './DailyMixesSection';
 import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
@@ -44,6 +44,12 @@ export interface DiscoveryViewProps {
   onPlayYouTube?: (selection: YouTubeSelection) => void;
 }
 
+const ARTIST_SHELF_MATCHERS: Record<string, string[]> = {
+  doja_cat_hits: ['doja cat'],
+  the_weeknd_hits: ['the weeknd'],
+  phung_khanh_linh_vpop: ['phùng khánh linh', 'phung khanh linh'],
+};
+
 const SHELF_CATEGORY_KEYWORDS: Record<string, string[]> = {
   global_hot_trend: ['international', 'pop'],
   vpop_hot_trend: ['vpop', 'genz'],
@@ -51,6 +57,7 @@ const SHELF_CATEGORY_KEYWORDS: Record<string, string[]> = {
   indie_viet_chill: ['indie', 'vpop'],
   kpop_asian_hits: ['kpop', 'asian'],
   pop_dance_energy: ['energy', 'international', 'pop'],
+  doja_cat_hits: ['international', 'pop', 'r&b'],
   the_weeknd_hits: ['international', 'r&b'],
   phung_khanh_linh_vpop: ['vpop', 'pop'],
 };
@@ -64,20 +71,61 @@ function isCleanSingleTrack(t: Track): boolean {
   return true;
 }
 
+function normalizeArtistText(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+function trackMatchesArtistShelf(track: Track, matchers: readonly string[]): boolean {
+  const normArtist = normalizeArtistText(track.artist || '');
+  return matchers.some((m) => normArtist.includes(normalizeArtistText(m)));
+}
+
+const PERSONALIZED_CANDIDATE_KEYS: ReadonlyArray<{ id: string; yt?: string }> = (() => {
+  const seen = new Set<string>();
+  const list: Array<{ id: string; yt?: string }> = [];
+  for (const shelf of ALL_CURATED_SHELVES) {
+    for (const track of shelf.tracks) {
+      const key = track.youtube_id || track.id;
+      if (!key || seen.has(key) || !isCleanSingleTrack(track)) continue;
+      seen.add(key);
+      list.push({ id: track.id, yt: track.youtube_id || undefined });
+    }
+  }
+  return list;
+})();
+
 function getCuratedCandidatesForShelf(shelfId: string): Track[] {
   const shelf = ALL_CURATED_SHELVES.find((s) => s.id === shelfId);
-  const keywords = SHELF_CATEGORY_KEYWORDS[shelfId] || ['vpop'];
-  const albumTracks = CURATED_ALBUMS
-    .filter((a) => keywords.some((k) => (a.category?.toLowerCase() || '').includes(k)))
-    .flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
-  const otherShelfTracks = ALL_CURATED_SHELVES
-    .filter((s) => s.id !== shelfId && keywords.some((k) => s.id.includes(k) || (s.category && (s.category as string).includes(k))))
-    .flatMap((s) => s.tracks);
-  const allCandidates = [...(shelf?.tracks ?? []), ...albumTracks, ...otherShelfTracks];
+  const artistMatchers = ARTIST_SHELF_MATCHERS[shelfId];
+
+  let allCandidates: Track[];
+  if (artistMatchers) {
+    const allAlbumTracks = CURATED_ALBUMS.flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+    const allShelfTracks = ALL_CURATED_SHELVES.flatMap((s) => s.tracks);
+    allCandidates = [...(shelf?.tracks ?? []), ...allAlbumTracks, ...allShelfTracks].filter((t) =>
+      trackMatchesArtistShelf(t, artistMatchers)
+    );
+  } else {
+    const keywords = SHELF_CATEGORY_KEYWORDS[shelfId] || ['vpop'];
+    const albumTracks = CURATED_ALBUMS
+      .filter((a) => keywords.some((k) => (a.category?.toLowerCase() || '').includes(k)))
+      .flatMap((a) => albumTracksToAllPlayable(a.tracks ?? [], a.cover_url));
+    const otherShelfTracks = ALL_CURATED_SHELVES
+      .filter((s) => s.id !== shelfId && keywords.some((k) => s.id.includes(k) || (s.category && (s.category as string).includes(k))))
+      .flatMap((s) => s.tracks);
+    allCandidates = [...(shelf?.tracks ?? []), ...albumTracks, ...otherShelfTracks];
+  }
+
   const unique = new Map<string, Track>();
   for (const t of allCandidates) {
-    if (t.id && !unique.has(t.id) && isCleanSingleTrack(t)) {
-      unique.set(t.id, t);
+    const key = t.youtube_id || t.id;
+    if (key && !unique.has(key) && isCleanSingleTrack(t)) {
+      unique.set(key, t);
     }
   }
   return [...unique.values()];
@@ -92,33 +140,76 @@ export function DiscoveryView({
   onPlayRadio,
   onPlayYouTube
 }: DiscoveryViewProps) {
+  const { pathname, search } = useLocation();
   const [filter, setFilter] = useState<DiscoveryFilter>('all');
   const [shelfSeeds, setShelfSeeds] = useState<Record<string, number>>({});
   const [expandedShelves, setExpandedShelves] = useState<Record<string, boolean>>({});
   const [shelfFreshTracks, setShelfFreshTracks] = useState<Record<string, Track[]>>({});
-  const seenShelfTrackIdsRef = useRef<Set<string>>(new Set());
 
   const timeRule = useMemo(() => getTimeOfDayRule(), []);
   const daySpotlight = useMemo(() => getDayOfWeekSpotlight(), []);
   const recentTrackIds = useMemo(() => recentPlayed.map((t) => t.id), [recentPlayed]);
 
+  const currentAccountId = user?.id ?? null;
+  const favoritesKey = useMemo(() => favorites.map((t) => t.id).join(','), [favorites]);
+  const recentSignature = recentTrackIds.join(',');
+  const prevAccountIdRef = useRef<string | null>(currentAccountId);
+  const prevFavoritesKeyRef = useRef<string>(favoritesKey);
+  const prevRecentSigRef = useRef<string>(recentSignature);
+  const awaitingAccountRecentRef = useRef(false);
+
   // Freeze personalization snapshot per session / account / favorites / manual reroll
-  // Playing a new track or clicking Next will NOT trigger reshuffling
+  // Playing a new track or clicking Next will NOT trigger reshuffling for the same account
   const [profileSnapshot, setProfileSnapshot] = useState(() => ({
     recentPlayed,
-    signals: loadInteractionSignals(user ? user.id : 'guest'),
+    signals: loadInteractionSignals(currentAccountId ?? 'guest'),
   }));
 
-  const favoritesKey = useMemo(() => favorites.map((t) => t.id).join(','), [favorites]);
+  const [personalizedExcludedIds, setPersonalizedExcludedIds] = useState<string[]>([]);
 
   useEffect(() => {
-    setProfileSnapshot({
-      recentPlayed,
-      signals: loadInteractionSignals(user ? user.id : 'guest'),
-    });
-  }, [user?.id, favoritesKey]);
+    const accountChanged = prevAccountIdRef.current !== currentAccountId;
+    const favoritesChanged = prevFavoritesKeyRef.current !== favoritesKey;
+    const recentChanged = prevRecentSigRef.current !== recentSignature;
 
-  const [personalizedExcludedIds, setPersonalizedExcludedIds] = useState<string[]>([]);
+    if (accountChanged) {
+      prevAccountIdRef.current = currentAccountId;
+      prevFavoritesKeyRef.current = favoritesKey;
+      prevRecentSigRef.current = recentSignature;
+      awaitingAccountRecentRef.current = !recentChanged;
+      setPersonalizedExcludedIds([]);
+      setShelfSeeds({});
+      setShelfFreshTracks({});
+      setProfileSnapshot({
+        recentPlayed,
+        signals: loadInteractionSignals(currentAccountId ?? 'guest'),
+      });
+      return;
+    }
+
+    if (awaitingAccountRecentRef.current && recentChanged) {
+      awaitingAccountRecentRef.current = false;
+      prevRecentSigRef.current = recentSignature;
+      prevFavoritesKeyRef.current = favoritesKey;
+      setProfileSnapshot({
+        recentPlayed,
+        signals: loadInteractionSignals(currentAccountId ?? 'guest'),
+      });
+      return;
+    }
+
+    if (favoritesChanged) {
+      prevFavoritesKeyRef.current = favoritesKey;
+      prevRecentSigRef.current = recentSignature;
+      setProfileSnapshot({
+        recentPlayed,
+        signals: loadInteractionSignals(currentAccountId ?? 'guest'),
+      });
+      return;
+    }
+
+    prevRecentSigRef.current = recentSignature;
+  }, [currentAccountId, favoritesKey, recentSignature, recentPlayed]);
 
   // Compute personalized recommendations for logged-in accounts using frozen snapshot
   const personalized = useMemo(() => {
@@ -189,14 +280,23 @@ export function DiscoveryView({
       [shelfId]: nextSeed
     }));
 
-    // For user personalized mix, pass current track IDs to excludeTrackIds for 100% fresh tracks
+    // For user personalized mix, accumulate displayed IDs across rerolls and only reset when candidates are exhausted
     if (shelfId === 'user_personalized_mix') {
       const currentShelf = displayShelves.find((s) => s.id === shelfId);
-      const currentIds = currentShelf?.tracks.map((t) => t.id) ?? [];
-      setPersonalizedExcludedIds(currentIds);
+      const currentKeys = (currentShelf?.tracks ?? []).flatMap((t) =>
+        t.youtube_id && t.youtube_id !== t.id ? [t.id, t.youtube_id] : [t.id]
+      );
+      setPersonalizedExcludedIds((prev) => {
+        const merged = Array.from(new Set([...prev, ...currentKeys]));
+        const excludedSet = new Set(merged);
+        const remainingCount = PERSONALIZED_CANDIDATE_KEYS.filter(
+          (item) => !excludedSet.has(item.id) && (!item.yt || !excludedSet.has(item.yt))
+        ).length;
+        return remainingCount >= 10 ? merged : currentKeys;
+      });
       setProfileSnapshot({
         recentPlayed,
-        signals: loadInteractionSignals(user ? user.id : 'guest'),
+        signals: loadInteractionSignals(currentAccountId ?? 'guest'),
       });
       setShelfFreshTracks((prev) => {
         const next = { ...prev };
@@ -216,9 +316,13 @@ export function DiscoveryView({
     }
 
     const currentShelf = displayShelves.find((s) => s.id === shelfId);
-    const currentIds = new Set(currentShelf?.tracks.map((t) => t.id) ?? []);
+    const currentKeys = new Set<string>();
+    for (const track of currentShelf?.tracks ?? []) {
+      currentKeys.add(track.id);
+      if (track.youtube_id) currentKeys.add(track.youtube_id);
+    }
     const candidates = getCuratedCandidatesForShelf(shelfId);
-    const fresh = candidates.filter((t) => !currentIds.has(t.id));
+    const fresh = candidates.filter((t) => !currentKeys.has(t.id) && (!t.youtube_id || !currentKeys.has(t.youtube_id)));
     const pool = fresh.length >= 6 ? fresh : candidates;
 
     const offset = (nextSeed * 6) % Math.max(1, pool.length);
@@ -259,13 +363,14 @@ export function DiscoveryView({
       <header className="discovery-header discovery-greeting-section">
         <div className="discovery-greeting-left">
           <h1>{greetingHeading}</h1>
+          <p className="discovery-greeting-subtitle">Tuyển chọn theo nhịp nghe hôm nay</p>
         </div>
         <div className="discovery-radio-actions">
           <button type="button" className="discovery-radio-play" onClick={onPlayRadio} disabled={!onPlayRadio}>
-            <Play size={18} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
+            <Play size={17} fill="currentColor" aria-hidden="true" /> Bắt đầu phát
           </button>
           <Link to="/library" className="discovery-radio-library">
-            <Library size={18} aria-hidden="true" /> Nhập tệp nhạc
+            <Library size={17} aria-hidden="true" /> Nhập tệp nhạc
           </Link>
         </div>
       </header>
@@ -306,7 +411,7 @@ export function DiscoveryView({
               <p>Đồng bộ danh sách phát và lịch sử nghe nhạc trên mọi thiết bị.</p>
             </div>
           </div>
-          <Link to="/account" className="discovery-auth-teaser-btn">
+          <Link to="/login" state={{ from: `${pathname}${search}` }} className="discovery-auth-teaser-btn">
             Đăng nhập ngay
           </Link>
         </section>
@@ -340,15 +445,17 @@ export function DiscoveryView({
                   </div>
 
                   <div className="discovery-shelf-controls">
-                    <button
-                      type="button"
-                      className="discovery-shelf-btn"
-                      title="Đổi gợi ý danh sách này"
-                      aria-label={`Đổi gợi ý cho ${shelf.title}`}
-                      onClick={() => rerollShelf(shelf.id)}
-                    >
-                      <Shuffle size={13} aria-hidden="true" /> Đổi gợi ý
-                    </button>
+                    {shelf.id !== 'recently_played_shelf' && (
+                      <button
+                        type="button"
+                        className="discovery-shelf-btn"
+                        title="Đổi gợi ý danh sách này"
+                        aria-label={`Đổi gợi ý cho ${shelf.title}`}
+                        onClick={() => rerollShelf(shelf.id)}
+                      >
+                        <Shuffle size={13} aria-hidden="true" /> Đổi gợi ý
+                      </button>
+                    )}
 
                     {!isExpanded && shelf.tracks.length > 5 && (
                       <>
@@ -416,6 +523,7 @@ export function DiscoveryView({
                                 src={track.artwork_url}
                                 alt=""
                                 loading="lazy"
+                                className={track.artwork_url.includes('i.ytimg.com') ? 'is-yt-crop' : undefined}
                                 onLoad={(e) => {
                                   if (e.currentTarget.naturalWidth <= 120 && e.currentTarget.naturalHeight <= 90) {
                                     e.currentTarget.style.display = 'none';
@@ -450,21 +558,23 @@ export function DiscoveryView({
       )}
 
       {tracks.length > 0 && (
-        <section aria-labelledby="discovery-audio-heading" style={{ marginTop: '36px' }}>
-          <h2 id="discovery-audio-heading" className="feed-title">Nhạc mở</h2>
-          <p className="discovery-audio-license">
-            {tracks.length} bản nhạc phát trực tiếp · CC BY 4.0
-            <a
-              href="https://creativecommons.org/licenses/by/4.0/"
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Xem giấy phép CC BY 4.0, mở tab mới"
-            >
-              <ArrowUpRight size={16} aria-hidden="true" />
-            </a>
-          </p>
+        <footer className="discovery-open-footer" aria-labelledby="discovery-audio-heading">
+          <div className="discovery-open-footer-head">
+            <h2 id="discovery-audio-heading">Nhạc mở</h2>
+            <p className="discovery-audio-license">
+              {tracks.length} bản nhạc phát trực tiếp
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Xem giấy phép CC BY 4.0, mở tab mới"
+              >
+                CC BY 4.0 <ArrowUpRight size={13} aria-hidden="true" />
+              </a>
+            </p>
+          </div>
           <ul className="discovery-audio-grid">
-            {tracks.map((track, index) => (
+            {tracks.map((track) => (
               <li key={track.id}>
                 <button
                   type="button"
@@ -473,18 +583,20 @@ export function DiscoveryView({
                   onClick={() => onPlayAudio?.(track)}
                 >
                   <span className="discovery-audio-art" aria-hidden="true">
-                    <Disc3 size={48} strokeWidth={1.3} />
+                    <Disc3 size={18} strokeWidth={1.5} />
                     <span className="discovery-audio-play">
-                      <Play size={16} fill="currentColor" />
+                      <Play size={13} fill="currentColor" />
                     </span>
                   </span>
-                  <strong>{track.title}</strong>
-                  <small>{track.artist}</small>
+                  <span className="discovery-audio-meta">
+                    <strong>{track.title}</strong>
+                    <small>{track.artist}</small>
+                  </span>
                 </button>
               </li>
             ))}
           </ul>
-        </section>
+        </footer>
       )}
     </div>
   );

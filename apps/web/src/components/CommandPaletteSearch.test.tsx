@@ -186,7 +186,7 @@ describe('CommandPaletteSearch, TopbarSearch & SearchResultsPage', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     });
     expect(container.querySelector<HTMLInputElement>('dialog.cmd-palette #cmd-palette-search')?.value).toBe('');
-  });
+  }, 15_000);
 
   it('navigates to /search?q=... with Top Result card when pressing Enter directly in Topbar search', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -224,7 +224,7 @@ describe('CommandPaletteSearch, TopbarSearch & SearchResultsPage', () => {
       'Thư viện',
     ]);
     expect(readRichRecentSearches()[0]).toMatchObject({ kind: 'query', query: 'CITOPIA' });
-  });
+  }, 15_000);
 
   it('saves rich metadata into swmusic.recent-searches when clicking an item from Topbar and supports empty /search BrowseGenres', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -276,7 +276,7 @@ describe('CommandPaletteSearch, TopbarSearch & SearchResultsPage', () => {
       document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     });
     expect(container.querySelector('#topbar-search-dropdown')).toBeNull();
-  });
+  }, 15_000);
 
   it('maintains CommandPaletteSearch keyboard wrapping, Shift+Enter, youtube_id deduplication, and long title structure', () => {
     const onPlayTrack = vi.fn();

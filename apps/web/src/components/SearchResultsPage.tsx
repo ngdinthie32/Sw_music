@@ -180,7 +180,7 @@ export function SearchResultsPage({
                     src={album.cover_url}
                     alt=""
                     loading="lazy"
-                    className="album-cover-img"
+                    className={`album-cover-img${album.cover_url.includes('i.ytimg.com') ? ' is-yt-crop' : ''}`}
                     onError={(e) => { e.currentTarget.hidden = true; }}
                   />
                 ) : (
