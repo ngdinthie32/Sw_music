@@ -1,4 +1,5 @@
 import {useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
+import {Link, useInRouterContext} from 'react-router-dom';
 import {
   Pause,
   Play,
@@ -15,8 +16,12 @@ import {
   ListMusic,
   ArrowUpRight,
   SquarePlay,
+  Maximize2,
+  PictureInPicture2,
+  Radio,
 } from 'lucide-react';
 import {useAdaptiveArtworkRgb} from '../player/artworkColor';
+import {getPrimaryArtistHref} from '../player/artistDirectory';
 import {player} from '../player/engine';
 import {useDiscretePlayerState, usePlaybackProgress} from '../player/playbackProgressStore';
 import {SeekBar} from './SeekBar';
@@ -95,6 +100,14 @@ export function PlayerBar({
   repeat = 'off',
   onCycleRepeat,
   shortcutsEnabled = true,
+  cinemaOpen = false,
+  onToggleCinema,
+  pipSupported = false,
+  pipOpen = false,
+  onTogglePip,
+  jamOpen = false,
+  jamActive = false,
+  onToggleJam,
 }: {
   next?: () => void;
   prev?: () => void;
@@ -123,7 +136,16 @@ export function PlayerBar({
   repeat?: keyof typeof repeatLabels;
   onCycleRepeat?: () => void;
   shortcutsEnabled?: boolean;
+  cinemaOpen?: boolean;
+  onToggleCinema?: () => void;
+  pipSupported?: boolean;
+  pipOpen?: boolean;
+  onTogglePip?: () => void;
+  jamOpen?: boolean;
+  jamActive?: boolean;
+  onToggleJam?: () => void;
 }) {
+  const inRouter = useInRouterContext();
   const state = useDiscretePlayerState();
   const [internalVolume, setInternalVolume] = useState(() => {
     try {
@@ -310,7 +332,15 @@ export function PlayerBar({
 
           <div className="player-meta">
             <MarqueeText as="strong" text={title ?? 'Chọn một bài để nghe'} title={title} />
-            <span title={artist}>{artist ?? 'Khám phá âm nhạc độc lập.'}</span>
+            <span title={artist}>
+              {hasActiveTrack && inRouter && getPrimaryArtistHref(artist) ? (
+                <Link to={getPrimaryArtistHref(artist)!} className="sw-artist-link">
+                  {artist}
+                </Link>
+              ) : (
+                artist ?? 'Khám phá âm nhạc độc lập.'
+              )}
+            </span>
             {isYouTube ? (
               <span className="attribution-badge player-source-tag">
                 YouTube
@@ -467,6 +497,21 @@ export function PlayerBar({
           {queueCount > 0 && <span className="player-queue-count" aria-hidden="true">{queueCount}</span>}
         </button>
 
+        {onToggleJam && (
+          <button
+            type="button"
+            className="ctrl-btn player-jam-toggle"
+            aria-label="Nghe chung (Live Jam)"
+            aria-expanded={jamOpen}
+            aria-controls={jamOpen ? 'sw-jam-panel' : undefined}
+            data-active={jamActive || jamOpen ? 'true' : undefined}
+            data-tooltip={jamActive ? 'Đang trong phòng Nghe chung' : 'Nghe chung (Live Jam)'}
+            onClick={onToggleJam}
+          >
+            <Radio size={18} aria-hidden="true" />
+          </button>
+        )}
+
         <div className="volume-control" data-scrubbing={scrubbingVolume ? 'true' : undefined}>
           <button
             type="button"
@@ -499,6 +544,38 @@ export function PlayerBar({
             onChange={(e) => handleVolumeChange(Number(e.target.value))}
           />
         </div>
+
+        {pipSupported && onTogglePip && (
+          <button
+            type="button"
+            className="ctrl-btn player-pip-toggle"
+            aria-label={pipOpen ? 'Đóng trình phát nổi' : 'Trình phát nổi'}
+            aria-pressed={pipOpen}
+            data-active={pipOpen ? 'true' : undefined}
+            data-tooltip={pipOpen ? 'Đóng trình phát nổi' : 'Trình phát nổi'}
+            data-tooltip-align="end"
+            disabled={!hasActiveTrack && !pipOpen}
+            onClick={onTogglePip}
+          >
+            <PictureInPicture2 size={18} aria-hidden="true" />
+          </button>
+        )}
+
+        {onToggleCinema && (
+          <button
+            type="button"
+            className="ctrl-btn player-cinema-toggle"
+            aria-label="Chế độ sân khấu (F)"
+            aria-expanded={cinemaOpen}
+            data-active={cinemaOpen ? 'true' : undefined}
+            data-tooltip="Chế độ sân khấu (F)"
+            data-tooltip-align="end"
+            disabled={!hasActiveTrack && !cinemaOpen}
+            onClick={onToggleCinema}
+          >
+            <Maximize2 size={17} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {phaseMessage && <p className="player-phase" role="status">{phaseMessage}</p>}

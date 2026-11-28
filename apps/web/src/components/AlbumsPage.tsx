@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Disc3, Play } from 'lucide-react';
 import type { Track, PlaybackContext } from '@swmusic/contracts';
 import { CURATED_ALBUMS, albumTracksToAllPlayable, getDailyFeaturedAlbums } from '../data/curatedAlbums';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import type { AlbumDetailData } from './AlbumDetailView';
 import './albums.css';
 
@@ -15,6 +16,7 @@ export interface AlbumsPageProps {
 export type AlbumFilterCategory = 'all' | 'vpop' | 'international' | 'indie' | 'kpop' | 'data';
 
 export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery: externalSearchQuery }) => {
+  const inRouter = useInRouterContext();
   const [albums, setAlbums] = useState<AlbumDetailData[]>(CURATED_ALBUMS);
   const [localSearchQuery, setLocalSearchQuery] = useState('');
   const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
@@ -221,6 +223,8 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
     const swCount = album.tracks && album.tracks.length > 0
       ? album.tracks.length
       : (album.swmusic_tracks_count ?? album.total_tracks ?? 0);
+    const isSynthetic = (album as any).data_origin === 'synthetic_fixture';
+    const artistHref = !isSynthetic ? getPrimaryArtistHref(artistName) : null;
 
     return (
       <article
@@ -259,25 +263,31 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
             </button>
           )}
         </div>
-        <Link to={`/album/${albumId}`} className="album-card-link">
-          <div className="album-card-info">
+        <div className="album-card-info">
+          <Link to={`/album/${albumId}`} className="album-card-link">
             <strong className="album-card-title" title={album.release_title}>
               {album.release_title}
             </strong>
+          </Link>
+          {artistHref && inRouter ? (
+            <Link to={artistHref} className="album-card-artist sw-artist-link" title={artistName}>
+              {artistName}
+            </Link>
+          ) : (
             <span className="album-card-artist" title={artistName}>
               {artistName}
             </span>
+          )}
 
-            <div className="album-card-meta">
-              <span className="album-meta-year">{year || (album.release_type === 'ep' ? 'EP' : album.release_type === 'single' ? 'Single' : 'Album')}</span>
-              <span className="album-meta-dot" aria-hidden="true">·</span>
-              <span className="album-meta-tracks">{swCount} bài</span>
-            </div>
-            {(album as any).data_origin === 'synthetic_fixture' && (
-              <span className="album-synthetic-badge">Dữ liệu mô phỏng</span>
-            )}
+          <div className="album-card-meta">
+            <span className="album-meta-year">{year || (album.release_type === 'ep' ? 'EP' : album.release_type === 'single' ? 'Single' : 'Album')}</span>
+            <span className="album-meta-dot" aria-hidden="true">·</span>
+            <span className="album-meta-tracks">{swCount} bài</span>
           </div>
-        </Link>
+          {isSynthetic && (
+            <span className="album-synthetic-badge">Dữ liệu mô phỏng</span>
+          )}
+        </div>
       </article>
     );
   };

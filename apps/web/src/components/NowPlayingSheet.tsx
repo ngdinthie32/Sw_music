@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
 import {
   ArrowLeft,
   Check,
   ChevronDown,
+  Clock,
   Disc3,
   Heart,
   Link2,
@@ -13,15 +15,19 @@ import {
   Pause,
   Play,
   Plus,
+  Radio,
   Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
+  User,
 } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
 import { CURATED_ALBUMS } from '../data/curatedAlbums';
 import { useAdaptiveArtworkRgb } from '../player/artworkColor';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import { player } from '../player/engine';
 import { lyricsStore, useTrackLyricsState } from '../player/lyricsStore';
 import {
@@ -30,7 +36,8 @@ import {
   isTrackInPersonalPlaylist,
   type UserPlaylist,
 } from '../player/personalPlaylists';
-import { useDiscretePlayerState, usePlaybackProgress } from '../player/playbackProgressStore';
+import { playbackProgressStore, useDiscretePlayerState, usePlaybackProgress } from '../player/playbackProgressStore';
+import { buildTrackShareUrl, formatShareTimestamp, isShareableTrack } from '../player/shareLinks';
 import { cleanMusicTitle } from '../player/trackSources';
 import type { RepeatMode } from '../player/queueTransport';
 import { AttributionBadge } from './AttributionBadge';
@@ -207,13 +214,45 @@ interface NowPlayingSheetProps {
   sourceLabel?: string;
   onOpenLyrics?: () => void;
   onOpenQueue?: () => void;
+  jamActive?: boolean;
+  onOpenJam?: () => void;
+  onOpenShareStudio?: () => void;
   userId?: string | null;
   playlists?: UserPlaylist[];
   onRequireAuth?: () => void;
   onOpenPlaylists?: (playlistId?: string) => void;
   onOpenAlbum?: (albumId: string) => void;
+  onOpenArtist?: (artistHref: string) => void;
+  onDismissSheets?: () => void;
   onNotify?: (message: string) => void;
   onPlaylistChanged?: () => void;
+}
+
+function SheetCopyTimestampItem({
+  track,
+  propPosition,
+  onCopyAtTime,
+}: {
+  track: Track | null | undefined;
+  propPosition?: number;
+  onCopyAtTime: (seconds: number, label: string) => void;
+}) {
+  const storeProgress = usePlaybackProgress();
+  const currentSec = propPosition !== undefined ? propPosition : storeProgress.position;
+  const label = formatShareTimestamp(currentSec);
+  const shareable = isShareableTrack(track);
+  if (!shareable) return null;
+
+  return (
+    <button
+      type="button"
+      className="sheet-action-item"
+      onClick={() => onCopyAtTime(currentSec, label)}
+    >
+      <Clock size={20} aria-hidden="true" />
+      <span>Sao chép liên kết tại mốc hiện tại ({label})</span>
+    </button>
+  );
 }
 
 const repeatLabels: Record<RepeatMode, string> = {
@@ -247,14 +286,20 @@ export function NowPlayingSheet({
   sourceLabel,
   onOpenLyrics,
   onOpenQueue,
+  jamActive = false,
+  onOpenJam,
+  onOpenShareStudio,
   userId = null,
   playlists = [],
   onRequireAuth,
   onOpenPlaylists,
   onOpenAlbum,
+  onOpenArtist,
+  onDismissSheets,
   onNotify,
   onPlaylistChanged,
 }: NowPlayingSheetProps) {
+  const inRouter = useInRouterContext();
   const state = useDiscretePlayerState();
   const [showLyrics, setShowLyrics] = useState(false);
   const [actionMenuOpen, setActionMenuOpen] = useState(false);
@@ -406,20 +451,28 @@ export function NowPlayingSheet({
     }
   };
 
-  const handleCopyTrackLink = async () => {
+  const handleCopyTrackLink = async (startSec?: number, timeLabel?: string) => {
+    const deepShareUrl = buildTrackShareUrl(activeTrack, startSec);
     const rawYt = activeTrack?.youtube_id
       || (activeTrack?.id.startsWith('yt-') ? activeTrack.id.slice(3) : '');
-    const shareUrl = rawYt
-      ? `https://www.youtube.com/watch?v=${resolveOfficialYouTubeId(rawYt)}`
-      : activeTrack?.source_url || (typeof window !== 'undefined' ? window.location.href : '');
+    const shareUrl = deepShareUrl
+      || (rawYt
+        ? `https://www.youtube.com/watch?v=${resolveOfficialYouTubeId(rawYt)}`
+        : activeTrack?.source_url || (typeof window !== 'undefined' ? window.location.href : ''));
     try {
       if (shareUrl && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(shareUrl);
       }
     } catch {}
     closeActionMenu();
-    onNotify?.('Đã sao chép liên kết.');
+    onNotify?.(
+      timeLabel
+        ? `Đã sao chép liên kết tại mốc ${timeLabel}.`
+        : 'Đã sao chép liên kết.',
+    );
   };
+
+  const artistHref = activeTrack ? getPrimaryArtistHref(activeTrack.artist) : null;
 
   const handleSelectAddToPlaylist = () => {
     if (!userId) {
@@ -517,7 +570,22 @@ export function NowPlayingSheet({
               <h2 className="sheet-title">
                 <MarqueeText text={displayTitle} title={activeTrack?.title} />
               </h2>
-              <p className="sheet-artist">{displayArtist}</p>
+              <p className="sheet-artist">
+                {artistHref && inRouter ? (
+                  <Link
+                    to={artistHref}
+                    className="sw-artist-link"
+                    onClick={() => {
+                      if (onDismissSheets) onDismissSheets();
+                      else onClose();
+                    }}
+                  >
+                    {displayArtist}
+                  </Link>
+                ) : (
+                  displayArtist
+                )}
+              </p>
             </div>
 
             {onFavorite && (
@@ -815,6 +883,24 @@ export function NowPlayingSheet({
                   <span>Thêm vào danh sách phát</span>
                 </button>
 
+                {artistHref && (
+                  <button
+                    type="button"
+                    className="sheet-action-item"
+                    onClick={() => {
+                      closeActionMenu();
+                      if (onOpenArtist) {
+                        onOpenArtist(artistHref);
+                      } else {
+                        onClose();
+                      }
+                    }}
+                  >
+                    <User size={20} aria-hidden="true" />
+                    <span>Xem nghệ sĩ</span>
+                  </button>
+                )}
+
                 {matchedAlbum && (
                   <button
                     type="button"
@@ -853,6 +939,37 @@ export function NowPlayingSheet({
                   <span>Xem lời bài hát</span>
                 </button>
 
+                {onOpenJam && (
+                  <button
+                    type="button"
+                    className="sheet-action-item"
+                    data-testid="sheet-open-jam"
+                    onClick={() => {
+                      closeActionMenu();
+                      onOpenJam();
+                    }}
+                  >
+                    <Radio size={20} color={jamActive ? 'var(--accent)' : 'currentColor'} aria-hidden="true" />
+                    <span>{jamActive ? 'Nghe chung (Live Jam) • Đang mở' : 'Nghe chung (Live Jam)'}</span>
+                  </button>
+                )}
+
+                {onOpenShareStudio && (
+                  <button
+                    type="button"
+                    className="sheet-action-item"
+                    data-testid="sheet-open-share-studio"
+                    disabled={!activeTrack}
+                    onClick={() => {
+                      closeActionMenu();
+                      onOpenShareStudio();
+                    }}
+                  >
+                    <Sparkles size={20} aria-hidden="true" />
+                    <span>Tạo thẻ lời bài hát / Chia sẻ</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   className="sheet-action-item"
@@ -862,6 +979,12 @@ export function NowPlayingSheet({
                   <Link2 size={20} aria-hidden="true" />
                   <span>Sao chép liên kết bài hát</span>
                 </button>
+
+                <SheetCopyTimestampItem
+                  track={activeTrack}
+                  propPosition={propPosition ?? playbackProgressStore.getSnapshot().position}
+                  onCopyAtTime={(sec, label) => void handleCopyTrackLink(sec, label)}
+                />
               </div>
             )}
 

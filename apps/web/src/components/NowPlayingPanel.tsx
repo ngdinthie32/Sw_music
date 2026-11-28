@@ -1,6 +1,10 @@
-import { memo } from 'react';
-import { ArrowLeft, ChevronRight, Disc3, Heart, Mic2, Play, X } from 'lucide-react';
+import { memo, useState } from 'react';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { ArrowLeft, ChevronRight, Clock, Disc3, Heart, Link2, Maximize2, Mic2, Play, Share2, Sparkles, X } from 'lucide-react';
 import type { Track } from '@swmusic/contracts';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
+import { usePlaybackProgress } from '../player/playbackProgressStore';
+import { buildTrackShareUrl, formatShareTimestamp, isShareableTrack } from '../player/shareLinks';
 import { cleanMusicTitle } from '../player/trackSources';
 import { CrossfadeArtwork } from './CrossfadeArtwork';
 import { MarqueeText } from './MarqueeText';
@@ -15,8 +19,80 @@ export interface NowPlayingPanelProps {
   onPlayNextEntry?: (id: string) => void;
   onOpenQueue: () => void;
   onOpenLyrics: () => void;
+  onOpenCinema?: () => void;
+  onOpenShareStudio?: () => void;
+  onNotify?: (message: string) => void;
   onBack?: () => void;
   onClose: () => void;
+}
+
+function NowPlayingShareSheet({
+  track,
+  canShareLink,
+  onOpenShareStudio,
+  onCopied,
+}: {
+  track: Track;
+  canShareLink: boolean;
+  onOpenShareStudio?: () => void;
+  onCopied: (message: string) => void;
+}) {
+  const { position } = usePlaybackProgress();
+  const timeLabel = formatShareTimestamp(position);
+
+  const copyShareUrl = async (atCurrentTime: boolean) => {
+    const startSec = atCurrentTime ? position : 0;
+    const url = buildTrackShareUrl(track, startSec);
+    if (!url) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      }
+    } catch {
+      // Clipboard API may require secure origin
+    }
+    onCopied(
+      atCurrentTime
+        ? `Đã sao chép liên kết tại mốc ${timeLabel}.`
+        : 'Đã sao chép liên kết bài hát.',
+    );
+  };
+
+  return (
+    <div className="np-share-menu" role="group" aria-label="Tùy chọn chia sẻ">
+      {onOpenShareStudio && (
+        <button
+          type="button"
+          className="np-share-option"
+          data-testid="np-open-share-studio"
+          onClick={onOpenShareStudio}
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span>Tạo thẻ lời bài hát (Poster PNG)</span>
+        </button>
+      )}
+      {canShareLink && (
+        <>
+          <button
+            type="button"
+            className="np-share-option"
+            onClick={() => void copyShareUrl(false)}
+          >
+            <Link2 size={14} aria-hidden="true" />
+            <span>Sao chép liên kết từ đầu</span>
+          </button>
+          <button
+            type="button"
+            className="np-share-option"
+            onClick={() => void copyShareUrl(true)}
+          >
+            <Clock size={14} aria-hidden="true" />
+            <span>Sao chép tại mốc hiện tại ({timeLabel})</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
 }
 
 function resolveArtwork(track: Track | null): { url: string | null; isYt: boolean } {
@@ -40,15 +116,23 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
   onPlayNextEntry,
   onOpenQueue,
   onOpenLyrics,
+  onOpenCinema,
+  onOpenShareStudio,
+  onNotify,
   onBack,
   onClose,
 }: NowPlayingPanelProps) {
+  const inRouter = useInRouterContext();
+  const [shareOpen, setShareOpen] = useState(false);
   const heading = sourceName?.trim() || 'Đang phát';
   const displayTitle = track ? (cleanMusicTitle(track.title) || track.title) : '';
   const { url: coverUrl, isYt } = resolveArtwork(track);
   const nextTrack = nextEntry?.track ?? null;
   const nextArt = resolveArtwork(nextTrack);
   const nextTitle = nextTrack ? (cleanMusicTitle(nextTrack.title) || nextTrack.title) : '';
+  const artistHref = track ? getPrimaryArtistHref(track.artist) : null;
+  const canShareLink = isShareableTrack(track);
+  const canOpenShareMenu = canShareLink || Boolean(track && onOpenShareStudio);
 
   return (
     <aside className="now-playing-panel" id="desktop-now-playing" aria-labelledby="np-panel-heading">
@@ -68,6 +152,18 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
           <h2 id="np-panel-heading">{heading}</h2>
           <p>{track ? 'Chế độ đang phát' : 'Chưa có bài đang phát'}</p>
         </div>
+        {onOpenCinema && (
+          <button
+            type="button"
+            className="btn-icon sp-queue-close-btn"
+            aria-label="Chế độ sân khấu (F)"
+            title="Chế độ sân khấu (F)"
+            disabled={!track}
+            onClick={onOpenCinema}
+          >
+            <Maximize2 size={16} aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className="btn-icon sp-queue-close-btn"
@@ -95,8 +191,26 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
             <div className="np-meta-row">
               <div className="np-meta-text">
                 <MarqueeText as="h3" text={displayTitle} className="np-title" title={track.title} />
-                <p className="np-artist" title={track.artist}>{track.artist}</p>
+                <p className="np-artist" title={track.artist}>
+                  {artistHref && inRouter ? (
+                    <Link to={artistHref} className="sw-artist-link">{track.artist}</Link>
+                  ) : (
+                    track.artist
+                  )}
+                </p>
               </div>
+              {canOpenShareMenu && (
+                <button
+                  type="button"
+                  className={`track-action-btn np-fav-btn${shareOpen ? ' active' : ''}`}
+                  aria-label="Chia sẻ bài hát"
+                  aria-expanded={shareOpen}
+                  title="Chia sẻ & tạo thẻ lời bài hát"
+                  onClick={() => setShareOpen((prev) => !prev)}
+                >
+                  <Share2 size={18} aria-hidden="true" />
+                </button>
+              )}
               {onToggleFavorite && (
                 <button
                   type="button"
@@ -113,6 +227,25 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
                 </button>
               )}
             </div>
+
+            {canOpenShareMenu && shareOpen && (
+              <NowPlayingShareSheet
+                track={track}
+                canShareLink={canShareLink}
+                onOpenShareStudio={
+                  onOpenShareStudio
+                    ? () => {
+                        setShareOpen(false);
+                        onOpenShareStudio();
+                      }
+                    : undefined
+                }
+                onCopied={(msg) => {
+                  setShareOpen(false);
+                  onNotify?.(msg);
+                }}
+              />
+            )}
 
             <section className="np-card" aria-label="Tiếp theo trong hàng đợi">
               <div className="np-card-head">

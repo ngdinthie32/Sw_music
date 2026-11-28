@@ -36,6 +36,7 @@ import { resolveOfficialYouTubeId, type PlaybackContext, type Track } from '@swm
 import type { RepeatMode } from '../player/queueTransport';
 import { CURATED_ALBUMS, type AlbumDetailData } from '../data/curatedAlbums';
 import { normalizeMusicQuery } from '../data/openCatalog';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import { cleanMusicTitle } from '../player/trackSources';
 import {
   addTrackToPersonalPlaylist,
@@ -867,9 +868,10 @@ export const QueuePanel = memo(function QueuePanel({
     const canShowPlayNext = Boolean(onPlayNext) && (section === 'now' || section === 'recent' || section === 'auto');
     const canShowRemove = Boolean(queueId) && (section === 'manual' || section === 'auto');
     const primaryArtist = extractPrimaryArtist(track.artist);
+    const artistHref = getPrimaryArtistHref(track.artist);
     const matchedAlbum = findCuratedAlbumForTrack(track);
     const hasTopGroup = canAddToPlaylist || canShowFavorite || canShowPlayNext || canShowRemove;
-    const hasBottomGroup = Boolean(primaryArtist || matchedAlbum);
+    const hasBottomGroup = Boolean(artistHref || primaryArtist || matchedAlbum);
     return {
       track,
       displayTitle,
@@ -880,6 +882,7 @@ export const QueuePanel = memo(function QueuePanel({
       canShowPlayNext,
       canShowRemove,
       primaryArtist,
+      artistHref,
       matchedAlbum,
       showSeparator: hasTopGroup && hasBottomGroup,
     };
@@ -1369,6 +1372,24 @@ export const QueuePanel = memo(function QueuePanel({
             )}
 
             {menuDetails.showSeparator && <hr className="sp-ctx-sep" />}
+
+            {menuDetails.artistHref && (
+              <button
+                type="button"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  const target = menuDetails.artistHref!;
+                  closeMenu(false);
+                  if (!isDocked) onClose();
+                  onNavigate?.(target);
+                }}
+              >
+                <User size={15} aria-hidden="true" />
+                <span>Xem nghệ sĩ</span>
+              </button>
+            )}
 
             {menuDetails.primaryArtist && (
               <button
