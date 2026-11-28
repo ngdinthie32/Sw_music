@@ -1,8 +1,9 @@
 // apps/web/src/components/AlbumDetailView.tsx
 import React, { useEffect, useState, useCallback, useRef, type CSSProperties } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useInRouterContext } from 'react-router-dom';
 import { Play, Disc3, ArrowLeft, ListPlus } from 'lucide-react';
 import type { Track, PlaybackContext } from '@swmusic/contracts';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import { player } from '../player/engine';
 import { useDiscretePlayerState } from '../player/playbackProgressStore';
 import { useAdaptiveArtworkRgb } from '../player/artworkColor';
@@ -37,6 +38,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   activePlaying
 }) => {
   const { id } = useParams<{ id: string }>();
+  const inRouter = useInRouterContext();
   const albumId = initialData?.release_id ?? id;
 
   const [album, setAlbum] = useState<AlbumDetailData | null>(initialData ?? null);
@@ -170,7 +172,16 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           <div className="album-summary">
             <p>{album.release_type === 'album' ? 'Album' : album.release_type.toUpperCase()}{album.release_date && ' · ' + album.release_date.slice(0, 4)}</p>
             <h1>{album.release_title}</h1>
-            <p>{album.artist_name} · {displayTrackCount} bài hát · {Math.round(displayDurationMs / 60000)} phút</p>
+            <p>
+              {inRouter && (album as { data_origin?: string }).data_origin !== 'synthetic_fixture' && getPrimaryArtistHref(album.artist_name) ? (
+                <Link to={getPrimaryArtistHref(album.artist_name)!} className="sw-artist-link">
+                  {album.artist_name}
+                </Link>
+              ) : (
+                album.artist_name
+              )}
+              {' · '}{displayTrackCount} bài hát · {Math.round(displayDurationMs / 60000)} phút
+            </p>
             {firstTrack ? <button type="button" className="btn-hero-play"
               data-track-id={firstTrack.id} data-context-type="album_detail" data-context-id={album.release_id} data-rank={1}
               onClick={() => handlePlayTrack(firstTrack, 1, true)}>

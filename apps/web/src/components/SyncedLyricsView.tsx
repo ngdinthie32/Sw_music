@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Mic2, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import { Mic2, RefreshCw, RotateCcw, Search, Sparkles } from 'lucide-react';
 import type { Track } from '@swmusic/contracts';
 import { player } from '../player/engine';
 import { usePlaybackProgressSelector } from '../player/playbackProgressStore';
@@ -34,6 +34,7 @@ interface SyncedLyricsViewProps {
   currentTime?: number;
   duration?: number;
   onSeek?: (seconds: number) => void;
+  onOpenShareStudio?: () => void;
   embedded?: boolean;
 }
 
@@ -43,6 +44,7 @@ export function SyncedLyricsView({
   currentTime,
   duration: propDuration,
   onSeek,
+  onOpenShareStudio,
   embedded = false,
 }: SyncedLyricsViewProps) {
   const activeLineRef = useRef<HTMLDivElement>(null);
@@ -181,7 +183,7 @@ export function SyncedLyricsView({
   const hasSyncedLyrics = entry.status === 'synced' && entry.lines.length > 0;
   const hasPlainLyrics = entry.status === 'plain' && entry.plainLines.length > 0;
   const hasLyrics = hasSyncedLyrics || hasPlainLyrics;
-  const showToolbar = Boolean(track && (hasLyrics || entry.source));
+  const showToolbar = Boolean(track && (hasLyrics || entry.source || onOpenShareStudio));
 
   return (
     <section
@@ -215,6 +217,17 @@ export function SyncedLyricsView({
                 onClick={handleRetry}
               >
                 <RefreshCw size={13} aria-hidden="true" />
+              </button>
+            )}
+            {onOpenShareStudio && (
+              <button
+                type="button"
+                className="synced-lyrics-share-btn"
+                data-testid="lyrics-open-share-studio"
+                onClick={onOpenShareStudio}
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                <span>Tạo thẻ chia sẻ</span>
               </button>
             )}
           </div>

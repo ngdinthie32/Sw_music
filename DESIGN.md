@@ -301,6 +301,10 @@ Motion follows **60fps compositor-first, interruptible CSS transitions** tuned t
 - **`PlaylistEditDialog`** → `@apps/web/src/components/PlaylistEditDialog.tsx` — `524px` 2-column Desktop card; Spotify-style Mobile Bottom Sheet (`Hủy` / `Lưu` + `Xóa danh sách phát`).
 - **Shimmer Skeletons** → `@apps/web/src/components/PageSkeletons.tsx`, `@apps/web/src/styles.css` — Geometry-matched `.sw-skeleton` placeholders for zero-CLS loading across routes and Library.
 - **Dual Search Architecture** → `@apps/web/src/components/TopbarSearch.tsx`, `@apps/web/src/components/CommandPaletteSearch.tsx` — Persistent recent history in `TopbarSearch`; zero-history quick lookup in `Ctrl+K`.
+- **Artist Hub (`/artist/:slug`)** → `@apps/web/src/components/ArtistPage.tsx`, `@apps/web/src/components/artist.css`, `@apps/web/src/player/artistDirectory.ts` — Lazy-loaded artist profile with adaptive top Hero wash, `StickyScrollHeader`, Top 5 expandable tracks, discography grid, related artists, and non-catalog fallback.
+- **Fullscreen Cinema Stage (`F`) & Document PiP** → `@apps/web/src/components/CinemaStage.tsx`, `@apps/web/src/components/cinemaStage.css`, `@apps/web/src/components/DocumentPipPlayer.tsx` — Lazy-loaded 60fps 2-column Hi-Fi stage (`z-index: 340`, 3s auto-hiding controls) and synchronous-gesture floating `360×184` Document Picture-in-Picture window with live lyric line.
+- **SW Live Jam (`JamPanel` & `/jam/:code`)** → `@apps/web/src/components/JamPanel.tsx`, `@apps/web/src/components/jam.css`, `@apps/web/src/player/jamClient.ts` — Lazy-loaded multi-device listening room over Fastify SSE with tab-isolated `sessionStorage`, LAN invite URL resolution, listener audio-unlock gate, `3000ms` buffer stabilization guard, and 60fps compositor emoji reactions.
+- **Lyric Card Studio (`ShareStudioModal`)** → `@apps/web/src/components/ShareStudioModal.tsx`, `@apps/web/src/components/shareStudio.css`, `@apps/api/src/artworkProxy.ts` — Lazy-loaded top-layer `<dialog>` exporting CORS-clean `1080×1350` PNG lyric/spotlight posters via `/api/artwork-proxy` with 4 WCAG `>= 7:1` palettes and exact-second deep-link controls.
 
 ## Do's and Don'ts
 

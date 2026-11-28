@@ -22,6 +22,8 @@ import {
 import {getJamendoTrack, searchItunes, searchJamendo} from './musicCatalog';
 import {getCuratedShelves, getReviewedProviders, getReviewedTrack, parseProviderTrackId, reviewOnlineTracks, searchBundledCatalog, toReviewedTrack} from './reviewedCatalog';
 import {registerFavoriteRoutes} from './accountFavorites';
+import {registerArtworkProxyRoutes} from './artworkProxy';
+import {registerJamRoutes} from './jamRooms';
 import {analyticsAdminIds, isAllowedWebOrigin, isLocalPeer, trustedProxyAddresses} from './runtimeConfig';
 
 const discoveryGenres = new Set(['Electronic', 'Hip-Hop/Rap', 'Pop', 'Rock', 'Jazz', 'Ambient', 'R&B/Soul']);
@@ -104,6 +106,8 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
   app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin));
   app.get('/api/health',async()=>({status:'ok',service:'swmusic-api'}));
   app.register(async (favorites) => registerFavoriteRoutes(favorites, store.query, allowedOrigin));
+  app.register(async (proxy) => registerArtworkProxyRoutes(proxy, fetcher, allowedOrigin, production));
+  registerJamRoutes(app, allowedOrigin, production);
   app.get('/api/ready', async (_req, reply) => {
     try {
       if (await store.ping() === 'schema_incomplete') {

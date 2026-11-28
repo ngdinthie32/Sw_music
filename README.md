@@ -25,6 +25,14 @@ npm run dev
 - [Tài khoản](http://127.0.0.1:5173/account) quản lý hồ sơ, mật khẩu, bài yêu thích và yêu cầu xóa dữ liệu đo lường (xử lý xác thực và quyền riêng tư tại [`apps/api/src/accounts.ts`](apps/api/src/accounts.ts) và [`apps/api/src/telemetryPrivacy.ts`](apps/api/src/telemetryPrivacy.ts)).
 - [Analytics Studio](http://127.0.0.1:5173/analytics) mở trên loopback khi chạy local. Trên production, API yêu cầu phiên đăng nhập của tài khoản có UUID trong `ANALYTICS_ADMIN_ACCOUNT_IDS`.
 
+### Tính năng trải nghiệm và chia sẻ mở rộng
+
+- **Hồ sơ Nghệ sĩ (`/artist/:slug`):** Tổng hợp bài hát nổi bật, album tuyển chọn và nghệ sĩ liên quan từ danh mục hiện có ([`ArtistPage.tsx`](apps/web/src/components/ArtistPage.tsx)).
+- **Sân khấu toàn màn hình (`CinemaStage` — phím `F`):** Giao diện tập trung toàn màn hình với ảnh bìa cỡ lớn, lời bài hát đồng bộ và tự ẩn điều khiển khi đứng yên ([`CinemaStage.tsx`](apps/web/src/components/CinemaStage.tsx)).
+- **Cửa sổ nổi xuyên ứng dụng (`Document Picture-in-Picture`):** Mini-player nổi tách cửa sổ trên các trình duyệt Chromium hỗ trợ, hiển thị lời bài hát hiện tại cùng điều khiển phát cơ bản ([`DocumentPipPlayer.tsx`](apps/web/src/components/DocumentPipPlayer.tsx)).
+- **Phòng nghe chung thời gian thực (`SW Live Jam`):** Tạo và tham gia phòng qua mã 6 số hoặc `/jam/:code` đồng bộ qua SSE theo chủ phòng ([`jamRooms.ts`](apps/api/src/jamRooms.ts)); dùng `npm run dev:lan` để mở thử nghiệm trên thiết bị di động cùng mạng LAN.
+- **Studio thẻ lời bài hát & liên kết theo mốc thời gian (`/?play=<id>&t=<sec>`):** Xuất thẻ ảnh lời bài hát PNG sạch CORS qua [`/api/artwork-proxy`](apps/api/src/artworkProxy.ts) và tạo liên kết phát trực tiếp tại giây đang nghe ([`ShareStudioModal.tsx`](apps/web/src/components/ShareStudioModal.tsx)).
+
 ### Nguồn nhạc và dữ liệu phân tích
 
 SW Music phát audio trực tiếp. Tìm kiếm tra các bản đi kèm và tệp trong Thư viện cá nhân. Mục Yêu thích từ YouTube có thể phát bản audio đã nhập khi tên bài và nghệ sĩ khớp.

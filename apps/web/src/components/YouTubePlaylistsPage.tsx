@@ -32,10 +32,12 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
 import { normalizeMusicQuery } from '../data/openCatalog';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import {
   addTrackToPersonalPlaylist,
   createInstantPersonalPlaylist,
@@ -1193,6 +1195,22 @@ export function YouTubePlaylistsPage({
                 />
                 <span>{menuTrackLiked ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}</span>
               </button>
+
+              {getPrimaryArtistHref(activeMenu.track.artist) && (
+                <button
+                  type="button"
+                  className="sp-ctx-item"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetHref = getPrimaryArtistHref(activeMenu.track.artist)!;
+                    closeMenu(false);
+                    navigate(targetHref);
+                  }}
+                >
+                  <User size={15} aria-hidden="true" />
+                  <span>Xem nghệ sĩ</span>
+                </button>
+              )}
 
               {menuYouTubeUrl && (
                 <a
