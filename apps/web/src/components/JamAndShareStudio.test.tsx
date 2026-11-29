@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@swmusic/contracts';
 import App from '../App';
 import { player } from '../player/engine';
@@ -21,13 +21,17 @@ function LocationProbe({ onChange }: { onChange: (loc: { pathname: string; searc
   return null;
 }
 
-async function flushLazy(predicate: () => boolean, maxTicks = 25): Promise<void> {
-  for (let i = 0; i < maxTicks; i++) {
-    if (predicate()) return;
-    await vi.dynamicImportSettled();
+async function flushLazy(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.dynamicImportSettled();
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    if (predicate()) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`flushLazy timed out after ${timeoutMs}ms`);
+    }
   }
 }
 
@@ -76,6 +80,13 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
   let clipboardWriteSpy: ReturnType<typeof vi.fn>;
   let fetchCalls: string[];
   let mockYtCurrentTime = 10;
+
+  beforeAll(async () => {
+    await Promise.all([
+      import('./JamPanel'),
+      import('./ShareStudioModal'),
+    ]);
+  });
 
   const hostTrackA: Track = {
     id: 'yt-sxQCA_k_PcM',
@@ -260,11 +271,12 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
     await act(async () => {
       jamToggleBtn.click();
     });
-    await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-create-btn"]')));
+    await flushLazy(() => Boolean(container.querySelector<HTMLButtonElement>('[data-testid="jam-create-btn"]')));
 
-    const createBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-create-btn"]')!;
+    const createBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-create-btn"]');
+    expect(createBtn).not.toBeNull();
     await act(async () => {
-      createBtn.click();
+      createBtn!.click();
     });
     await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-room-code"]')));
 

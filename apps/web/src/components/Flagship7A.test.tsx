@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Track } from '@swmusic/contracts';
 import App from '../App';
 import { player } from '../player/engine';
@@ -29,13 +29,17 @@ function LocationProbe({ onChange }: { onChange: (loc: { pathname: string; searc
   return null;
 }
 
-async function flushLazy(predicate: () => boolean, maxTicks = 20): Promise<void> {
-  for (let i = 0; i < maxTicks; i++) {
-    if (predicate()) return;
-    await vi.dynamicImportSettled();
+async function flushLazy(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await vi.dynamicImportSettled();
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
+    if (predicate()) return;
+    if (Date.now() >= deadline) {
+      throw new Error(`flushLazy timed out after ${timeoutMs}ms`);
+    }
   }
 }
 
@@ -43,6 +47,14 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
   let container: HTMLDivElement;
   let root: Root;
   let mockYtCurrentTime = 10;
+
+  beforeAll(async () => {
+    await Promise.all([
+      import('./ArtistPage'),
+      import('./CinemaStage'),
+      import('./DocumentPipPlayer'),
+    ]);
+  });
 
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -395,8 +407,10 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
     expect(syncGestureObserved).toBe(true);
 
     await flushLazy(() => {
+      const pipRoot = pipDoc.body.querySelector('[data-testid="document-pip-player"]');
+      const pipStyles = pipDoc.head.querySelector('style[data-sw-pip-styles]');
       const lyricText = pipDoc.body.querySelector('[data-testid="pip-lyric-line"]')?.textContent;
-      return lyricText === 'Ánh đèn phản chiếu trên mặt gương';
+      return Boolean(pipRoot && pipStyles && lyricText === 'Ánh đèn phản chiếu trên mặt gương');
     });
 
     const pipRoot = pipDoc.body.querySelector('[data-testid="document-pip-player"]');
