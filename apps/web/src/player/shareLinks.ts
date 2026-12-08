@@ -30,6 +30,28 @@ export function extractNormalizedYouTubeId(
   return youtubeVideoIdPattern.test(clean) ? clean : null;
 }
 
+export function isPlaceholderYouTubeMeta(
+  title?: string | null,
+  artist?: string | null,
+): boolean {
+  const cleanTitle = title?.trim() ?? '';
+  const cleanArtist = artist?.trim() ?? '';
+  if (!cleanTitle || !cleanArtist) return true;
+  if (cleanTitle === 'Video YouTube' || cleanTitle === 'YouTube Audio') return true;
+  if (cleanArtist === 'YouTube' && (cleanTitle === 'Video YouTube' || cleanTitle === 'YouTube Audio')) {
+    return true;
+  }
+  return false;
+}
+
+export function cleanYouTubeChannelAuthor(rawAuthor?: string | null): string {
+  const cleaned = (rawAuthor ?? '')
+    .replace(/\s*-\s*Topic$/i, '')
+    .replace(/\s+official$/i, '')
+    .trim();
+  return cleaned || 'YouTube';
+}
+
 export function isShareableTrack(track: Track | null | undefined): boolean {
   if (!track || !track.id) return false;
   if (track.id.startsWith('local:')) return false;

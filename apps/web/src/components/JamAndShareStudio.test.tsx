@@ -208,9 +208,17 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
       basePositionSec: 18,
       serverTimeMs: Date.now(),
       upcoming: [],
-      allowGuestControl: false,
+      pendingRequests: [],
       members: [
-        { id: 'host-1', displayName: 'Chủ phòng SW', isHost: true, joinedAtMs: Date.now(), connected: true },
+        {
+          id: 'host-1',
+          displayName: 'Chủ phòng SW',
+          memberTag: '#4F8A',
+          avatarHue: 195,
+          isHost: true,
+          joinedAtMs: Date.now(),
+          connected: true,
+        },
       ],
       createdAtMs: Date.now(),
       updatedAtMs: Date.now(),
@@ -235,6 +243,7 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
               room: mockRoom,
               hostToken: 'secret-host-token',
               participantId: 'host-1',
+              participantToken: 'secret-host-participant-token',
             }),
           } as Response;
         }
@@ -284,15 +293,28 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
     expect(container.querySelectorAll('[data-testid="jam-member-row"]')).toHaveLength(1);
     expect(jamToggleBtn.getAttribute('data-active')).toBe('true');
 
-    // Strictly stored in sessionStorage, NEVER localStorage
+    // Strictly stored in sessionStorage (including participantToken), NEVER localStorage, and EventSource passes ?token=
     expect(sessionStorage.getItem(JAM_SESSION_STORAGE_KEY)).toContain('482-916');
+    expect(sessionStorage.getItem(JAM_SESSION_STORAGE_KEY)).toContain('secret-host-participant-token');
     expect(localStorage.getItem(JAM_SESSION_STORAGE_KEY)).toBeNull();
+    const hostEs = MockEventSource.instances[MockEventSource.instances.length - 1]!;
+    expect(hostEs.url).toContain('token=secret-host-participant-token');
 
-    // Send fire reaction -> floating bubble renders
+    // Send fire reaction -> floating bubble renders once even when SSE broadcasts matching reaction.id
     const fireBtn = container.querySelector<HTMLButtonElement>('.jam-reaction-btn[data-reaction="fire"]')!;
     await act(async () => {
       fireBtn.click();
     });
+    await act(async () => {
+      hostEs.emit('reaction', {
+        id: 'rx-1',
+        kind: 'fire',
+        participantId: 'host-1',
+        displayName: 'Chủ phòng SW',
+        createdAtMs: Date.now(),
+      });
+    });
+    expect(container.querySelectorAll('.jam-reaction-fly')).toHaveLength(1);
     expect(container.querySelector('.jam-reaction-fly')?.textContent).toContain('🔥');
   }, 15000);
 
@@ -309,7 +331,7 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
       basePositionSec: 30,
       serverTimeMs: t0,
       upcoming: [],
-      allowGuestControl: false,
+      pendingRequests: [],
       members: [],
       createdAtMs: t0,
       updatedAtMs: t0,
@@ -390,10 +412,26 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
       basePositionSec: 48,
       serverTimeMs: now,
       upcoming: [],
-      allowGuestControl: false,
+      pendingRequests: [],
       members: [
-        { id: 'host-1', displayName: 'Minh Host', isHost: true, joinedAtMs: now, connected: true },
-        { id: 'guest-2', displayName: 'Thành viên', isHost: false, joinedAtMs: now, connected: true },
+        {
+          id: 'host-1',
+          displayName: 'Minh Host',
+          memberTag: '#4F8A',
+          avatarHue: 195,
+          isHost: true,
+          joinedAtMs: now,
+          connected: true,
+        },
+        {
+          id: 'guest-2',
+          displayName: 'Thành viên',
+          memberTag: '#8C2D',
+          avatarHue: 332,
+          isHost: false,
+          joinedAtMs: now,
+          connected: true,
+        },
       ],
       createdAtMs: now,
       updatedAtMs: now,
@@ -410,7 +448,11 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
           return {
             ok: true,
             status: 200,
-            json: async () => ({ room: joinRoomSnap, participantId: 'guest-2' }),
+            json: async () => ({
+              room: joinRoomSnap,
+              participantId: 'guest-2',
+              participantToken: 'guest-p-token-2',
+            }),
           } as Response;
         }
         if (url.includes('/api/jam/network-info')) {
@@ -429,10 +471,33 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
         </MemoryRouter>,
       );
     });
+    await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-code-input"]')));
+
+    // URL replaced cleanly to '/', JamPanel opened in Lobby with prefilled code '482-916', NOT auto-joined yet
+    expect(currentLoc.pathname).toBe('/');
+    expect(container.querySelector('[data-testid="jam-unlock-btn"]')).toBeNull();
+    const codeInput = container.querySelector<HTMLInputElement>('[data-testid="jam-code-input"]')!;
+    expect(codeInput.value).toBe('482-916');
+
+    // Join button MUST remain disabled while display name is empty
+    const joinBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-join-btn"]')!;
+    expect(joinBtn.disabled).toBe(true);
+
+    // Fill display name -> Join button unlocks -> submit to enter room
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="jam-display-name-input"]')!;
+    const nativeInputSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      nativeInputSetter?.call(nameInput, 'Minh Khách');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(joinBtn.disabled).toBe(false);
+
+    await act(async () => {
+      joinBtn.click();
+    });
     await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-unlock-btn"]')));
 
-    // URL replaced cleanly to '/', JamPanel opened, unlock card shown, audio NOT auto-started yet
-    expect(currentLoc.pathname).toBe('/');
+    // Unlock card shown, audio NOT auto-started yet
     expect(container.querySelector('.player-meta strong')?.textContent).toBe('Chọn một bài để nghe');
 
     const unlockBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-unlock-btn"]')!;
@@ -445,6 +510,17 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
 
     expect(container.querySelector('[data-testid="jam-unlock-card"]')).toBeNull();
     expect(seekToSpy).toHaveBeenCalledTimes(1);
+
+    // Verify PlayerBar controls are locked for Listener while Volume/Mute remain enabled
+    const playerBar = container.querySelector<HTMLElement>('.player-bar')!;
+    expect(playerBar.getAttribute('data-jam-locked')).toBe('true');
+    expect(playerBar.querySelector<HTMLButtonElement>('.ctrl-btn-play')?.disabled).toBe(true);
+    expect(playerBar.querySelector<HTMLButtonElement>('button[aria-label="Bài trước"]')?.disabled).toBe(true);
+    expect(playerBar.querySelector<HTMLButtonElement>('button[aria-label="Bài tiếp theo"]')?.disabled).toBe(true);
+    expect(playerBar.querySelector<HTMLButtonElement>('button[aria-label="Xáo trộn"]')?.disabled).toBe(true);
+    expect(playerBar.querySelector<HTMLInputElement>('.scrub-slider')?.disabled).toBe(true);
+    expect(playerBar.querySelector('.player-phase')?.textContent).toContain('Đồng bộ cùng Chủ phòng');
+    expect(playerBar.querySelector<HTMLInputElement>('.volume-slider')?.disabled).toBe(false);
 
     // Emit SSE snapshot switching to Track B + immediate follow-up snapshot within 3000ms -> seekTo must NOT fire again!
     seekToSpy.mockClear();
@@ -576,22 +652,255 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
     document.removeEventListener('click', onDocClick);
     expect(downloadedAttr).toMatch(/^sw-music-.*\.png$/);
 
-    // Verify exact-second Deep-Link copy (?play=yt-sxQCA_k_PcM&t=42) and toggle off (?play=yt-sxQCA_k_PcM)
-    const copyLinkBtn = modal.querySelector<HTMLButtonElement>('[data-testid="studio-copy-link-btn"]')!;
-    await act(async () => {
-      copyLinkBtn.click();
-    });
-    expect(clipboardWriteSpy).toHaveBeenLastCalledWith(expect.stringContaining('/?play=yt-sxQCA_k_PcM&t=42'));
+    // Verify timestamp switch & raw URL input are removed, and footer copy button copies clean track link without &t=
+    expect(modal.querySelector('[data-testid="studio-timestamp-switch"]')).toBeNull();
+    expect(modal.querySelector('[data-testid="studio-deeplink-input"]')).toBeNull();
 
-    const timeSwitch = modal.querySelector<HTMLButtonElement>('[data-testid="studio-timestamp-switch"]')!;
-    await act(async () => {
-      timeSwitch.click();
-    });
+    const footer = modal.querySelector('footer.studio-footer')!;
+    expect(footer).not.toBeNull();
+    const copyLinkBtn = modal.querySelector<HTMLButtonElement>('[data-testid="studio-copy-link-btn"]')!;
+    expect(copyLinkBtn).not.toBeNull();
+    expect(footer.contains(copyLinkBtn)).toBe(true);
+
     await act(async () => {
       copyLinkBtn.click();
     });
     const lastCopied = String(clipboardWriteSpy.mock.calls[clipboardWriteSpy.mock.calls.length - 1]?.[0] ?? '');
     expect(lastCopied).toContain('/?play=yt-sxQCA_k_PcM');
     expect(lastCopied).not.toContain('&t=');
+  }, 15000);
+
+  it('Batch 7E-D: Listener unlocking paused Host calls explicit pause(), Host uses ••• queue menu (move next / remove / play now), and Listener withdraws pending requests', async () => {
+    const pauseVideoSpy = vi.fn();
+    const playVideoSpy = vi.fn();
+    const mockPausedYtPlayer = {
+      playVideo: playVideoSpy,
+      pauseVideo: pauseVideoSpy,
+      destroy: vi.fn(),
+      seekTo: seekToSpy,
+      loadVideoById: vi.fn(),
+      cuePlaylist: vi.fn(),
+      playVideoAt: vi.fn(),
+      getPlaylist: () => [],
+      getPlaylistIndex: () => 0,
+      getPlayerState: () => 1,
+      getDuration: () => 214,
+      getCurrentTime: () => 10,
+      getVolume: () => 100,
+      isMuted: () => false,
+      mute: vi.fn(),
+      unMute: vi.fn(),
+      setVolume: vi.fn(),
+    };
+    vi.stubGlobal('YT', {
+      Player: class {
+        constructor(_f: HTMLIFrameElement, opts: { events?: { onReady?: (e: { target: unknown }) => void } }) {
+          queueMicrotask(() => opts.events?.onReady?.({ target: mockPausedYtPlayer }));
+          return mockPausedYtPlayer;
+        }
+      },
+    });
+
+    const now = Date.now();
+    const pausedRoomSnap: JamRoomSnapshot = {
+      code: '482-916',
+      hostParticipantId: 'host-1',
+      hostName: 'Minh Host',
+      track: hostTrackA,
+      playing: false,
+      basePositionSec: 32,
+      serverTimeMs: now,
+      upcoming: [hostTrackB],
+      pendingRequests: [
+        {
+          requestId: 'req-self-1',
+          participantId: 'guest-2',
+          displayName: 'Minh Khách',
+          memberTag: '#8C2D',
+          track: hostTrackB,
+          createdAtMs: now,
+        },
+      ],
+      members: [
+        {
+          id: 'host-1',
+          displayName: 'Minh Host',
+          memberTag: '#4F8A',
+          avatarHue: 195,
+          isHost: true,
+          joinedAtMs: now,
+          connected: true,
+        },
+        {
+          id: 'guest-2',
+          displayName: 'Minh Khách',
+          memberTag: '#8C2D',
+          avatarHue: 332,
+          isHost: false,
+          joinedAtMs: now,
+          connected: true,
+        },
+      ],
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+
+    const withdrawBodies: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/api/account/session')) {
+          return { ok: true, status: 200, json: async () => ({ user: null, favorites: [] }) } as Response;
+        }
+        if (url.includes('/api/jam/482-916/join')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              room: pausedRoomSnap,
+              participantId: 'guest-2',
+              participantToken: 'guest-paused-token-2',
+            }),
+          } as Response;
+        }
+        if (url.includes('/api/jam/482-916/request')) {
+          const bodyStr = String(init?.body ?? '');
+          withdrawBodies.push(bodyStr);
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ok: true,
+              withdrawnRequestId: 'req-self-1',
+              room: { ...pausedRoomSnap, pendingRequests: [] },
+            }),
+          } as Response;
+        }
+        return { ok: true, status: 200, json: async () => ({ room: pausedRoomSnap }) } as Response;
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/jam/482916']}>
+          <App />
+        </MemoryRouter>,
+      );
+    });
+    await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-display-name-input"]')));
+
+    const nameInput = container.querySelector<HTMLInputElement>('[data-testid="jam-display-name-input"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setter?.call(nameInput, 'Minh Khách');
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="jam-join-btn"]')!.click();
+    });
+    await flushLazy(() => Boolean(container.querySelector('[data-testid="jam-unlock-btn"]')));
+
+    // Withdraw own pending request via Thu hồi button
+    const withdrawBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-withdraw-request-btn"]')!;
+    expect(withdrawBtn).not.toBeNull();
+    await act(async () => {
+      withdrawBtn.click();
+    });
+    expect(
+      withdrawBodies.some(
+        (b) => b.includes('queue_withdraw') && b.includes('req-self-1') && b.includes('guest-paused-token-2'),
+      ),
+    ).toBe(true);
+    expect(container.querySelector('[data-testid="jam-my-pending"]')).toBeNull();
+
+    // Unlock audio while Host is paused -> explicitly invokes pauseVideo() and does not start playing alone
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="jam-unlock-btn"]')!.click();
+    });
+    await flushLazy(() => pauseVideoSpy.mock.calls.length > 0);
+    expect(pauseVideoSpy).toHaveBeenCalled();
+
+    // Host JamPanel unit check: ••• menu in Sắp phát moves track next, removes track, and plays now
+    const { JamPanel } = await import('./JamPanel');
+    const onPlayNow = vi.fn();
+    const onMoveNext = vi.fn();
+    const onRemoveQueue = vi.fn();
+    const hostUnitRoom: JamRoomSnapshot = {
+      ...pausedRoomSnap,
+      playing: true,
+      pendingRequests: [],
+      upcoming: [hostTrackA, hostTrackB],
+    };
+
+    act(() => {
+      root.render(
+        <JamPanel
+          room={hostUnitRoom}
+          participantId="host-1"
+          isHost={true}
+          audioUnlocked={true}
+          hasLocalTrackWarning={false}
+          defaultDisplayName="Minh Host"
+          curatedTracks={[hostTrackA, hostTrackB]}
+          incomingReactions={[]}
+          onCreateRoom={vi.fn()}
+          onJoinRoom={vi.fn()}
+          onLeaveRoom={vi.fn()}
+          onUnlockAudio={vi.fn()}
+          onResyncNow={vi.fn()}
+          onContributeTrack={vi.fn()}
+          onPlayUpcomingAt={onPlayNow}
+          onMoveUpcomingToNext={onMoveNext}
+          onRemoveUpcomingAt={onRemoveQueue}
+          onToggleFavorite={vi.fn()}
+          onNavigate={vi.fn()}
+          onSendReaction={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    const moreBtns = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="jam-upcoming-more-btn"]')];
+    expect(moreBtns).toHaveLength(2);
+
+    // Open menu on 2nd upcoming item (index 1) -> "Đưa lên phát tiếp theo"
+    await act(async () => {
+      moreBtns[1]!.click();
+    });
+    const moveNextItem = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="jam-more-popover"] [role="menuitem"]')].find(
+      (b) => b.textContent?.includes('Đưa lên phát tiếp theo'),
+    )!;
+    expect(moveNextItem).toBeTruthy();
+    await act(async () => {
+      moveNextItem.click();
+    });
+    expect(onMoveNext).toHaveBeenCalledWith(1, expect.objectContaining({ id: hostTrackB.id }));
+
+    // Reopen menu -> "Xóa khỏi hàng đợi phòng"
+    await act(async () => {
+      moreBtns[1]!.click();
+    });
+    const removeItem = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="jam-more-popover"] [role="menuitem"]')].find(
+      (b) => b.textContent?.includes('Xóa khỏi hàng đợi phòng'),
+    )!;
+    expect(removeItem).toBeTruthy();
+    await act(async () => {
+      removeItem.click();
+    });
+    expect(onRemoveQueue).toHaveBeenCalledWith(1, expect.objectContaining({ id: hostTrackB.id }));
+
+    // Reopen menu -> "Phát ngay cho cả phòng"
+    await act(async () => {
+      moreBtns[0]!.click();
+    });
+    const playNowItem = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="jam-more-popover"] [role="menuitem"]')].find(
+      (b) => b.textContent?.includes('Phát ngay cho cả phòng'),
+    )!;
+    expect(playNowItem).toBeTruthy();
+    await act(async () => {
+      playNowItem.click();
+    });
+    expect(onPlayNow).toHaveBeenCalledWith(0, expect.objectContaining({ id: hostTrackA.id }));
   }, 15000);
 });

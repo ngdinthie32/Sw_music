@@ -1,8 +1,43 @@
 import {isIP} from 'node:net';
 import type {FastifyInstance} from 'fastify';
 
-const localWebOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+function isValidIpv4Octet(part: string): boolean {
+  if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return false;
+  const value = Number(part);
+  return value >= 0 && value <= 255;
+}
+
+function isPrivateLanIpv4Host(hostname: string): boolean {
+  const parts = hostname.split('.');
+  if (parts.length !== 4 || !parts.every(isValidIpv4Octet)) return false;
+  const [first, second] = parts.map(Number);
+  if (first === 192 && second === 168) return true;
+  if (first === 10) return true;
+  return first === 172 && second >= 16 && second <= 31;
+}
+
+function parseDevWebOrigin(raw: string): {port: string} | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== raw || parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== 'localhost' && host !== '127.0.0.1' && !isPrivateLanIpv4Host(host)) return null;
+  return {port: parsed.port || '80'};
+}
+
+export function isDevLanOriginMatch(origin: string, allowed: string): boolean {
+  const parsedAllowed = parseDevWebOrigin(allowed);
+  if (!parsedAllowed) return false;
+  const parsedOrigin = parseDevWebOrigin(origin);
+  if (!parsedOrigin) return false;
+  return parsedOrigin.port === parsedAllowed.port;
+}
 
 export function trustedProxyAddresses(env = process.env): false | string[] {
   const addresses = (env.TRUSTED_PROXY_CIDRS ?? '').split(',').map((part) => part.trim()).filter(Boolean);
@@ -24,7 +59,7 @@ export function analyticsAdminIds(env = process.env): Set<string> {
 }
 
 export function isAllowedWebOrigin(origin: string | undefined, allowed: string, production: boolean) {
-  return typeof origin === 'string' && (origin === allowed || !production && localWebOrigins.has(allowed) && localWebOrigins.has(origin));
+  return typeof origin === 'string' && (origin === allowed || (!production && isDevLanOriginMatch(origin, allowed)));
 }
 
 export function isLocalPeer(address: string | undefined) {

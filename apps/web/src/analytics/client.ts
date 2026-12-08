@@ -1,4 +1,5 @@
 import {eventSchema,type EventType,type ListeningEvent} from '@swmusic/contracts';
+import {safeRandomUuid} from '../utils/randomUuid';
 
 export interface CaptureContext {
   provider: ListeningEvent['provider'];
@@ -10,7 +11,7 @@ export interface CaptureContext {
   trackingRevision?: number;
 }
 
-const tabId=crypto.randomUUID();
+const tabId=safeRandomUuid();
 export const trackingRefreshEvent = 'swmusic:telemetry-refresh';
 let sequence=0, enabled=false, trackingRevision=0;
 let accountScope: string | undefined;
@@ -23,11 +24,11 @@ function anonymousId(){
   try {
     const stored = localStorage.getItem('swmusic.pseudonymous_user_id') ?? localStorage.getItem('swmusic.anonymous');
     if (stored && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(stored)) return sessionAnonymousId = stored;
-    sessionAnonymousId = crypto.randomUUID();
+    sessionAnonymousId = safeRandomUuid();
     localStorage.setItem('swmusic.pseudonymous_user_id', sessionAnonymousId);
     localStorage.setItem('swmusic.anonymous', sessionAnonymousId);
   } catch {
-    sessionAnonymousId ??= crypto.randomUUID();
+    sessionAnonymousId ??= safeRandomUuid();
   }
   return sessionAnonymousId;
 }
@@ -54,7 +55,7 @@ export function capture(type:EventType,playId:string,context:CaptureContext,payl
   if (!context || typeof context !== 'object') throw new TypeError('A capture context is required');
   if (!enabled || accountScope !== undefined && context.trackingRevision !== trackingRevision) return;
   const userGroup = context.userGroup ?? group;
-  const event=eventSchema.parse({event_id:crypto.randomUUID(),event_type:type,schema_version:'0.1',
+  const event=eventSchema.parse({event_id:safeRandomUuid(),event_type:type,schema_version:'0.1',
     occurred_at:new Date().toISOString(),client_monotonic_ms:performance.now(),tab_id:tabId,sequence_no:++sequence,
     anonymous_id:anonymousId(),user_id:context.userId,play_id:playId,provider:context.provider,provider_track_id:context.providerTrackId,
     environment:context.environment,user_group:userGroup,is_synthetic:context.isSynthetic,

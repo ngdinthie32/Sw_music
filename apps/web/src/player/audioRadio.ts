@@ -1,4 +1,5 @@
 import {bundledIncompetechStream, type PlaybackContext, type Track} from '@swmusic/contracts';
+import {safeRandomUuid} from '../utils/randomUuid';
 import type {LocalTrack} from './localLibrary';
 import {currentIndex, selectQueue, type PlaybackQueue, type QueueTrack} from './playbackQueue';
 
@@ -120,7 +121,7 @@ export function extendAudioRadioQueue(
     }
     if (!candidate) break;
     lastScheduled.set(candidate.id, replenished.length);
-    replenished.push({id: crypto.randomUUID(), track: candidate, context: context ?? audioRadioContext, manual: false});
+    replenished.push({id: safeRandomUuid(), track: candidate, context: context ?? audioRadioContext, manual: false});
   }
   return {...queue, entries: replenished};
 }

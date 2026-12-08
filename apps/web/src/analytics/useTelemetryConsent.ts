@@ -1,5 +1,6 @@
 import {useLayoutEffect, useRef, useState} from 'react';
 import {accountSessionRevisionKey} from '../account/sessionEvents';
+import {safeRandomUuid} from '../utils/randomUuid';
 import {configureTracking, trackingRefreshEvent} from './client';
 
 type Consent = {enabled: boolean; eligible: boolean; policyVersion: string};
@@ -13,7 +14,7 @@ const consentRevisionKey = 'swmusic.telemetry-consent-revision';
 const requestFailed = 'Chưa cập nhật được tùy chọn đo lường. Vui lòng thử lại.';
 
 function announceConsentChange() {
-  try {localStorage.setItem(consentRevisionKey, crypto.randomUUID());} catch { /* The server still enforces the saved preference. */ }
+  try {localStorage.setItem(consentRevisionKey, safeRandomUuid());} catch { /* The server still enforces the saved preference. */ }
 }
 
 export function useTelemetryConsent(accountId: string | undefined) {

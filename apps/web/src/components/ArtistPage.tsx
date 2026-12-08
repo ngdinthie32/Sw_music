@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   BadgeCheck,
   Disc3,
   Heart,
-  ListPlus,
   Music,
   Pause,
   Play,
@@ -18,10 +17,13 @@ import { resolveOfficialYouTubeId, type PlaybackContext, type Track } from '@swm
 import { albumTracksToAllPlayable, type AlbumDetailData } from '../data/curatedAlbums';
 import { useAdaptiveArtworkRgb } from '../player/artworkColor';
 import { buildArtistProfilePath, resolveArtistProfile } from '../player/artistDirectory';
+import type { UserPlaylist } from '../player/personalPlaylists';
 import { cleanMusicTitle } from '../player/trackSources';
 import { AttributionBadge } from './AttributionBadge';
 import { EqualizerBars } from './EqualizerBars';
 import { StickyScrollHeader } from './StickyScrollHeader';
+import { TrackRowMoreMenu } from './TrackRowMoreMenu';
+import { stripRedundantArtistPrefix } from './useUnifiedSearch';
 import './artist.css';
 
 export interface ArtistPageProps {
@@ -32,11 +34,15 @@ export interface ArtistPageProps {
   activeTrack?: Track | null;
   activeQueueName?: string;
   activePlaying?: boolean;
+  userId?: string | null;
+  playlists?: UserPlaylist[];
   onPlayArtistTracks: (tracks: Track[], artistName: string, startIndex?: number, shuffle?: boolean) => void;
   onPlayAlbum?: (album: AlbumDetailData, tracks: Track[]) => void;
   onTogglePlayback: () => void;
   onToggleFavorite: (track: Track) => void;
   onAddToQueue: (track: Track, context: PlaybackContext) => void;
+  onRequireAuth?: () => void;
+  onOpenShareStudio?: (track: Track) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -71,14 +77,19 @@ export function ArtistPage({
   activeTrack = null,
   activeQueueName,
   activePlaying = false,
+  userId,
+  playlists,
   onPlayArtistTracks,
   onPlayAlbum,
   onTogglePlayback,
   onToggleFavorite,
   onAddToQueue,
+  onRequireAuth,
+  onOpenShareStudio,
   onNotify,
 }: ArtistPageProps) {
   const { slug = '' } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const fallbackName = searchParams.get('name');
   const [showAllTracks, setShowAllTracks] = useState(false);
@@ -192,13 +203,11 @@ export function ArtistPage({
           </div>
 
           <div className="artist-hero-meta">
-            {profile.isCurated ? (
+            {profile.isCurated && (
               <span className="artist-verified-badge">
-                <BadgeCheck size={16} className="artist-verified-icon" aria-hidden="true" />
+                <BadgeCheck size={18} className="artist-verified-icon" aria-hidden="true" />
                 <span>Nghệ sĩ tuyển chọn</span>
               </span>
-            ) : (
-              <span className="artist-eyebrow">NGHỆ SĨ</span>
             )}
 
             <h1 className="artist-hero-title">{profile.name}</h1>
@@ -220,25 +229,21 @@ export function ArtistPage({
             <>
               <button
                 type="button"
-                className="btn-hero-play artist-play-btn"
+                className="artist-play-circle"
+                aria-label={isArtistPlaying ? 'Tạm dừng' : 'Phát tất cả'}
+                title={isArtistPlaying ? 'Tạm dừng' : 'Phát tất cả'}
                 onClick={handlePrimaryPlayToggle}
               >
                 {isArtistPlaying ? (
-                  <>
-                    <Pause size={17} fill="currentColor" aria-hidden="true" />
-                    <span>Tạm dừng</span>
-                  </>
+                  <Pause size={22} fill="currentColor" aria-hidden="true" />
                 ) : (
-                  <>
-                    <Play size={17} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
-                    <span>Phát tất cả</span>
-                  </>
+                  <Play size={22} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
                 )}
               </button>
 
               <button
                 type="button"
-                className="btn-secondary artist-action-btn"
+                className="artist-shuffle-btn"
                 onClick={handleShuffleArtist}
               >
                 <Shuffle size={16} aria-hidden="true" />
@@ -249,17 +254,18 @@ export function ArtistPage({
 
           <button
             type="button"
-            className="btn-secondary artist-action-btn"
+            className="artist-share-btn"
+            aria-label="Chia sẻ hồ sơ"
+            title="Chia sẻ hồ sơ"
             onClick={() => void handleShareProfile()}
           >
-            <Share2 size={16} aria-hidden="true" />
-            <span>Chia sẻ hồ sơ</span>
+            <Share2 size={18} aria-hidden="true" />
           </button>
 
           {!profile.isCurated && profile.popularTracks.length > 0 && (
             <Link
               to={`/search?q=${encodeURIComponent(profile.name)}`}
-              className="btn-secondary artist-action-btn"
+              className="artist-shuffle-btn"
             >
               <Search size={16} aria-hidden="true" />
               <span>Tìm trên SW Music</span>
@@ -280,7 +286,10 @@ export function ArtistPage({
                 const isCurrent = isSameTrack(track, activeTrack);
                 const isPlaying = isCurrent && activePlaying;
                 const liked = isTrackLiked(track);
-                const displayTitle = cleanMusicTitle(track.title) || track.title;
+                const displayTitle = stripRedundantArtistPrefix(
+                  cleanMusicTitle(track.title) || track.title,
+                  track.artist,
+                );
                 const isYtThumb = Boolean(track.artwork_url && /i\.ytimg\.com/i.test(track.artwork_url));
                 const isLocalOnly = track.id.startsWith('local:')
                   || ('localFile' in track && Boolean((track as { localFile?: unknown }).localFile));
@@ -336,6 +345,7 @@ export function ArtistPage({
                     </button>
 
                     <div className="artist-track-actions">
+                      {track.provider !== 'youtube' && <AttributionBadge track={track} />}
                       {!isLocalOnly && (
                         <button
                           type="button"
@@ -352,19 +362,21 @@ export function ArtistPage({
                           />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="track-action-btn"
-                        aria-label={`Thêm ${displayTitle} vào hàng đợi`}
-                        title="Thêm vào hàng đợi"
-                        onClick={() => onAddToQueue(track, { context_type: 'home_shelf', context_id: `artist:${profile.slug}`, rank: idx + 1 })}
-                      >
-                        <ListPlus size={17} aria-hidden="true" />
-                      </button>
-                      {track.provider !== 'youtube' && <AttributionBadge track={track} />}
+                      <span className="artist-track-duration">{formatDuration(track.duration_ms)}</span>
+                      <TrackRowMoreMenu
+                        track={track}
+                        displayTitle={displayTitle}
+                        liked={liked}
+                        userId={userId}
+                        playlists={playlists}
+                        onToggleFavorite={onToggleFavorite}
+                        onAddToQueue={(t) => onAddToQueue(t, { context_type: 'home_shelf', context_id: `artist:${profile.slug}`, rank: idx + 1 })}
+                        onNavigate={(href) => navigate(href)}
+                        onRequireAuth={onRequireAuth}
+                        onOpenShareStudio={onOpenShareStudio}
+                        onNotify={onNotify}
+                      />
                     </div>
-
-                    <span className="artist-track-duration">{formatDuration(track.duration_ms)}</span>
                   </li>
                 );
               })}

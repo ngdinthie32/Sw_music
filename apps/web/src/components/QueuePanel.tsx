@@ -12,11 +12,13 @@ import {
 } from 'react';
 import {
   ArrowLeft,
+  ArrowUpRight,
   Check,
   ChevronRight,
   Disc3,
   GripVertical,
   Heart,
+  Link2,
   ListPlus,
   ListStart,
   Mic2,
@@ -36,8 +38,9 @@ import { resolveOfficialYouTubeId, type PlaybackContext, type Track } from '@swm
 import type { RepeatMode } from '../player/queueTransport';
 import { CURATED_ALBUMS, type AlbumDetailData } from '../data/curatedAlbums';
 import { normalizeMusicQuery } from '../data/openCatalog';
-import { getPrimaryArtistHref } from '../player/artistDirectory';
-import { cleanMusicTitle } from '../player/trackSources';
+import { buildArtistProfilePath, getPrimaryArtistHref } from '../player/artistDirectory';
+import { buildTrackShareUrl, isShareableTrack } from '../player/shareLinks';
+import { cleanMusicTitle, extractYouTubeId, youtubeWatchUrl } from '../player/trackSources';
 import {
   addTrackToPersonalPlaylist,
   createInstantPersonalPlaylist,
@@ -304,8 +307,6 @@ export interface QueuePanelProps {
   onPlayNext?: (track: Track) => void;
   onNavigate?: (to: string) => void;
   onNotify?: (message: string) => void;
-  onResolvePlay?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
-  onResolveQueue?: (queryOrUrl: string) => Promise<{ ok: boolean; title?: string; error?: string }>;
   onTogglePlayback?: () => void;
   shuffle?: boolean;
   onToggleShuffle?: () => void;
@@ -722,9 +723,9 @@ export const QueuePanel = memo(function QueuePanel({
 
     if (supportsFocusGroup) return;
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)') ?? [])];
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>(':scope > :is(button:not(:disabled), a[href])') ?? [])];
     if (!items.length) return;
-    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+    const currentIdx = items.indexOf(document.activeElement as HTMLElement);
     const nextIdx = event.key === 'Home'
       ? 0
       : event.key === 'End'
@@ -869,9 +870,17 @@ export const QueuePanel = memo(function QueuePanel({
     const canShowRemove = Boolean(queueId) && (section === 'manual' || section === 'auto');
     const primaryArtist = extractPrimaryArtist(track.artist);
     const artistHref = getPrimaryArtistHref(track.artist);
+    const artistTarget = artistHref
+      ?? buildArtistProfilePath(primaryArtist)
+      ?? (primaryArtist ? `/search?q=${encodeURIComponent(primaryArtist)}` : null);
     const matchedAlbum = findCuratedAlbumForTrack(track);
+    const rawYtId = track.youtube_id
+      || (track.id.startsWith('yt-') ? track.id.slice(3) : (track.source_url ? extractYouTubeId(track.source_url) : null));
+    const youtubeUrl = !local && rawYtId ? youtubeWatchUrl(resolveOfficialYouTubeId(rawYtId)) : null;
+    const shareUrl = !local && isShareableTrack(track) ? buildTrackShareUrl(track, 0) : null;
     const hasTopGroup = canAddToPlaylist || canShowFavorite || canShowPlayNext || canShowRemove;
-    const hasBottomGroup = Boolean(artistHref || primaryArtist || matchedAlbum);
+    const hasNavGroup = Boolean(artistTarget || matchedAlbum);
+    const hasExternalGroup = Boolean(youtubeUrl || shareUrl);
     return {
       track,
       displayTitle,
@@ -883,8 +892,12 @@ export const QueuePanel = memo(function QueuePanel({
       canShowRemove,
       primaryArtist,
       artistHref,
+      artistTarget,
       matchedAlbum,
-      showSeparator: hasTopGroup && hasBottomGroup,
+      youtubeUrl,
+      shareUrl,
+      showNavSeparator: hasTopGroup && hasNavGroup,
+      showExternalSeparator: (hasTopGroup || hasNavGroup) && hasExternalGroup,
     };
   }, [favorites, onPlayNext, onToggleFavorite, openMenu]);
 
@@ -1371,34 +1384,16 @@ export const QueuePanel = memo(function QueuePanel({
               </button>
             )}
 
-            {menuDetails.showSeparator && <hr className="sp-ctx-sep" />}
+            {menuDetails.showNavSeparator && <hr className="sp-ctx-sep" />}
 
-            {menuDetails.artistHref && (
+            {menuDetails.artistTarget && (
               <button
                 type="button"
                 className="sp-ctx-item"
                 {...itemRoleProps}
                 onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
                 onClick={() => {
-                  const target = menuDetails.artistHref!;
-                  closeMenu(false);
-                  if (!isDocked) onClose();
-                  onNavigate?.(target);
-                }}
-              >
-                <User size={15} aria-hidden="true" />
-                <span>Xem nghệ sĩ</span>
-              </button>
-            )}
-
-            {menuDetails.primaryArtist && (
-              <button
-                type="button"
-                className="sp-ctx-item"
-                {...itemRoleProps}
-                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
-                onClick={() => {
-                  const target = `/search?q=${encodeURIComponent(menuDetails.primaryArtist)}`;
+                  const target = menuDetails.artistTarget!;
                   closeMenu(false);
                   if (!isDocked) onClose();
                   onNavigate?.(target);
@@ -1424,6 +1419,41 @@ export const QueuePanel = memo(function QueuePanel({
               >
                 <Disc3 size={15} aria-hidden="true" />
                 <span>Đi tới album</span>
+              </button>
+            )}
+
+            {menuDetails.showExternalSeparator && <hr className="sp-ctx-sep" />}
+
+            {menuDetails.youtubeUrl && (
+              <a
+                href={menuDetails.youtubeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => closeMenu(false)}
+              >
+                <ArrowUpRight size={15} aria-hidden="true" />
+                <span>Mở trên YouTube</span>
+              </a>
+            )}
+
+            {menuDetails.shareUrl && (
+              <button
+                type="button"
+                className="sp-ctx-item"
+                {...itemRoleProps}
+                onMouseEnter={() => { if (submenuOpen) scheduleSubmenuClose(); }}
+                onClick={() => {
+                  const shareUrl = menuDetails.shareUrl!;
+                  closeMenu(false);
+                  void Promise.resolve(navigator.clipboard?.writeText?.(shareUrl)).catch(() => {});
+                  notifyUser('Đã sao chép liên kết bài hát.');
+                }}
+              >
+                <Link2 size={15} aria-hidden="true" />
+                <span>Sao chép liên kết bài hát</span>
               </button>
             )}
           </div>

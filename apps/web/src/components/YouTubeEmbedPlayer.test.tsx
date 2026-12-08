@@ -443,3 +443,74 @@ it('guards previous() at index 0 and does not pass negative index or call playVi
   // Must not call playVideoAt with -1
   expect(player.playVideoAt).not.toHaveBeenCalledWith(-1);
 });
+
+it('polls progress at 120ms only when playing and position changes >= 0.04s without spamming static clocks', async () => {
+  vi.useFakeTimers();
+  let currentTime = 5.0;
+  let duration = 200;
+  let state = 1;
+  const player = {
+    playVideo: vi.fn(),
+    playVideoAt: vi.fn(),
+    cuePlaylist: vi.fn(),
+    pauseVideo: vi.fn(),
+    destroy: vi.fn(),
+    seekTo: vi.fn(),
+    getPlaylist: () => ['zepHPnUDROE'],
+    getPlaylistIndex: () => 0,
+    getPlayerState: () => state,
+    getDuration: () => duration,
+    getCurrentTime: () => currentTime,
+    getVolume: () => 100,
+    isMuted: () => false,
+  };
+  let ready: ((event: { target: typeof player }) => void) | undefined;
+  vi.stubGlobal('YT', {
+    Player: class {
+      constructor(_frame: HTMLIFrameElement, options: { events: { onReady: typeof ready } }) {
+        ready = options.events.onReady;
+        return player;
+      }
+    },
+  });
+
+  const patches: Array<Record<string, unknown>> = [];
+  const controlsRef = { current: null as any };
+  await act(async () =>
+    root.render(
+      <YouTubeEmbedPlayer
+        selection={{ id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans' }}
+        onClose={vi.fn()}
+        queueOpen={false}
+        onPlayback={(patch) => patches.push(patch)}
+        controls={controlsRef}
+        audioOnly={true}
+      />,
+    ),
+  );
+
+  act(() => ready?.({ target: player }));
+  patches.length = 0;
+
+  // Static clock (delta < 0.04s): 120ms fast poll emits 0 updates before 750ms sync
+  act(() => {
+    vi.advanceTimersByTime(360);
+  });
+  expect(patches).toHaveLength(0);
+
+  // Moving clock (delta >= 0.04s): 120ms fast poll emits lightweight { position, duration } only
+  currentTime = 5.14;
+  act(() => {
+    vi.advanceTimersByTime(120);
+  });
+  expect(patches).toEqual([{ position: 5.14, duration: 200 }]);
+
+  // Paused player (state = 2): fast poll stays silent even if currentTime changed
+  patches.length = 0;
+  state = 2;
+  currentTime = 6.0;
+  act(() => {
+    vi.advanceTimersByTime(240);
+  });
+  expect(patches).toHaveLength(0);
+});

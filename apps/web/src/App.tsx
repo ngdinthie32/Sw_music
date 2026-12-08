@@ -46,7 +46,12 @@ import type { AlbumDetailData } from './components/AlbumDetailView';
 import type { ToastInput } from './components/YouTubePlaylistsPage';
 import { AddToPlaylistPanel } from './components/AddToPlaylistPanel';
 import { computeFloatingMenuCoords, PlaylistCoverArtwork } from './components/PlaylistArtwork';
-import { YouTubeEmbedPlayer, type YouTubeControls, type YouTubePlayback } from './components/YouTubeEmbedPlayer';
+import {
+  preloadYouTubeIframeApi,
+  YouTubeEmbedPlayer,
+  type YouTubeControls,
+  type YouTubePlayback,
+} from './components/YouTubeEmbedPlayer';
 import { CommandPaletteSearch } from './components/CommandPaletteSearch';
 import { TopbarSearch } from './components/TopbarSearch';
 import {
@@ -78,12 +83,13 @@ import {
   buildSearchableCatalogTracks,
   RECENT_SEARCH_KEY,
   readRichRecentSearches,
+  stripRedundantArtistPrefix,
   upsertRichRecentSearch,
   type RichRecentSearch,
 } from './components/useUnifiedSearch';
 import { AttributionBadge } from './components/AttributionBadge';
 import { listLocalTracks, type LocalTrack } from './player/localLibrary';
-import { appendQueue, appendToEndQueue, currentIndex, deleteFromQueue, editUpcoming, insertNextQueue, selectQueue, upcomingEntries, type QueueTrack } from './player/playbackQueue';
+import { appendQueue, appendToEndQueue, currentIndex, deleteFromQueue, editUpcoming, insertNextQueue, selectQueue, upcomingEntries, type QueueEntry, type QueueTrack } from './player/playbackQueue';
 import { audioRadioContext, audioRadioPool, buildComprehensiveRadioPool, extendAudioRadioQueue, licensedAudioContext, startAudioRadioQueue } from './player/audioRadio';
 import { nextQueueEntry, nextRepeatMode, previousQueueEntry, setQueueShuffle, type RepeatMode, type TransportQueue } from './player/queueTransport';
 import { useTelemetryConsent } from './analytics/useTelemetryConsent';
@@ -92,8 +98,8 @@ import { ALL_HOT_TRACKS, ALL_CURATED_SHELVES } from './data/curatedTracks';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from './data/curatedAlbums';
 import { youtubeCuratedSongPool } from './data/youtubeDiscoveryCatalog';
 import {
+  cleanMusicTitle,
   youtubeTrackSelection,
-  parseYouTubeSelection,
   resolveOfficialYouTubeId,
   isInAppTrack,
   toYouTubeTrack,
@@ -112,13 +118,17 @@ import {
 import { MAX_HISTORY, MAX_SEEN_HISTORY, TARGET_UPCOMING, shuffleYouTubeQueue, transitionYouTubeQueue } from './player/youtubeAutoplay';
 import { saveInteractionSignal, clearInteractionSignals } from './player/personalRecommender';
 import { clearMediaSession, syncMediaSession } from './player/mediaSession';
+import { buildArtistProfilePath, getPrimaryArtistHref } from './player/artistDirectory';
 import {
+  cleanYouTubeChannelAuthor,
   createPendingSeekLock,
   doesTrackMatchPendingSeek,
+  isPlaceholderYouTubeMeta,
   parseDeepLinkParams,
   resolveDeepLinkTrack,
   type PendingSeekLock,
 } from './player/shareLinks';
+import { useMvAutoSkip } from './player/mvSkipStore';
 import {
   clearStoredJamSession,
   connectJamEventStream,
@@ -129,10 +139,9 @@ import {
   readSavedJamGuestName,
   readStoredJamSession,
   resolveJamTrackKey,
+  stampJamSnapshot,
   writeSavedJamGuestName,
   writeStoredJamSession,
-  type JamGuestRequestEvent,
-  type JamPlaybackAction,
   type JamReactionEvent,
   type JamReactionKind,
   type JamRoomSnapshot,
@@ -288,7 +297,7 @@ export default function App() {
   const rightPanelModeRef = useRef<RightPanelMode>(desktopPanelStack[desktopPanelStack.length - 1] ?? 'none');
   rightPanelModeRef.current = desktopPanelStack[desktopPanelStack.length - 1] ?? 'none';
   const [repeat, setRepeat] = useState<RepeatMode>('off');
-  const lastLoggedTrackRef = useRef<{ trackId: string; userId: string | null } | null>(null);
+  const lastLoggedTrackRef = useRef<{ trackId: string; userId: string | null; sessionKey: string } | null>(null);
   const [recentPlayedState, setRecentPlayedState] = useState<{ ownerId: string | null; tracks: Track[] }>(() => ({
     ownerId: null,
     tracks: readRecentPlayedForAccount(null),
@@ -321,6 +330,7 @@ export default function App() {
   pipWindowRef.current = pipWindow;
   const supportsDocumentPip = typeof window !== 'undefined' && 'documentPictureInPicture' in window;
   const [shareStudioOpen, setShareStudioOpen] = useState(false);
+  const [shareStudioTrack, setShareStudioTrack] = useState<Track | null>(null);
 
   // SW Live Jam state (tab-isolated via sessionStorage)
   const [jamSession, setJamSession] = useState<StoredJamSession | null>(() => readStoredJamSession());
@@ -335,11 +345,18 @@ export default function App() {
   const [jamBusy, setJamBusy] = useState(false);
   const [jamError, setJamError] = useState<string | null>(null);
   const [jamReactions, setJamReactions] = useState<JamReactionEvent[]>([]);
+  const [pendingJamInviteCode, setPendingJamInviteCode] = useState<string | null>(null);
+  const [jamRequestCooldownUntilMs, setJamRequestCooldownUntilMs] = useState<number>(0);
+  const isJamListenerRef = useRef<boolean>(false);
+  const jamSyncDispatchingRef = useRef<boolean>(false);
+  const showToastRef = useRef<(message: string) => void>(() => {});
   const jamSyncGuardRef = useRef<JamListenerSyncGuard>(new JamListenerSyncGuard());
   const jamAddedByRef = useRef<Map<string, string>>(new Map());
   const jamProcessedReqIdsRef = useRef<Set<string>>(new Set());
   const jamHostSyncTimerRef = useRef<number | null>(null);
   const jamHostLastSyncMsRef = useRef<number>(0);
+  const lastSyncedHostTrackIdRef = useRef<string | null>(null);
+  const jamListenerPendingPauseRef = useRef<string | null>(null);
 
   // Unified volume state across the app
   const [volume, setVolume] = useState<number>(() => {
@@ -410,6 +427,12 @@ export default function App() {
   }, []);
 
   const openYouTube = useCallback((selection: YouTubeSelection) => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) {
+      showToastRef.current(
+        'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
+      );
+      return;
+    }
     if (
       pendingSeekRef.current
       && !doesTrackMatchPendingSeek({ id: selection.id, youtube_id: selection.id, provider: 'youtube' }, pendingSeekRef.current)
@@ -473,6 +496,7 @@ export default function App() {
         ...resolvedHead,
         queue: nextQueue,
         queueName: selection.replaceQueue ? selection.queueName : (selection.queueName ?? curSel?.queueName),
+        deferAutoplay: transitioned.deferAutoplayActive,
         playRequestId: nextPlayReqId,
       };
     }
@@ -524,6 +548,35 @@ export default function App() {
         duration: patch.duration,
       });
     }
+    if (patch.video) {
+      const curSel = youtubeSelectionRef.current;
+      const hadCollection = Boolean(
+        curSel?.queueName && (
+          curSel.deferAutoplay
+          || curSel.fromCollection
+          || curSel.collectionIds?.length
+          || curSel.queue?.some((item) => item.fromCollection)
+        )
+      );
+      if (hadCollection && curSel) {
+        const activeQueue = patch.queue ?? youtubeQueueStateRef.current.queue;
+        const activeIdx = typeof patch.index === 'number' ? patch.index : youtubeQueueStateRef.current.index;
+        const slotVideo = activeQueue[activeIdx];
+        const normId = resolveOfficialYouTubeId(patch.video.id);
+        const inOriginalCollection = Boolean(
+          curSel.collectionIds?.some((cid) => resolveOfficialYouTubeId(cid) === normId)
+        );
+        const isAutoplayOutOfCollection = (patch.video.fromCollection === false || slotVideo?.fromCollection === false)
+          && !patch.video.manual
+          && !slotVideo?.manual
+          && !inOriginalCollection;
+        if (isAutoplayOutOfCollection) {
+          const clearedSel: YouTubeSelection = { ...curSel, queueName: undefined };
+          youtubeSelectionRef.current = clearedSel;
+          setYoutubeSelection(clearedSel);
+        }
+      }
+    }
     setYoutubePlayback((prev) => {
       if (!prev) return null;
       const hasDiscreteChange =
@@ -554,44 +607,6 @@ export default function App() {
     });
   }, []);
 
-  const handleBotPlay = useCallback(async (queryOrUrl: string) => {
-    try {
-      const parsed = parseYouTubeSelection(queryOrUrl);
-      if (parsed) {
-        openYouTube({ ...parsed, queue: parsed.playlist ? undefined : [parsed] });
-        return { ok: true, title: parsed.title };
-      }
-      // Match against official curated library first for song/artist queries
-      const clean = queryOrUrl.trim().replace(/^(?:!play|\/play|!p|\/p)\s+/i, '');
-      const norm = normalizeMusicQuery(clean);
-      if (norm) {
-        const matched = youtubeAutoplayPool.find(
-          (song) => normalizeMusicQuery(song.title).includes(norm) || normalizeMusicQuery(`${song.title} ${song.artist ?? ''}`).includes(norm)
-        );
-        if (matched) {
-          openYouTube({ ...matched, queue: [matched] });
-          return { ok: true, title: matched.title };
-        }
-      }
-      const res = await fetch(`/api/youtube/resolve?q=${encodeURIComponent(queryOrUrl)}`);
-      if (res.ok) {
-        const data = await res.json() as { track?: { id?: string; title?: string; artist?: string } };
-        if (data.track?.id) {
-          const selection: YouTubeSelection = {
-            id: data.track.id,
-            title: data.track.title || queryOrUrl,
-            artist: data.track.artist,
-          };
-          openYouTube({ ...selection, queue: [selection] });
-          return { ok: true, title: selection.title };
-        }
-      }
-      return { ok: false, error: 'Không tìm thấy bài hát trên YouTube.' };
-    } catch {
-      return { ok: false, error: 'Lỗi kết nối khi tìm bài hát.' };
-    }
-  }, [openYouTube]);
-
   const insertManualYouTubeVideo = useCallback((manualVideo: YouTubeVideo, atFront: boolean): boolean => {
     const curSel = youtubeSelectionRef.current;
     if (!curSel) return false;
@@ -612,61 +627,6 @@ export default function App() {
     syncYouTubeQueue(nextQueue, { count: nextQueue.length });
     return true;
   }, [syncYouTubeQueue]);
-
-  const handleBotQueue = useCallback(async (queryOrUrl: string) => {
-    try {
-      const parsed = parseYouTubeSelection(queryOrUrl);
-      if (parsed) {
-        const manualParsed: YouTubeVideo = { ...parsed, manual: true };
-        if (!insertManualYouTubeVideo(manualParsed, false)) {
-          openYouTube({ ...parsed, queue: parsed.playlist ? undefined : [parsed] });
-        }
-        showToast(`Đã thêm “${parsed.title}” vào hàng đợi.`);
-        return { ok: true, title: parsed.title };
-      }
-      // Match against official curated library first for song/artist queries
-      const clean = queryOrUrl.trim().replace(/^(?:!play|\/play|!p|\/p)\s+/i, '');
-      const norm = normalizeMusicQuery(clean);
-      if (norm) {
-        const matched = youtubeAutoplayPool.find(
-          (song) => normalizeMusicQuery(song.title).includes(norm) || normalizeMusicQuery(`${song.title} ${song.artist ?? ''}`).includes(norm)
-        );
-        if (matched) {
-          const manualMatched: YouTubeVideo = { ...matched, manual: true };
-          if (!insertManualYouTubeVideo(manualMatched, false)) {
-            openYouTube({ ...matched, queue: [matched] });
-          }
-          showToast(`Đã thêm “${matched.title}” vào hàng đợi.`);
-          return { ok: true, title: matched.title };
-        }
-      }
-      const res = await fetch(`/api/youtube/resolve?q=${encodeURIComponent(queryOrUrl)}`);
-      if (res.ok) {
-        const data = await res.json() as { track?: { id?: string; title?: string; artist?: string } };
-        if (data.track?.id) {
-          const video: YouTubeVideo = {
-            id: data.track.id,
-            title: data.track.title || queryOrUrl,
-            artist: data.track.artist,
-            manual: true,
-          };
-          if (insertManualYouTubeVideo(video, false)) {
-            // Added cleanly to active YouTube queue
-          } else if (playerState.playing || playerState.track) {
-            showToast(`Đã thêm “${video.title}” vào danh sách chờ.`);
-            return { ok: true, title: video.title };
-          } else {
-            openYouTube({ ...video, queue: [video] });
-          }
-          showToast(`Đã thêm “${video.title}” vào hàng đợi.`);
-          return { ok: true, title: video.title };
-        }
-      }
-      return { ok: false, error: 'Không tìm thấy bài hát trên YouTube.' };
-    } catch {
-      return { ok: false, error: 'Lỗi kết nối khi thêm vào hàng đợi.' };
-    }
-  }, [insertManualYouTubeVideo, openYouTube]);
 
   const account = useAccountState();
   const telemetry = useTelemetryConsent(account.user?.id);
@@ -825,7 +785,17 @@ export default function App() {
     .map((track) => [trackIdentity(track), track])), [radioPool]);
   const resolveAudio = useCallback((track: Track) => audioById.get(track.id)
     ?? getOpenCatalogTrack(track.id)
-    ?? (track.provider === 'youtube' ? localByIdentity.get(trackIdentity(track)) : undefined), [audioById, localByIdentity]);
+    ?? (track.provider === 'youtube' ? localByIdentity.get(trackIdentity(track)) : undefined)
+    ?? (
+      isInAppTrack(track)
+      && !track.youtube_id
+      && !track.id.startsWith('yt-')
+      && !track.id.startsWith('local:')
+      && typeof track.stream_url === 'string'
+      && /^https:\/\//i.test(track.stream_url)
+        ? track
+        : undefined
+    ), [audioById, localByIdentity]);
   const [localLibraryLoading, setLocalLibraryLoading] = useState(true);
   const [localLibraryError, setLocalLibraryError] = useState('');
   const playerState = useDiscretePlayerState();
@@ -1044,6 +1014,7 @@ export default function App() {
   const { user } = account;
   const favorites = account.favorites;
   const currentOwnerId = user?.id ?? null;
+  const prevRecentOwnerRef = useRef<string | null>(currentOwnerId);
   const [sidebarPlaylists, setSidebarPlaylists] = useState<UserPlaylist[]>(() => readPersonalPlaylists(currentOwnerId));
   useEffect(() => {
     setSidebarPlaylists(readPersonalPlaylists(currentOwnerId));
@@ -1054,7 +1025,6 @@ export default function App() {
     : readRecentPlayedForAccount(currentOwnerId);
 
   useEffect(() => {
-    lastLoggedTrackRef.current = null;
     setRecentPlayedState({
       ownerId: currentOwnerId,
       tracks: readRecentPlayedForAccount(currentOwnerId),
@@ -1078,6 +1048,7 @@ export default function App() {
           id: e.id,
           context: e.context,
           manual: e.manual,
+          ...(e.fromCollection !== undefined ? { fromCollection: e.fromCollection } : {}),
           track: {
             ...e.track,
             localFile: undefined,
@@ -1160,6 +1131,7 @@ export default function App() {
       });
     }
   }, []);
+  showToastRef.current = showToast;
 
   useEffect(() => {
     if (!toastNotice || toastPaused) return;
@@ -1168,16 +1140,37 @@ export default function App() {
   }, [toastNotice, toastPaused]);
 
   useEffect(() => {
-    const current: Track | null = youtubeSelection && youtubePlayback?.video
-      ? toYouTubeTrack(youtubePlayback.video, playbackProgressStore.getSnapshot().duration)
-      : playerState.track && playerState.playing ? playerState.track : null;
+    const currentUserId = user?.id ?? null;
+    const current: Track | null =
+      youtubeSelection && youtubePlayback?.video && youtubePlayback.playing === true
+        ? toYouTubeTrack(youtubePlayback.video, playbackProgressStore.getSnapshot().duration)
+        : playerState.track && playerState.playing
+          ? playerState.track
+          : null;
+    const sessionKey = current
+      ? (youtubeSelection
+          ? `yt:${current.id}:${youtubeSelection.playRequestId ?? 0}`
+          : `native:${current.id}:${queueState.currentId ?? ''}`)
+      : '';
+
+    if (prevRecentOwnerRef.current !== currentUserId) {
+      prevRecentOwnerRef.current = currentUserId;
+      if (current) {
+        lastLoggedTrackRef.current = { trackId: current.id, userId: currentUserId, sessionKey };
+        return;
+      }
+      lastLoggedTrackRef.current = null;
+    }
 
     if (!current) return;
-    const currentUserId = user?.id ?? null;
-    if (lastLoggedTrackRef.current?.trackId === current.id && lastLoggedTrackRef.current?.userId === currentUserId) {
+    if (
+      lastLoggedTrackRef.current?.trackId === current.id
+      && lastLoggedTrackRef.current?.userId === currentUserId
+      && lastLoggedTrackRef.current?.sessionKey === sessionKey
+    ) {
       return;
     }
-    lastLoggedTrackRef.current = { trackId: current.id, userId: currentUserId };
+    lastLoggedTrackRef.current = { trackId: current.id, userId: currentUserId, sessionKey };
 
     setRecentPlayedState((prev) => {
       const baseTracks = prev.ownerId === currentUserId
@@ -1191,7 +1184,16 @@ export default function App() {
       } catch { }
       return { ownerId: currentUserId, tracks: updated };
     });
-  }, [playerState.track?.id, playerState.playing, youtubeSelection?.id, youtubePlayback?.video?.id, youtubePlayback?.playing, user?.id]);
+  }, [
+    playerState.track?.id,
+    playerState.playing,
+    queueState.currentId,
+    youtubeSelection?.id,
+    youtubeSelection?.playRequestId,
+    youtubePlayback?.video?.id,
+    youtubePlayback?.playing,
+    user?.id,
+  ]);
 
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
@@ -1293,6 +1295,7 @@ export default function App() {
   }, [refillNativeOrFallback, repeat]);
 
   const toggleShuffle = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     if (youtubeSelectionRef.current) {
       const curSel = youtubeSelectionRef.current;
       if (curSel.playlist) return;
@@ -1313,15 +1316,28 @@ export default function App() {
   }, [syncYouTubeQueue, updateQueue]);
 
   const handleCycleRepeat = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     setRepeat((prev) => nextRepeatMode(prev));
   }, []);
 
-  function playTrack(
+  const playTrackImplRef = useRef<(
+    track: QueueTrack,
+    context: PlaybackContext,
+    reason?: EndReason,
+    queue?: QueueTrack[]
+  ) => void>(() => {});
+  playTrackImplRef.current = (
     track: QueueTrack,
     context: PlaybackContext,
     reason: EndReason = 'track_switched',
     queue?: QueueTrack[]
-  ) {
+  ) => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) {
+      showToastRef.current(
+        'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
+      );
+      return;
+    }
     if (pendingSeekRef.current && !doesTrackMatchPendingSeek(track, pendingSeekRef.current)) {
       pendingSeekRef.current = null;
     }
@@ -1339,9 +1355,21 @@ export default function App() {
     const source = candidates.map(resolveAudio).filter((candidate) => candidate !== undefined);
     updateQueue((current) => setQueueShuffle(fillQueue(selectQueue(current, audio, context, source)), current.shuffleOrder !== undefined));
     void player.load(audio, context, reason);
-  }
+  };
+  const playTrack = useCallback((
+    track: QueueTrack,
+    context: PlaybackContext,
+    reason: EndReason = 'track_switched',
+    queue?: QueueTrack[]
+  ) => {
+    playTrackImplRef.current(track, context, reason, queue);
+  }, []);
 
   const playNextInQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+    if (isJamListenerRef.current) {
+      showToast('Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.');
+      return;
+    }
     if (!isInAppTrack(track)) {
       const video = youtubeTrackSelection(track);
       if (video) {
@@ -1370,6 +1398,10 @@ export default function App() {
   }, [insertManualYouTubeVideo, openYouTube, resolveAudio, showToast, updateQueue]);
 
   const appendToEndOfQueue = useCallback((track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+    if (isJamListenerRef.current) {
+      showToast('Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.');
+      return;
+    }
     if (!isInAppTrack(track)) {
       const video = youtubeTrackSelection(track);
       if (video) {
@@ -1524,7 +1556,7 @@ export default function App() {
       if (event.key !== 'Escape' || paletteOpen) return;
       const activeEl = document.activeElement;
       if (activeEl?.closest('.pl-edit-card, .pl-hero-edit-form')) return;
-      if (document.querySelector('.pl-edit-backdrop, .sheet-action-backdrop, .sp-ctx-menu, .sp-ctx-submenu, dialog[open]')) return;
+      if (document.querySelector('.pl-edit-backdrop, .sheet-action-backdrop, .sp-ctx-menu, .sp-ctx-submenu, .trm-popover, .jam-more-popover, dialog[open]')) return;
       event.preventDefault();
       if (mobileSheetStackRef.current.length > 0) {
         popMobileSheet();
@@ -1537,11 +1569,36 @@ export default function App() {
   }, [effectiveDesktopStack.length, mobileSheetStack.length, paletteOpen, popDesktopPanel, popMobileSheet]);
 
   useEffect(() => {
+    let triggered = false;
+    const onFirstGesture = () => {
+      if (triggered) return;
+      triggered = true;
+      preloadYouTubeIframeApi();
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('touchstart', onFirstGesture);
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true });
+    window.addEventListener('touchstart', onFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('touchstart', onFirstGesture);
+    };
+  }, []);
+
+  useEffect(() => {
     const media = window.matchMedia('(max-width: 768px)');
     const syncViewport = () => {
       const nextMobile = checkMobileViewport();
       setIsMobileViewport(nextMobile);
-      if (!nextMobile) {
+      if (nextMobile) {
+        setCinemaOpen(false);
+        const existingPip = pipWindowRef.current;
+        if (existingPip && !existingPip.closed) {
+          existingPip.close();
+        }
+        pipWindowRef.current = null;
+        setPipWindow(null);
+      } else {
         closeAllMobileSheets();
         setMobileLibraryOpen(false);
       }
@@ -1646,6 +1703,7 @@ export default function App() {
   }, [playQueuedTrack, repeat]);
 
   const handleNext = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     pendingSeekRef.current = null;
     if (youtubeSelection) {
       if (!youtubeControls.current) return;
@@ -1668,6 +1726,7 @@ export default function App() {
   }, [advance, user?.id, youtubePlayback?.video, youtubeSelection]);
 
   const handlePrev = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     pendingSeekRef.current = null;
     if (youtubeSelection) {
       if (!youtubeControls.current) return;
@@ -1690,6 +1749,7 @@ export default function App() {
   }, [prev, user?.id, youtubePlayback?.video, youtubeSelection]);
 
   const togglePlayback = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     if (youtubeSelection) {
       youtubeControls.current?.toggle();
       return;
@@ -1790,6 +1850,11 @@ export default function App() {
     setRecentSearches([]);
   }, []);
 
+  const handleOpenArtist = useCallback((artistName: string) => {
+    const href = getPrimaryArtistHref(artistName) ?? buildArtistProfilePath(artistName);
+    navigate(href ?? `/search?q=${encodeURIComponent(artistName)}`);
+  }, [navigate]);
+
   const toggleFavorite = (track: Track) => {
     if (!user) {
       goToLogin();
@@ -1842,7 +1907,7 @@ export default function App() {
       playTrack(first, { context_type: 'album_detail', context_id: album.release_id, rank: 1 }, 'track_switched', tracks);
     }
     showToast(`Bắt đầu phát album “${album.release_title}”.`);
-  }, [openYouTube, showToast]);
+  }, [openYouTube, playTrack, showToast]);
 
   const handlePlayAlbumTrack = useCallback((track: Track, context: PlaybackContext, tracks?: Track[], _replaceQueue = false) => {
     const isYt = track.provider === 'youtube' || Boolean(track.youtube_id);
@@ -1874,7 +1939,7 @@ export default function App() {
     } else {
       playTrack(track, context, 'track_switched', tracks);
     }
-  }, [openYouTube]);
+  }, [openYouTube, playTrack]);
 
   const activeTrack: Track | null = useMemo(() => {
     if (youtubeSelection) {
@@ -1888,7 +1953,18 @@ export default function App() {
     return playerState.track;
   }, [youtubeSelection, youtubePlayback?.video, playerState.track]);
   const activePlaying = youtubeSelection ? Boolean(youtubePlayback?.playing) : playerState.playing;
-  const activeSeek = youtubeSelection ? ((sec: number) => youtubeControls.current?.seek(sec)) : ((sec: number) => player.seek(sec));
+  useEffect(() => {
+    playbackProgressStore.setInterpolating(activePlaying);
+  }, [activePlaying]);
+  useEffect(() => () => playbackProgressStore.setInterpolating(false), []);
+  const activeSeek = (sec: number) => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
+    if (youtubeSelection) {
+      youtubeControls.current?.seek(sec);
+    } else {
+      player.seek(sec);
+    }
+  };
 
   const closeCinemaStage = useCallback(() => {
     setCinemaOpen(false);
@@ -1898,13 +1974,13 @@ export default function App() {
   }, []);
 
   const openCinemaStage = useCallback(() => {
-    if (!activeTrack) return;
+    if (!activeTrack || isMobileViewport || checkMobileViewport()) return;
     cinemaOpenPathnameRef.current = pathname;
     setCinemaOpen(true);
     if (typeof document !== 'undefined' && !document.fullscreenElement) {
       void document.documentElement.requestFullscreen?.().catch(() => {});
     }
-  }, [activeTrack, pathname]);
+  }, [activeTrack, isMobileViewport, pathname]);
 
   const toggleCinemaStage = useCallback(() => {
     if (cinemaOpen) {
@@ -1922,10 +1998,15 @@ export default function App() {
   }, [activeTrack, cinemaOpen, closeCinemaStage, pathname]);
 
   useEffect(() => {
-    if (shareStudioOpen && (!activeTrack || isAuthScreen)) {
+    if ((shareStudioOpen || shareStudioTrack) && isAuthScreen) {
+      setShareStudioOpen(false);
+      setShareStudioTrack(null);
+      return;
+    }
+    if (shareStudioOpen && !shareStudioTrack && !activeTrack) {
       setShareStudioOpen(false);
     }
-  }, [activeTrack, isAuthScreen, shareStudioOpen]);
+  }, [activeTrack, isAuthScreen, shareStudioOpen, shareStudioTrack]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1937,10 +2018,29 @@ export default function App() {
         setPaletteOpen((prev) => !prev);
         return;
       }
-      if (key === 'f' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) {
-        if (paletteOpen || isAuthScreen || document.querySelector('dialog[open]')) return;
+      const isFShortcut = key === 'f' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey;
+      const isF11Shortcut = event.key === 'F11' && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey;
+      if (isFShortcut || isF11Shortcut) {
+        if (
+          isMobileViewport
+          || checkMobileViewport()
+          || hasOpenMobileSheet
+          || mobileLibraryOpen
+          || paletteOpen
+          || isAuthScreen
+          || document.querySelector('dialog[open]')
+        ) {
+          return;
+        }
         const focusEl = (event.target instanceof Element ? event.target : null) ?? document.activeElement;
-        if (focusEl instanceof Element && focusEl.closest('input, textarea, select, dialog, [contenteditable]:not([contenteditable="false"])')) {
+        if (
+          isFShortcut
+          && focusEl instanceof Element
+          && focusEl.closest('input, textarea, select, dialog, [contenteditable]:not([contenteditable="false"])')
+        ) {
+          return;
+        }
+        if (isF11Shortcut && focusEl instanceof Element && focusEl.closest('dialog')) {
           return;
         }
         if (!activeTrack && !cinemaOpen) return;
@@ -1952,18 +2052,32 @@ export default function App() {
       if (event.repeat || event.metaKey || event.altKey || event.shiftKey || isAuthScreen || hasOpenMobileSheet || mobileLibraryOpen) return;
       const target = event.target;
       if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
+      if (isJamListenerRef.current) {
+        if (
+          event.code === 'Space'
+          || event.key === ' '
+          || key === 'k'
+          || key === 'n'
+          || key === 'p'
+          || event.key === 'ArrowLeft'
+          || event.key === 'ArrowRight'
+        ) {
+          event.preventDefault();
+          return;
+        }
+      }
       if (event.ctrlKey) {
         if (event.key === 'ArrowRight') { event.preventDefault(); handleNext(); }
         if (event.key === 'ArrowLeft') { event.preventDefault(); handlePrev(); }
         return;
       }
-      if (event.code === 'Space' || event.key === ' ') { event.preventDefault(); togglePlayback(); }
+      if (event.code === 'Space' || event.key === ' ' || key === 'k') { event.preventDefault(); togglePlayback(); }
       if (key === 'n') { event.preventDefault(); handleNext(); }
       if (key === 'p') { event.preventDefault(); handlePrev(); }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTrack, cinemaOpen, hasOpenMobileSheet, isAuthScreen, mobileLibraryOpen, paletteOpen, toggleCinemaStage, togglePlayback, handleNext, handlePrev]);
+  }, [activeTrack, cinemaOpen, hasOpenMobileSheet, isAuthScreen, isMobileViewport, mobileLibraryOpen, paletteOpen, toggleCinemaStage, togglePlayback, handleNext, handlePrev]);
 
   const handleToggleDocumentPip = useCallback(() => {
     const existing = pipWindowRef.current;
@@ -1973,7 +2087,7 @@ export default function App() {
       setPipWindow(null);
       return;
     }
-    if (!activeTrack) return;
+    if (!activeTrack || isMobileViewport || checkMobileViewport()) return;
     const dpip = (window as Window & {
       documentPictureInPicture?: {
         requestWindow: (opts?: { width?: number; height?: number }) => Promise<Window>;
@@ -1993,7 +2107,7 @@ export default function App() {
     }).catch(() => {
       showToast('Không thể mở cửa sổ trình phát nổi.');
     });
-  }, [activeTrack, showToast]);
+  }, [activeTrack, isMobileViewport, showToast]);
 
   const handlePlayArtistTracks = useCallback((
     tracks: Track[],
@@ -2049,13 +2163,20 @@ export default function App() {
         updateQueue((q) => setQueueShuffle(q, true));
       }
     }
-  }, [openYouTube, updateQueue]);
+  }, [openYouTube, playTrack, updateQueue]);
 
   // Deep-Link (?play=<trackId>&t=<sec>) intake & URL cleanup
+  const favoritesHydrating = Boolean(user && !account.favoritesReady && !account.favoritesError);
   useEffect(() => {
     const parsed = parseDeepLinkParams(search);
     if (!parsed) return;
     const resolved = resolveDeepLinkTrack(parsed.playId, [...localTracks, ...favorites, ...recentPlayed]);
+    if (
+      (!resolved || parsed.playId.startsWith('local:'))
+      && (localLibraryLoading || account.sessionLoading || favoritesHydrating)
+    ) {
+      return;
+    }
     navigate(`${pathname}${parsed.cleanedSearch}`, { replace: true });
     if (!resolved) {
       pendingSeekRef.current = null;
@@ -2072,10 +2193,80 @@ export default function App() {
         queue: [{ ...ytSel, artwork_url: resolved.artwork_url, duration_ms: resolved.duration_ms }],
         replaceQueue: true,
       });
+      if (isPlaceholderYouTubeMeta(resolved.title, resolved.artist)) {
+        const rawYtId = resolveOfficialYouTubeId(ytSel.id);
+        void fetch('/api/youtube/resolve?q=' + encodeURIComponent(rawYtId))
+          .then(async (res) => {
+            if (!res.ok) return;
+            const data = await res.json() as { track?: { title?: string; artist?: string } };
+            if (!data?.track?.title || isPlaceholderYouTubeMeta(data.track.title, data.track.artist || 'YouTube')) {
+              return;
+            }
+            const cleanArtist = cleanYouTubeChannelAuthor(data.track.artist);
+            const cleanTitle = stripRedundantArtistPrefix(
+              cleanMusicTitle(data.track.title) || data.track.title,
+              cleanArtist,
+            );
+            const patchQueue = (list?: YouTubeVideo[]) =>
+              list?.map((v) =>
+                resolveOfficialYouTubeId(v.id) === rawYtId && isPlaceholderYouTubeMeta(v.title, v.artist)
+                  ? { ...v, title: cleanTitle, artist: cleanArtist }
+                  : v,
+              );
+            if (youtubeQueueStateRef.current.queue.length) {
+              youtubeQueueStateRef.current = {
+                ...youtubeQueueStateRef.current,
+                queue: patchQueue(youtubeQueueStateRef.current.queue) ?? youtubeQueueStateRef.current.queue,
+              };
+            }
+            setYoutubeSelection((prev) => {
+              if (!prev) return prev;
+              const matchesHead = resolveOfficialYouTubeId(prev.id) === rawYtId;
+              const nextQ = patchQueue(prev.queue);
+              if (!matchesHead && nextQ === prev.queue) return prev;
+              return {
+                ...prev,
+                ...(matchesHead && isPlaceholderYouTubeMeta(prev.title, prev.artist)
+                  ? { title: cleanTitle, artist: cleanArtist }
+                  : {}),
+                ...(nextQ ? { queue: nextQ } : {}),
+              };
+            });
+            setYoutubePlayback((prev) => {
+              if (!prev) return prev;
+              const matchesCur = resolveOfficialYouTubeId(prev.video.id) === rawYtId;
+              const nextQ = patchQueue(prev.queue);
+              if (!matchesCur && nextQ === prev.queue) return prev;
+              return {
+                ...prev,
+                ...(matchesCur && isPlaceholderYouTubeMeta(prev.video.title, prev.video.artist)
+                  ? { video: { ...prev.video, title: cleanTitle, artist: cleanArtist } }
+                  : {}),
+                ...(nextQ ? { queue: nextQ } : {}),
+              };
+            });
+          })
+          .catch(() => {
+            // Best-effort metadata hydration; YouTubeEmbedPlayer getVideoData provides secondary fallback
+          });
+      }
     } else {
       playTrack(resolved, { context_type: 'home_shelf', context_id: 'deep_link' }, 'track_switched', [resolved]);
     }
-  }, [favorites, localTracks, navigate, openYouTube, pathname, recentPlayed, resolveAudio, search]);
+  }, [
+    account.sessionLoading,
+    favorites,
+    favoritesHydrating,
+    localLibraryLoading,
+    localTracks,
+    navigate,
+    openYouTube,
+    pathname,
+    playTrack,
+    recentPlayed,
+    resolveAudio,
+    search,
+  ]);
 
   // Execute locked pendingSeek strictly once for the exact deep-linked trackId
   useEffect(() => {
@@ -2114,6 +2305,87 @@ export default function App() {
     youtubeSelection,
   ]);
 
+  // Pause Listener playback immediately upon player ready if Host's room is currently paused
+  useEffect(() => {
+    const pendingKey = jamListenerPendingPauseRef.current;
+    if (!pendingKey || !isJamListenerRef.current) return;
+    if (jamRoom?.playing) {
+      jamListenerPendingPauseRef.current = null;
+      return;
+    }
+    const activeKey = resolveJamTrackKey(activeTrack) ?? activeTrack?.id ?? null;
+    if (!activeKey || activeKey !== pendingKey) return;
+
+    if (youtubeSelection) {
+      const ytReady = Boolean(youtubePlayback?.ready || youtubePlayback?.playing || (youtubePlayback?.duration ?? 0) > 0);
+      if (ytReady && youtubeControls.current) {
+        jamListenerPendingPauseRef.current = null;
+        youtubeControls.current.pause();
+      }
+      return;
+    }
+
+    if (playerState.track && playerState.phase !== 'loading' && playerState.phase !== 'idle') {
+      jamListenerPendingPauseRef.current = null;
+      player.pause();
+    }
+  }, [
+    activeTrack,
+    jamRoom?.playing,
+    playerState.phase,
+    playerState.track,
+    youtubePlayback?.duration,
+    youtubePlayback?.playing,
+    youtubePlayback?.ready,
+    youtubeSelection,
+  ]);
+
+  const handleMvOutroAdvance = useCallback(() => {
+    if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
+    pendingSeekRef.current = null;
+    const curPlay = youtubePlaybackRef.current;
+    const curSel = youtubeSelectionRef.current;
+    if (curPlay?.video) {
+      saveInteractionSignal(user?.id, {
+        trackId: curPlay.video.id,
+        artist: curPlay.video.artist || 'YouTube',
+        type: 'completed',
+      });
+    }
+    const curIdx = curPlay?.index ?? youtubeQueueStateRef.current.index ?? 0;
+    const totalCount = curPlay?.count ?? (curSel?.queue?.length ?? 0);
+    if (curIdx + 1 < totalCount || (repeat === 'off' && Boolean(curPlay?.canContinue))) {
+      youtubeControls.current?.next();
+      return;
+    }
+    if (repeat === 'all' && totalCount > 0) {
+      youtubeControls.current?.playAt(0);
+      return;
+    }
+    setYoutubePlayback((prev) => (prev ? { ...prev, playing: false, loading: false, canContinue: false } : null));
+  }, [repeat, user?.id]);
+
+  const activeSkipYtId = youtubeSelection
+    ? resolveOfficialYouTubeId(youtubePlayback?.video?.id ?? youtubeSelection.id)
+    : null;
+  useMvAutoSkip({
+    videoId: activeSkipYtId,
+    track: activeTrack,
+    playRequestId: youtubeSelection?.playRequestId ?? 0,
+    playing: Boolean(youtubeSelection && youtubePlayback?.playing),
+    inLiveJam: Boolean(jamSession || jamRoom),
+    hasPendingSeek: () => pendingSeekRef.current !== null,
+    repeat,
+    audibleVolume,
+    setYouTubeVolume: (vol) => youtubeControls.current?.volume(vol),
+    onSeek: (sec) => {
+      youtubeControls.current?.seek(sec);
+      playbackProgressStore.setProgress({ position: sec });
+    },
+    onAdvanceNext: handleMvOutroAdvance,
+    onNotify: showToast,
+  });
+
   const currentTrack = activeTrack;
   const queueIndex = currentIndex(queueState);
   const upcomingQueue = useMemo(() => upcomingEntries(queueState), [queueState]);
@@ -2122,16 +2394,31 @@ export default function App() {
       const q = youtubePlayback?.queue ?? youtubeSelection.queue ?? [];
       const currentIdx = youtubePlayback?.index ?? 0;
       const upcomingVideos = q.slice(currentIdx + 1);
-      return upcomingVideos.map((video, idx) => ({
-        id: `yt-queue-${video.id}-${idx}`,
-        track: toYouTubeTrack(video),
-        context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
-        manual: Boolean(video.manual),
-        fromCollection: Boolean(video.fromCollection),
-      }));
+      return upcomingVideos.map((video, idx) => {
+        const base = toYouTubeTrack(video);
+        const isGenericYtThumb = !video.artwork_url || /i\.ytimg\.com\/vi\/[^/]+\/(?:mq|hq)default\.jpg/i.test(video.artwork_url);
+        const enriched = enrichTrackMeta(isGenericYtThumb ? { ...base, artwork_url: null } : base);
+        const resolvedDuration = video.duration_ms && video.duration_ms > 0
+          ? video.duration_ms
+          : enriched.duration_ms;
+        const resolvedArtwork = (!isGenericYtThumb ? video.artwork_url : enriched.artwork_url)
+          || enriched.artwork_url
+          || base.artwork_url;
+        return {
+          id: `yt-queue-${video.id}-${idx}`,
+          track: {
+            ...enriched,
+            duration_ms: resolvedDuration,
+            artwork_url: resolvedArtwork,
+          },
+          context: { context_type: 'queue' as const, context_id: youtubeSelection.queueName || 'youtube' },
+          manual: Boolean(video.manual),
+          fromCollection: Boolean(video.fromCollection),
+        };
+      });
     }
     return upcomingQueue;
-  }, [youtubeSelection, youtubePlayback?.queue, youtubePlayback?.index, upcomingQueue]);
+  }, [enrichTrackMeta, youtubeSelection, youtubePlayback?.queue, youtubePlayback?.index, upcomingQueue]);
 
   const removeQueuedTrack = useCallback((id: string) => {
     if (id.startsWith('yt-queue-') && youtubeSelectionRef.current) {
@@ -2165,9 +2452,17 @@ export default function App() {
       const from = curIdx + 1 + fromIndex;
       const to = curIdx + 1 + toIndex;
       if (from > curIdx && from < currentQueue.length && to > curIdx && to < currentQueue.length) {
+        const targetItem = currentQueue[to];
+        const targetIsManual = Boolean(targetItem?.manual);
+        const targetIsCollection = !targetIsManual && Boolean(targetItem?.fromCollection);
         const nextQueue = [...currentQueue];
         const [moved] = nextQueue.splice(from, 1);
-        nextQueue.splice(to, 0, moved);
+        const updatedMoved: YouTubeVideo = {
+          ...moved,
+          manual: targetIsManual,
+          fromCollection: targetIsCollection,
+        };
+        nextQueue.splice(to, 0, updatedMoved);
         syncYouTubeQueue(nextQueue);
       }
       return;
@@ -2179,9 +2474,24 @@ export default function App() {
       if (from < boundary || from >= current.entries.length || to < boundary || to >= current.entries.length) {
         return current;
       }
+      const targetEntry = current.entries[to];
+      const targetIsManual = Boolean(
+        targetEntry?.manual || targetEntry?.context?.context_id === 'play_next',
+      );
+      const targetIsCollection = !targetIsManual && Boolean(targetEntry?.fromCollection);
       const entries = [...current.entries];
       const [moved] = entries.splice(from, 1);
-      entries.splice(to, 0, moved);
+      const nextContext =
+        !targetIsManual && moved.context?.context_id === 'play_next'
+          ? { ...moved.context, context_id: targetEntry?.context?.context_id ?? 'queue' }
+          : moved.context;
+      const updatedMoved: QueueEntry = {
+        ...moved,
+        manual: targetIsManual,
+        fromCollection: targetIsCollection,
+        context: nextContext,
+      };
+      entries.splice(to, 0, updatedMoved);
       return { ...current, entries };
     });
   }, [syncYouTubeQueue, updateQueue]);
@@ -2189,6 +2499,10 @@ export default function App() {
   const closeQueuePanel = closeRightPanel;
 
   const handleQueuePlay = useCallback((id: string) => {
+    if (isJamListenerRef.current) {
+      showToast('Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.');
+      return;
+    }
     if (youtubeSelection) {
       const remainingIndex = activeUpcoming.findIndex((item) => item.id === id);
       if (remainingIndex >= 0) {
@@ -2199,9 +2513,13 @@ export default function App() {
       }
     }
     playQueuedTrack(id);
-  }, [activeUpcoming, playQueuedTrack, youtubePlayback?.index, youtubeSelection]);
+  }, [activeUpcoming, playQueuedTrack, showToast, youtubePlayback?.index, youtubeSelection]);
 
   const handleQueuePlayRecent = useCallback((track: Track) => {
+    if (isJamListenerRef.current) {
+      showToast('Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.');
+      return;
+    }
     if (track.provider === 'youtube') {
       const video: YouTubeVideo = {
         id: track.youtube_id || track.id,
@@ -2214,7 +2532,7 @@ export default function App() {
     } else {
       playTrack(track, { context_type: 'queue' });
     }
-  }, [openYouTube]);
+  }, [openYouTube, playTrack]);
 
   const hasQueueUpcoming = Boolean(nextQueueEntry(queueState, repeat));
   const hasQueuePrevious = Boolean(previousQueueEntry(queueState, repeat));
@@ -2259,11 +2577,13 @@ export default function App() {
 
   // --- SW Live Jam Orchestration (Host-Authoritative Queue + 3000ms Listener Grace) ---
   const isJamHost = Boolean(jamSession?.hostToken && jamRoom);
+  const isJamListener = Boolean(jamRoom && !isJamHost);
+  isJamListenerRef.current = isJamListener;
   const hostHasLocalTrackWarning = Boolean(
     isJamHost && activeTrack && isLocalJamUnsupportedTrack(activeTrack),
   );
   const defaultJamDisplayName = useMemo(
-    () => user?.displayName?.trim() || jamSession?.guestName || readSavedJamGuestName() || 'Thành viên',
+    () => user?.displayName?.trim() || jamSession?.guestName || readSavedJamGuestName() || '',
     [jamSession?.guestName, user?.displayName],
   );
 
@@ -2292,13 +2612,15 @@ export default function App() {
     jamSessionRef.current = null;
     jamRoomRef.current = null;
     jamAudioUnlockedRef.current = false;
+    lastSyncedHostTrackIdRef.current = null;
+    jamListenerPendingPauseRef.current = null;
     setJamSession(null);
     setJamRoom(null);
     setJamAudioUnlocked(false);
     setJamReactions([]);
   }, []);
 
-  const pushHostJamSyncNow = useCallback(async (overrideAllowGuestControl?: boolean) => {
+  const pushHostJamSyncNow = useCallback(async () => {
     const sess = jamSessionRef.current;
     const curRoom = jamRoomRef.current;
     if (!sess?.hostToken || !curRoom) return;
@@ -2316,6 +2638,14 @@ export default function App() {
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
 
+    const syncTrackKey = syncTrack ? (resolveJamTrackKey(syncTrack) ?? syncTrack.id) : null;
+    const isFirstSyncForNewTrack = Boolean(syncTrackKey && syncTrackKey !== lastSyncedHostTrackIdRef.current);
+    const rawPos = playbackProgressStore.getSnapshot().position;
+    const resolvedBasePos = isLocalCur
+      ? curRoom.basePositionSec
+      : (isFirstSyncForNewTrack ? 0 : rawPos);
+    lastSyncedHostTrackIdRef.current = syncTrackKey;
+
     jamHostLastSyncMsRef.current = Date.now();
     try {
       const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/sync`, {
@@ -2328,10 +2658,8 @@ export default function App() {
           hostToken: sess.hostToken,
           track: syncTrack,
           playing: isLocalCur ? false : curPlaying,
-          basePositionSec: isLocalCur ? curRoom.basePositionSec : playbackProgressStore.getSnapshot().position,
+          basePositionSec: resolvedBasePos,
           upcoming: syncUpcoming,
-          allowGuestControl:
-            overrideAllowGuestControl !== undefined ? overrideAllowGuestControl : curRoom.allowGuestControl,
         }),
       });
       if (res.status === 404 || res.status === 403) {
@@ -2341,8 +2669,9 @@ export default function App() {
       if (res.ok) {
         const data = (await res.json()) as { room?: JamRoomSnapshot };
         if (data.room) {
-          jamRoomRef.current = data.room;
-          setJamRoom(data.room);
+          const stamped = stampJamSnapshot(data.room);
+          jamRoomRef.current = stamped;
+          setJamRoom(stamped);
         }
       }
     } catch {
@@ -2385,58 +2714,92 @@ export default function App() {
 
       if (evaluation.action === 'load_track' && roomSnap.track) {
         const enriched = enrichTrackMeta(roomSnap.track);
+        const startPos = evaluation.shouldSeek ? evaluation.targetPosSec : 0;
+        playbackProgressStore.setProgress({ position: startPos });
         pendingSeekRef.current = evaluation.shouldSeek
           ? createPendingSeekLock(enriched, evaluation.targetPosSec)
           : null;
+        jamListenerPendingPauseRef.current = !evaluation.shouldPlay
+          ? (resolveJamTrackKey(enriched) ?? enriched.id)
+          : null;
 
         const ytSel = youtubeTrackSelection(enriched);
-        if (!resolveAudio(enriched) && ytSel) {
-          openYouTube({
-            ...ytSel,
-            artwork_url: enriched.artwork_url,
-            duration_ms: enriched.duration_ms,
-            queue: [{ ...ytSel, artwork_url: enriched.artwork_url, duration_ms: enriched.duration_ms }],
-            queueName: `Live Jam ${roomSnap.code}`,
-            replaceQueue: true,
-          });
-        } else {
-          playTrack(
-            enriched,
-            { context_type: 'queue', context_id: `jam:${roomSnap.code}` },
-            'track_switched',
-            [enriched],
-          );
-          if (!evaluation.shouldPlay) {
-            player.pause();
+        jamSyncDispatchingRef.current = true;
+        try {
+          if (!resolveAudio(enriched) && ytSel) {
+            openYouTube({
+              ...ytSel,
+              artwork_url: enriched.artwork_url,
+              duration_ms: enriched.duration_ms,
+              startPaused: !evaluation.shouldPlay,
+              queue: [{ ...ytSel, artwork_url: enriched.artwork_url, duration_ms: enriched.duration_ms }],
+              queueName: `Live Jam ${roomSnap.code}`,
+              replaceQueue: true,
+            });
+          } else {
+            playTrack(
+              enriched,
+              { context_type: 'queue', context_id: `jam:${roomSnap.code}` },
+              'track_switched',
+              [enriched],
+            );
+            if (!evaluation.shouldPlay) {
+              player.pause();
+            }
           }
+        } finally {
+          jamSyncDispatchingRef.current = false;
         }
         return;
       }
 
-      if (evaluation.action === 'seek_and_play_state') {
-        if (evaluation.shouldSeek) {
-          curSeek(evaluation.targetPosSec);
-          playbackProgressStore.setProgress({ position: evaluation.targetPosSec });
-        }
-        if (curPlaying !== evaluation.shouldPlay) {
-          if (youtubeSelectionRef.current) {
-            youtubeControls.current?.toggle();
+      const applyExplicitPlayState = (shouldPlay: boolean) => {
+        if (youtubeSelectionRef.current) {
+          if (shouldPlay) {
+            youtubeControls.current?.play();
           } else {
+            youtubeControls.current?.pause();
+          }
+          return;
+        }
+        if (shouldPlay) {
+          const snap = player.getSnapshot();
+          if (!snap.playing && snap.phase !== 'loading') {
             void player.toggle();
           }
+        } else {
+          player.pause();
+        }
+      };
+
+      if (evaluation.action === 'seek_and_play_state') {
+        jamListenerPendingPauseRef.current = null;
+        jamSyncDispatchingRef.current = true;
+        try {
+          if (evaluation.shouldSeek) {
+            curSeek(evaluation.targetPosSec);
+            playbackProgressStore.setProgress({ position: evaluation.targetPosSec });
+          }
+          if (curPlaying !== evaluation.shouldPlay || !evaluation.shouldPlay) {
+            applyExplicitPlayState(evaluation.shouldPlay);
+          }
+        } finally {
+          jamSyncDispatchingRef.current = false;
         }
         return;
       }
 
       if (evaluation.action === 'play_state_only' && curPlaying !== evaluation.shouldPlay) {
-        if (youtubeSelectionRef.current) {
-          youtubeControls.current?.toggle();
-        } else {
-          void player.toggle();
+        jamListenerPendingPauseRef.current = null;
+        jamSyncDispatchingRef.current = true;
+        try {
+          applyExplicitPlayState(evaluation.shouldPlay);
+        } finally {
+          jamSyncDispatchingRef.current = false;
         }
       }
     },
-    [enrichTrackMeta, openYouTube, resolveAudio],
+    [enrichTrackMeta, openYouTube, playTrack, resolveAudio],
   );
 
   const insertGuestContributionNext = useCallback(
@@ -2495,7 +2858,6 @@ export default function App() {
             playing: syncTrack ? curPlaying : false,
             basePositionSec: syncTrack ? playbackProgressStore.getSnapshot().position : 0,
             upcoming: syncUpcoming,
-            allowGuestControl: false,
           }),
         });
         if (!res.ok) {
@@ -2506,22 +2868,27 @@ export default function App() {
           room: JamRoomSnapshot;
           hostToken: string;
           participantId: string;
+          participantToken?: string;
         };
+        const stampedRoom = stampJamSnapshot(data.room);
         const stored: StoredJamSession = {
-          roomCode: data.room.code,
+          roomCode: stampedRoom.code,
           participantId: data.participantId,
+          participantToken: data.participantToken ?? null,
           hostToken: data.hostToken,
           guestName: displayName,
         };
         writeStoredJamSession(stored);
         jamSyncGuardRef.current.reset();
+        lastSyncedHostTrackIdRef.current = syncTrack ? (resolveJamTrackKey(syncTrack) ?? syncTrack.id) : null;
         jamSessionRef.current = stored;
-        jamRoomRef.current = data.room;
+        jamRoomRef.current = stampedRoom;
         jamAudioUnlockedRef.current = true;
         setJamSession(stored);
-        setJamRoom(data.room);
+        setJamRoom(stampedRoom);
         setJamAudioUnlocked(true);
-        showToast(`Đã mở phòng Nghe chung ${data.room.code}.`);
+        setPendingJamInviteCode(null);
+        showToast(`Đã mở phòng Nghe chung ${stampedRoom.code}.`);
       } catch {
         setJamError('Không thể kết nối tới máy chủ Live Jam.');
       } finally {
@@ -2542,15 +2909,34 @@ export default function App() {
       setJamError(null);
       writeSavedJamGuestName(displayName);
       try {
+        const reconnectSession =
+          jamSessionRef.current?.roomCode === cleanCode && jamSessionRef.current.participantToken
+            ? jamSessionRef.current
+            : null;
         const res = await fetch(`/api/jam/${encodeURIComponent(cleanCode)}/join`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(reconnectSession?.participantToken
+              ? { 'x-jam-participant-token': reconnectSession.participantToken }
+              : {}),
+          },
           body: JSON.stringify({
             displayName,
-            participantId:
-              jamSessionRef.current?.roomCode === cleanCode ? jamSessionRef.current.participantId : undefined,
+            participantId: reconnectSession?.participantId,
+            ...(reconnectSession?.participantToken
+              ? { participantToken: reconnectSession.participantToken }
+              : {}),
           }),
         });
+        if (res.status === 400) {
+          setJamError('Vui lòng nhập tên hiển thị của bạn trước khi vào phòng.');
+          return;
+        }
+        if (res.status === 403) {
+          setJamError('Bạn không thể tham gia lại phòng Nghe chung này.');
+          return;
+        }
         if (res.status === 404) {
           setJamError('Phòng không tồn tại hoặc đã kết thúc.');
           return;
@@ -2559,26 +2945,39 @@ export default function App() {
           setJamError('Phòng Nghe chung này đã đủ 16 thành viên.');
           return;
         }
+        if (res.status === 429) {
+          setJamError('Quá nhiều thiết bị cùng mạng đang trong phòng này.');
+          return;
+        }
         if (!res.ok) {
           setJamError('Không thể tham gia phòng lúc này.');
           return;
         }
-        const data = (await res.json()) as { room: JamRoomSnapshot; participantId: string };
+        const data = (await res.json()) as {
+          room: JamRoomSnapshot;
+          participantId: string;
+          participantToken?: string;
+        };
+        const stampedRoom = stampJamSnapshot(data.room);
         const stored: StoredJamSession = {
-          roomCode: data.room.code,
+          roomCode: stampedRoom.code,
           participantId: data.participantId,
+          participantToken: data.participantToken ?? null,
           hostToken: null,
           guestName: displayName,
         };
         writeStoredJamSession(stored);
         jamSyncGuardRef.current.reset();
+        lastSyncedHostTrackIdRef.current = null;
+        jamListenerPendingPauseRef.current = null;
         jamSessionRef.current = stored;
-        jamRoomRef.current = data.room;
+        jamRoomRef.current = stampedRoom;
         jamAudioUnlockedRef.current = false;
         setJamSession(stored);
-        setJamRoom(data.room);
+        setJamRoom(stampedRoom);
         setJamAudioUnlocked(false);
-        showToast(`Đã vào phòng Nghe chung ${data.room.code}.`);
+        setPendingJamInviteCode(null);
+        showToast(`Đã vào phòng Nghe chung ${stampedRoom.code}.`);
       } catch {
         setJamError('Không thể kết nối tới máy chủ Live Jam.');
       } finally {
@@ -2598,10 +2997,12 @@ export default function App() {
         headers: {
           'Content-Type': 'application/json',
           ...(sess.hostToken ? { 'x-jam-host-token': sess.hostToken } : {}),
+          ...(sess.participantToken ? { 'x-jam-participant-token': sess.participantToken } : {}),
         },
         body: JSON.stringify({
           participantId: sess.participantId,
           ...(sess.hostToken ? { hostToken: sess.hostToken } : {}),
+          ...(sess.participantToken ? { participantToken: sess.participantToken } : {}),
         }),
       });
     } catch {}
@@ -2625,17 +3026,6 @@ export default function App() {
     }
   }, [applyListenerJamSync, showToast]);
 
-  const handleToggleJamGuestControl = useCallback(
-    (nextAllowed: boolean) => {
-      if (!jamRoomRef.current || !jamSessionRef.current?.hostToken) return;
-      const optimistic = { ...jamRoomRef.current, allowGuestControl: nextAllowed };
-      jamRoomRef.current = optimistic;
-      setJamRoom(optimistic);
-      void pushHostJamSyncNow(nextAllowed);
-    },
-    [pushHostJamSyncNow],
-  );
-
   const handleContributeJamTrack = useCallback(
     async (track: Track) => {
       const sess = jamSessionRef.current;
@@ -2656,15 +3046,37 @@ export default function App() {
       try {
         const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/request`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sess.participantToken ? { 'x-jam-participant-token': sess.participantToken } : {}),
+          },
           body: JSON.stringify({
             participantId: sess.participantId,
+            ...(sess.participantToken ? { participantToken: sess.participantToken } : {}),
             kind: 'queue_add',
             track: prepared,
           }),
         });
         if (res.ok) {
-          showToast(`Đã gửi “${track.title}” tới chủ phòng.`);
+          const data = (await res.json()) as { room?: JamRoomSnapshot };
+          if (data.room) {
+            const stamped = stampJamSnapshot(data.room);
+            jamRoomRef.current = stamped;
+            setJamRoom(stamped);
+          }
+          setJamRequestCooldownUntilMs(Date.now() + 15_000);
+          showToast(`Đã đề xuất “${track.title}” chờ chủ phòng duyệt.`);
+        } else if (res.status === 429) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string; retryAfterSec?: number };
+          if (errData.error === 'pending_limit_reached') {
+            showToast('Bạn đã gửi tối đa 2 bài đang chờ chủ phòng duyệt.');
+          } else if (errData.error === 'request_cooldown') {
+            const waitSec = Math.max(1, Number(errData.retryAfterSec) || 15);
+            setJamRequestCooldownUntilMs(Date.now() + waitSec * 1000);
+            showToast(`Vui lòng đợi ${waitSec} giây trước khi đề xuất tiếp.`);
+          } else {
+            showToast('Thao tác quá nhanh, vui lòng thử lại sau giây lát.');
+          }
         }
       } catch {
         showToast('Không thể gửi bài hát vào phòng lúc này.');
@@ -2673,20 +3085,153 @@ export default function App() {
     [insertGuestContributionNext, scheduleHostJamSync, showToast, user?.displayName],
   );
 
-  const handleSendJamPlaybackControl = useCallback(async (action: JamPlaybackAction) => {
-    const sess = jamSessionRef.current;
-    if (!sess) return;
-    try {
-      await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          participantId: sess.participantId,
-          kind: 'playback_control',
-          action,
-        }),
-      });
-    } catch {}
+  const handleModerateJamRequest = useCallback(
+    async (requestId: string, decision: 'approve' | 'reject') => {
+      const sess = jamSessionRef.current;
+      if (!sess?.hostToken) return;
+      try {
+        const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/moderate`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-jam-host-token': sess.hostToken,
+          },
+          body: JSON.stringify({ requestId, decision }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { approvedTrack?: Track & { jam_added_by?: string }; room?: JamRoomSnapshot };
+        if (data.room) {
+          const stamped = stampJamSnapshot(data.room);
+          jamRoomRef.current = stamped;
+          setJamRoom(stamped);
+        }
+        if (decision === 'approve' && data.approvedTrack) {
+          insertGuestContributionNext(
+            data.approvedTrack,
+            data.approvedTrack.jam_added_by || 'Thành viên',
+          );
+          scheduleHostJamSync();
+        } else if (decision === 'reject') {
+          showToast('Đã bỏ qua đề xuất bài hát.');
+        }
+      } catch {
+        showToast('Không thể xử lý đề xuất lúc này.');
+      }
+    },
+    [insertGuestContributionNext, scheduleHostJamSync, showToast],
+  );
+
+  const handleWithdrawJamRequest = useCallback(
+    async (requestId: string) => {
+      const sess = jamSessionRef.current;
+      if (!sess || sess.hostToken) return;
+      try {
+        const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/request`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sess.participantToken ? { 'x-jam-participant-token': sess.participantToken } : {}),
+          },
+          body: JSON.stringify({
+            participantId: sess.participantId,
+            ...(sess.participantToken ? { participantToken: sess.participantToken } : {}),
+            kind: 'queue_withdraw',
+            requestId,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { room?: JamRoomSnapshot };
+        if (data.room) {
+          const stamped = stampJamSnapshot(data.room);
+          jamRoomRef.current = stamped;
+          setJamRoom(stamped);
+        }
+        showToast('Đã thu hồi bài hát chờ duyệt.');
+      } catch {
+        showToast('Không thể thu hồi đề xuất lúc này.');
+      }
+    },
+    [showToast],
+  );
+
+  const resolveHostUpcomingIndex = useCallback((upcomingIndex: number, track: Track): number => {
+    const list = activePlaybackRefs.current.activeUpcoming;
+    const targetKey = resolveJamTrackKey(track) ?? track.id;
+    const direct = list[upcomingIndex];
+    if (direct && ((resolveJamTrackKey(direct.track) ?? direct.track.id) === targetKey)) {
+      return upcomingIndex;
+    }
+    const found = list.findIndex((entry) => (resolveJamTrackKey(entry.track) ?? entry.track.id) === targetKey);
+    return found >= 0 ? found : (direct ? upcomingIndex : -1);
+  }, []);
+
+  const handleJamPlayUpcomingAt = useCallback(
+    (upcomingIndex: number, track: Track) => {
+      if (!jamSessionRef.current?.hostToken) return;
+      const idx = resolveHostUpcomingIndex(upcomingIndex, track);
+      const entry = idx >= 0 ? activePlaybackRefs.current.activeUpcoming[idx] : undefined;
+      if (!entry) return;
+      handleQueuePlay(entry.id);
+      scheduleHostJamSync();
+    },
+    [handleQueuePlay, resolveHostUpcomingIndex, scheduleHostJamSync],
+  );
+
+  const handleJamMoveUpcomingToNext = useCallback(
+    (upcomingIndex: number, track: Track) => {
+      if (!jamSessionRef.current?.hostToken) return;
+      const idx = resolveHostUpcomingIndex(upcomingIndex, track);
+      if (idx <= 0) return;
+      reorderQueuedTrack(idx, 0);
+      scheduleHostJamSync();
+      showToast(`Đã đưa “${cleanMusicTitle(track.title) || track.title}” lên phát tiếp theo.`);
+    },
+    [reorderQueuedTrack, resolveHostUpcomingIndex, scheduleHostJamSync, showToast],
+  );
+
+  const handleJamRemoveUpcomingAt = useCallback(
+    (upcomingIndex: number, track: Track) => {
+      if (!jamSessionRef.current?.hostToken) return;
+      const idx = resolveHostUpcomingIndex(upcomingIndex, track);
+      const entry = idx >= 0 ? activePlaybackRefs.current.activeUpcoming[idx] : undefined;
+      if (!entry) return;
+      removeQueuedTrack(entry.id);
+      scheduleHostJamSync();
+      showToast(`Đã xóa “${cleanMusicTitle(track.title) || track.title}” khỏi hàng đợi phòng.`);
+    },
+    [removeQueuedTrack, resolveHostUpcomingIndex, scheduleHostJamSync, showToast],
+  );
+
+  const handleKickJamMember = useCallback(
+    async (targetParticipantId: string, memberName: string) => {
+      const sess = jamSessionRef.current;
+      if (!sess?.hostToken) return;
+      try {
+        const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/kick`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-jam-host-token': sess.hostToken,
+          },
+          body: JSON.stringify({ targetParticipantId }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { room?: JamRoomSnapshot };
+        if (data.room) {
+          const stamped = stampJamSnapshot(data.room);
+          jamRoomRef.current = stamped;
+          setJamRoom(stamped);
+        }
+        showToast(`Đã mời ${memberName} rời khỏi phòng.`);
+      } catch {
+        showToast('Không thể mời thành viên rời phòng lúc này.');
+      }
+    },
+    [showToast],
+  );
+
+  const appendUniqueJamReaction = useCallback((rx: JamReactionEvent) => {
+    setJamReactions((prev) => (prev.some((item) => item.id === rx.id) ? prev : [...prev.slice(-15), rx]));
   }, []);
 
   const handleSendJamReaction = useCallback(async (kind: JamReactionKind) => {
@@ -2695,20 +3240,24 @@ export default function App() {
     try {
       const res = await fetch(`/api/jam/${encodeURIComponent(sess.roomCode)}/react`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sess.participantToken ? { 'x-jam-participant-token': sess.participantToken } : {}),
+        },
         body: JSON.stringify({
           participantId: sess.participantId,
+          ...(sess.participantToken ? { participantToken: sess.participantToken } : {}),
           kind,
         }),
       });
       if (res.ok) {
         const data = (await res.json()) as { reaction?: JamReactionEvent };
         if (data.reaction) {
-          setJamReactions((prev) => [...prev.slice(-15), data.reaction!]);
+          appendUniqueJamReaction(data.reaction);
         }
       }
     } catch {}
-  }, []);
+  }, [appendUniqueJamReaction]);
 
   // Hydrate stored sessionStorage Jam session on tab reload & subscribe to SSE stream
   useEffect(() => {
@@ -2726,88 +3275,70 @@ export default function App() {
           if (res.ok) {
             const data = (await res.json()) as { room?: JamRoomSnapshot };
             if (data.room && active) {
-              jamRoomRef.current = data.room;
-              setJamRoom(data.room);
+              const stamped = stampJamSnapshot(data.room);
+              jamRoomRef.current = stamped;
+              setJamRoom(stamped);
             }
           }
         })
         .catch(() => {});
     }
 
-    const disconnect = connectJamEventStream(jamSession.roomCode, jamSession.participantId, {
-      onSnapshot: (snap) => {
-        if (!active) return;
-        jamRoomRef.current = snap;
-        setJamRoom(snap);
-        if (!jamSession.hostToken) {
-          applyListenerJamSync(snap, false);
-        }
-      },
-      onMemberJoined: (snap) => {
-        if (!active) return;
-        jamRoomRef.current = snap;
-        setJamRoom(snap);
-      },
-      onMemberLeft: (snap) => {
-        if (!active) return;
-        jamRoomRef.current = snap;
-        setJamRoom(snap);
-      },
-      onGuestRequest: (req: JamGuestRequestEvent) => {
-        if (!active || !jamSession.hostToken) return;
-        if (jamProcessedReqIdsRef.current.has(req.requestId)) return;
-        jamProcessedReqIdsRef.current.add(req.requestId);
-        if (req.kind === 'queue_add' && req.track) {
-          insertGuestContributionNext(req.track, req.displayName);
-          scheduleHostJamSync();
-        } else if (req.kind === 'playback_control' && req.action) {
-          if (req.action === 'toggle') {
-            if (youtubeSelectionRef.current) youtubeControls.current?.toggle();
-            else togglePlayback();
-          } else if (req.action === 'play' && !activePlaybackRefs.current.activePlaying) {
-            if (youtubeSelectionRef.current) youtubeControls.current?.toggle();
-            else togglePlayback();
-          } else if (req.action === 'pause' && activePlaybackRefs.current.activePlaying) {
-            if (youtubeSelectionRef.current) youtubeControls.current?.toggle();
-            else togglePlayback();
-          } else if (req.action === 'next') {
-            handleNext();
-          } else if (req.action === 'prev') {
-            handlePrev();
-          } else if (req.action === 'seek' && typeof req.positionSec === 'number') {
-            activePlaybackRefs.current.activeSeek(req.positionSec);
+    const disconnect = connectJamEventStream(
+      jamSession.roomCode,
+      jamSession.participantId,
+      {
+        onSnapshot: (snap) => {
+          if (!active) return;
+          jamRoomRef.current = snap;
+          setJamRoom(snap);
+          if (!jamSession.hostToken) {
+            applyListenerJamSync(snap, false);
           }
-          scheduleHostJamSync();
-        }
+        },
+        onMemberJoined: (snap) => {
+          if (!active) return;
+          jamRoomRef.current = snap;
+          setJamRoom(snap);
+        },
+        onMemberLeft: (snap) => {
+          if (!active) return;
+          jamRoomRef.current = snap;
+          setJamRoom(snap);
+        },
+        onMemberKicked: (ev) => {
+          if (!active) return;
+          if (ev.participantId === jamSession.participantId) {
+            resetJamState();
+            showToast('Bạn đã bị chủ phòng mời ra khỏi phòng Nghe chung.');
+          }
+        },
+        onReaction: (rx) => {
+          if (!active) return;
+          appendUniqueJamReaction(rx);
+        },
+        onRoomEnded: () => {
+          if (!active) return;
+          const wasHost = Boolean(jamSession.hostToken);
+          resetJamState();
+          if (!wasHost) {
+            showToast('Chủ phòng đã kết thúc phiên Nghe chung.');
+          }
+        },
       },
-      onReaction: (rx) => {
-        if (!active) return;
-        setJamReactions((prev) => [...prev.slice(-15), rx]);
-      },
-      onRoomEnded: () => {
-        if (!active) return;
-        const wasHost = Boolean(jamSession.hostToken);
-        resetJamState();
-        if (!wasHost) {
-          showToast('Chủ phòng đã kết thúc phiên Nghe chung.');
-        }
-      },
-    });
+      jamSession.participantToken,
+    );
 
     return () => {
       active = false;
       disconnect();
     };
   }, [
+    appendUniqueJamReaction,
     applyListenerJamSync,
-    handleNext,
-    handlePrev,
-    insertGuestContributionNext,
     jamSession,
     resetJamState,
-    scheduleHostJamSync,
     showToast,
-    togglePlayback,
   ]);
 
   // Host: automatically push /sync (400ms throttled) when discrete track, play/pause, or upcoming queue changes
@@ -2844,7 +3375,7 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [applyListenerJamSync, isJamHost, jamAudioUnlocked, jamRoom]);
 
-  // Route /jam/:code intake -> auto-join room, open 'jam' layer, and replace URL cleanly to '/'
+  // Route /jam/:code intake -> navigate cleanly to '/', open 'jam' lobby with prefilled code (no auto-join)
   useEffect(() => {
     const match = /^\/jam\/([^/?#]+)\/?$/i.exec(pathname);
     if (!match) return;
@@ -2860,9 +3391,9 @@ export default function App() {
       setJamError('Mã phòng mời không hợp lệ.');
       return;
     }
-    const name = user?.displayName?.trim() || readSavedJamGuestName() || 'Thành viên';
-    void handleJoinJamRoom(normalized, name);
-  }, [handleJoinJamRoom, isMobileViewport, navigate, pathname, pushDesktopPanel, pushMobileSheet, user?.displayName]);
+    setJamError(null);
+    setPendingJamInviteCode(normalized);
+  }, [isMobileViewport, navigate, pathname, pushDesktopPanel, pushMobileSheet]);
 
   // Render individual track row
   const renderTrackRow = (
@@ -3049,6 +3580,7 @@ export default function App() {
   });
   mediaSessionActionsRef.current = {
     play: () => {
+      if (isJamListenerRef.current) return;
       if (youtubeSelectionRef.current) {
         if (!youtubePlaybackRef.current?.playing) youtubeControls.current?.toggle();
       } else if (!player.getSnapshot().playing) {
@@ -3056,15 +3588,25 @@ export default function App() {
       }
     },
     pause: () => {
+      if (isJamListenerRef.current) return;
       if (youtubeSelectionRef.current) {
         if (youtubePlaybackRef.current?.playing) youtubeControls.current?.toggle();
       } else if (player.getSnapshot().playing) {
         togglePlayback();
       }
     },
-    prev: handlePrev,
-    next: handleNext,
-    seek: activeSeek,
+    prev: () => {
+      if (isJamListenerRef.current) return;
+      handlePrev();
+    },
+    next: () => {
+      if (isJamListenerRef.current) return;
+      handleNext();
+    },
+    seek: (seconds: number) => {
+      if (isJamListenerRef.current) return;
+      activeSeek(seconds);
+    },
   };
 
   const mediaSessionMetaRef = useRef({
@@ -3288,7 +3830,7 @@ export default function App() {
     } else {
       playTrack(clicked, { context_type: 'playlist', context_id: playlistName, rank: startIndex + 1 }, 'track_switched', tracks);
     }
-  }, [openYouTube]);
+  }, [openYouTube, playTrack]);
 
   const handleAddPlaylistToQueue = useCallback((targetPlaylist: UserPlaylist) => {
     if (!targetPlaylist.videos.length) return;
@@ -3671,6 +4213,7 @@ export default function App() {
             onRemoveRecent={removeRecentSearch}
             onClearRecentAll={clearRecentSearches}
             onNavigateSearch={(term) => navigate(`/search?q=${encodeURIComponent(term)}`)}
+            onOpenArtist={handleOpenArtist}
             albums={CURATED_ALBUMS}
             curatedTracks={allSearchableTracks}
             libraryTracks={libraryTracksList}
@@ -4066,12 +4609,20 @@ export default function App() {
                     curatedTracks={allSearchableTracks}
                     libraryTracks={libraryTracksList}
                     favorites={favorites}
+                    userId={currentOwnerId}
+                    playlists={sidebarPlaylists}
                     onToggleFavorite={toggleFavorite}
                     onPlayTrack={(track, context, explicitQueue) => playTrack(track, context, 'track_switched', explicitQueue)}
                     onPlayYouTube={openYouTube}
                     onPlayAlbum={handlePlayAlbum}
                     onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
                     onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+                    onRequireAuth={goToLogin}
+                    onOpenShareStudio={(track) => {
+                      setShareStudioTrack(track);
+                      setShareStudioOpen(true);
+                    }}
+                    onNotify={showToast}
                   />
                 </Suspense>
               }
@@ -4224,11 +4775,18 @@ export default function App() {
                   activeTrack={activeTrack}
                   activeQueueName={youtubeSelection?.queueName}
                   activePlaying={activePlaying}
+                  userId={currentOwnerId}
+                  playlists={sidebarPlaylists}
                   onPlayArtistTracks={handlePlayArtistTracks}
                   onPlayAlbum={handlePlayAlbum}
                   onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
                   onToggleFavorite={toggleFavorite}
                   onAddToQueue={(track, context) => appendToEndOfQueue(track, context)}
+                  onRequireAuth={goToLogin}
+                  onOpenShareStudio={(track) => {
+                    setShareStudioTrack(track);
+                    setShareStudioOpen(true);
+                  }}
                   onNotify={showToast}
                 />
               </Suspense>
@@ -4276,17 +4834,18 @@ export default function App() {
         onToggleShuffle={toggleShuffle}
         repeat={repeat}
         onCycleRepeat={handleCycleRepeat}
-        shortcutsEnabled={!isAuthScreen && !hasOpenMobileSheet && !cinemaOpen}
+        shortcutsEnabled={!isAuthScreen && !hasOpenMobileSheet}
         cinemaOpen={cinemaOpen}
-        onToggleCinema={toggleCinemaStage}
-        pipSupported={supportsDocumentPip}
+        onToggleCinema={!isMobileViewport ? toggleCinemaStage : undefined}
+        pipSupported={supportsDocumentPip && !isMobileViewport}
         pipOpen={Boolean(pipWindow)}
-        onTogglePip={handleToggleDocumentPip}
+        onTogglePip={!isMobileViewport ? handleToggleDocumentPip : undefined}
         jamOpen={jamPanelOpen}
         jamActive={Boolean(jamRoom)}
+        jamListenerLocked={isJamListener}
         onToggleJam={() => toggleRightPanel('jam')}
         youtube={youtubePlayback}
-        onYouTubeSeek={(seconds) => youtubeControls.current?.seek(seconds)}
+        onYouTubeSeek={activeSeek}
         onYouTubeVolume={handleVolumeChange}
         volume={audibleVolume}
         muted={muted}
@@ -4294,11 +4853,10 @@ export default function App() {
         onToggleMute={handleToggleMute}
       />
 
-      {cinemaOpen && activeTrack && (
+      {cinemaOpen && !isMobileViewport && activeTrack && (
         <Suspense fallback={null}>
           <CinemaStage
             track={activeTrack}
-            sourceName={youtubeSelection?.queueName || activeTrack.album || 'Đang phát'}
             playing={activePlaying}
             liked={currentLiked}
             onFavorite={favoriteCurrent}
@@ -4313,6 +4871,7 @@ export default function App() {
             volume={audibleVolume}
             onVolumeChange={handleVolumeChange}
             onToggleMute={handleToggleMute}
+            jamListenerLocked={isJamListener}
             onClose={closeCinemaStage}
           />
         </Suspense>
@@ -4329,6 +4888,27 @@ export default function App() {
             onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
             prev={hasPrevious ? handlePrev : undefined}
             next={hasNext ? handleNext : undefined}
+            onSeek={activeSeek}
+            shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
+            repeat={repeat}
+            onToggleShuffle={toggleShuffle}
+            onCycleRepeat={handleCycleRepeat}
+            volume={volume}
+            muted={muted}
+            onVolumeChange={handleVolumeChange}
+            onToggleMute={handleToggleMute}
+            upcomingTracks={activeUpcoming.slice(0, 15).map((entry) => ({ id: entry.id, track: entry.track }))}
+            onSelectUpcomingTrack={handleQueuePlay}
+            onOpenShareStudio={activeTrack ? () => {
+              try {
+                window.focus();
+              } catch {
+                // Ignore focus restriction on secondary window
+              }
+              setShareStudioTrack(activeTrack);
+              setShareStudioOpen(true);
+            } : undefined}
+            jamListenerLocked={isJamListener}
             onPageHide={() => {
               pipWindowRef.current = null;
               setPipWindow(null);
@@ -4337,11 +4917,14 @@ export default function App() {
         </Suspense>
       )}
 
-      {shareStudioOpen && activeTrack && (
+      {(shareStudioTrack || (shareStudioOpen && activeTrack)) && (
         <Suspense fallback={null}>
           <ShareStudioModal
-            track={activeTrack}
-            onClose={() => setShareStudioOpen(false)}
+            track={(shareStudioTrack ?? activeTrack)!}
+            onClose={() => {
+              setShareStudioOpen(false);
+              setShareStudioTrack(null);
+            }}
             onNotify={showToast}
           />
         </Suspense>
@@ -4359,9 +4942,9 @@ export default function App() {
           onPlayback={updateYouTubePlayback}
           controls={youtubeControls}
           autoplayPool={youtubeAutoplayPool}
-          continuous={true}
+          continuous={!isJamListener}
           repeat={repeat}
-          onEnded={handleYouTubeEnded}
+          onEnded={isJamListener ? undefined : handleYouTubeEnded}
           seenHistoryRef={youtubeSeenHistoryRef}
           unavailableIdsRef={youtubeUnavailableIdsRef}
         />
@@ -4520,8 +5103,6 @@ export default function App() {
                     onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
                     onNavigate={(to) => navigate(to)}
                     onNotify={showToast}
-                    onResolvePlay={handleBotPlay}
-                    onResolveQueue={handleBotQueue}
                     onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
                     shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
                     onToggleShuffle={toggleShuffle}
@@ -4601,18 +5182,31 @@ export default function App() {
                       audioUnlocked={jamAudioUnlocked}
                       hasLocalTrackWarning={hostHasLocalTrackWarning}
                       defaultDisplayName={defaultJamDisplayName}
+                      initialJoinCode={pendingJamInviteCode}
+                      requestCooldownUntilMs={jamRequestCooldownUntilMs}
                       curatedTracks={allSearchableTracks}
                       busy={jamBusy}
                       error={jamError}
                       incomingReactions={jamReactions}
+                      userId={user?.id ?? null}
+                      favorites={favorites}
+                      playlists={sidebarPlaylists}
+                      enrichTrack={enrichTrackMeta}
                       onCreateRoom={handleCreateJamRoom}
                       onJoinRoom={handleJoinJamRoom}
                       onLeaveRoom={handleLeaveJamRoom}
                       onUnlockAudio={handleUnlockJamAudio}
                       onResyncNow={handleResyncJamListener}
-                      onToggleAllowGuestControl={handleToggleJamGuestControl}
                       onContributeTrack={handleContributeJamTrack}
-                      onSendPlaybackControl={handleSendJamPlaybackControl}
+                      onModerateRequest={handleModerateJamRequest}
+                      onWithdrawRequest={handleWithdrawJamRequest}
+                      onPlayUpcomingAt={handleJamPlayUpcomingAt}
+                      onMoveUpcomingToNext={handleJamMoveUpcomingToNext}
+                      onRemoveUpcomingAt={handleJamRemoveUpcomingAt}
+                      onToggleFavorite={toggleFavorite}
+                      onNavigate={(to) => navigate(to)}
+                      onRequireAuth={goToLogin}
+                      onKickMember={handleKickJamMember}
                       onSendReaction={handleSendJamReaction}
                       onNotify={showToast}
                       onBack={canGoBackDesktopPanel ? popDesktopPanel : undefined}
@@ -4639,6 +5233,7 @@ export default function App() {
         onPlayAlbum={handlePlayAlbum}
         onAddToQueue={(track) => appendToEndOfQueue(track, { context_type: 'search_results' })}
         onOpenAlbum={(albumId) => navigate(`/album/${albumId}`)}
+        onOpenArtist={handleOpenArtist}
       />
 
       {/* Mobile Navigation Bar (4 items) */}
@@ -5068,6 +5663,7 @@ export default function App() {
                 onOpenLyrics={() => pushMobileSheet('lyrics')}
                 onOpenQueue={() => pushMobileSheet('queue')}
                 jamActive={Boolean(jamRoom)}
+                jamListenerLocked={isJamListener}
                 onOpenJam={() => pushMobileSheet('jam')}
                 onOpenShareStudio={activeTrack ? () => setShareStudioOpen(true) : undefined}
                 userId={currentOwnerId}
@@ -5116,8 +5712,6 @@ export default function App() {
                   navigate(to);
                 }}
                 onNotify={showToast}
-                onResolvePlay={handleBotPlay}
-                onResolveQueue={handleBotQueue}
                 onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
                 shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
                 onToggleShuffle={toggleShuffle}
@@ -5196,18 +5790,31 @@ export default function App() {
                   audioUnlocked={jamAudioUnlocked}
                   hasLocalTrackWarning={hostHasLocalTrackWarning}
                   defaultDisplayName={defaultJamDisplayName}
+                  initialJoinCode={pendingJamInviteCode}
+                  requestCooldownUntilMs={jamRequestCooldownUntilMs}
                   curatedTracks={allSearchableTracks}
                   busy={jamBusy}
                   error={jamError}
                   incomingReactions={jamReactions}
+                  userId={user?.id ?? null}
+                  favorites={favorites}
+                  playlists={sidebarPlaylists}
+                  enrichTrack={enrichTrackMeta}
                   onCreateRoom={handleCreateJamRoom}
                   onJoinRoom={handleJoinJamRoom}
                   onLeaveRoom={handleLeaveJamRoom}
                   onUnlockAudio={handleUnlockJamAudio}
                   onResyncNow={handleResyncJamListener}
-                  onToggleAllowGuestControl={handleToggleJamGuestControl}
                   onContributeTrack={handleContributeJamTrack}
-                  onSendPlaybackControl={handleSendJamPlaybackControl}
+                  onModerateRequest={handleModerateJamRequest}
+                  onWithdrawRequest={handleWithdrawJamRequest}
+                  onPlayUpcomingAt={handleJamPlayUpcomingAt}
+                  onMoveUpcomingToNext={handleJamMoveUpcomingToNext}
+                  onRemoveUpcomingAt={handleJamRemoveUpcomingAt}
+                  onToggleFavorite={toggleFavorite}
+                  onNavigate={(to) => navigate(to)}
+                  onRequireAuth={goToLogin}
+                  onKickMember={handleKickJamMember}
                   onSendReaction={handleSendJamReaction}
                   onNotify={showToast}
                   onBack={mobileSheetStack.length >= 2 ? popMobileSheet : undefined}

@@ -7,6 +7,7 @@ import type { Track } from '@swmusic/contracts';
 const mocks = vi.hoisted(() => ({ seek: vi.fn(), reducedMotion: false }));
 vi.mock('../player/engine', () => ({ player: { seek: mocks.seek } }));
 import { lyricsStore } from '../player/lyricsStore';
+import { clearMvSkipClientCache, primeMvSkipClientCache } from '../player/mvSkipStore';
 import { SyncedLyricsView } from './SyncedLyricsView';
 
 let host: HTMLDivElement;
@@ -32,12 +33,15 @@ function container() {
   return host.querySelector('.synced-lyrics-container')!;
 }
 function resume() {
-  return [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Về câu đang hát'));
+  return [...host.querySelectorAll('button')].find(
+    (b) => b.getAttribute('aria-label') === 'Về câu đang hát' || b.textContent?.includes('Đồng bộ'),
+  );
 }
 
 beforeEach(() => {
   vi.useFakeTimers();
   lyricsStore.clearCache();
+  clearMvSkipClientCache();
   mocks.seek.mockReset();
   mocks.reducedMotion = false;
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -62,6 +66,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   lyricsStore.clearCache();
+  clearMvSkipClientCache();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -242,4 +247,56 @@ it('keeps a short tap seekable but ignores pointercancel', () => {
     line.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   expect(mocks.seek).not.toHaveBeenCalled();
+});
+
+it('auto-shifts Studio LRC by -introEnd (+0.10s perceptual lead) for longer YouTube MVs and stacks with manual offset', async () => {
+  const mvVideoId = 'zepHPnUDROE';
+  // 15s non-music intro skit cached in mvSkipStore
+  primeMvSkipClientCache(mvVideoId, [[0, 15]]);
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        trackName: 'Từng Quen',
+        artistName: 'Wren Evans',
+        duration: 200, // Studio LRC is 200s while MV is 220s (diff 20s > 3.5s, 220 - 200 = 20 >= 15 - 3)
+        syncedLyrics: '[00:10.00] Câu hát mở màn sau intro\n[00:25.00] Câu hát tiếp theo',
+      }),
+    })),
+  );
+
+  const mvTrack = {
+    id: `yt-${mvVideoId}`,
+    provider: 'youtube',
+    youtube_id: mvVideoId,
+    title: 'Từng Quen (Official MV)',
+    artist: 'Wren Evans',
+    duration_ms: 220000,
+  } as Track;
+
+  // During the 15s MV intro skit (position = 12s): Studio [00:10.00] MUST NOT highlight early!
+  await act(async () => {
+    root.render(createElement(SyncedLyricsView, { track: mvTrack, position: 12, duration: 220 }));
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  });
+  expect(host.querySelectorAll('.lyric-line.is-active')).toHaveLength(0);
+
+  // At MV position = 24.92s (15s intro + 9.92s + 0.10s perceptual lead = 10.02s >= 10.00s): line 0 lights up on beat!
+  act(() => {
+    root.render(createElement(SyncedLyricsView, { track: mvTrack, position: 24.92, duration: 220 }));
+  });
+  expect(host.querySelectorAll('.lyric-line')[0]?.classList.contains('is-active')).toBe(true);
+
+  // Manual +0.5s offset stacks cleanly on top of autoShift (-15s) -> totalOffsetSec = -14.5s
+  const plusBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Tăng lời 0.5 giây"]')!;
+  act(() => plusBtn.click());
+
+  // Clicking line 0 ([00:10.00]) seeks to 10.0 - (-14.5) = 24.5s in the MV!
+  act(() => {
+    (host.querySelectorAll('.lyric-line')[0] as HTMLElement).click();
+  });
+  expect(mocks.seek).toHaveBeenCalledWith(24.5);
 });

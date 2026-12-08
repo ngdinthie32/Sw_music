@@ -28,6 +28,8 @@ export interface LyricsEntry {
   plainLines: string[];
   errorMessage?: string;
   matchedQuery?: string;
+  matchedDurationSec?: number;
+  fetchedWithoutDuration?: boolean;
 }
 
 interface LrclibRecord {
@@ -44,9 +46,13 @@ interface LrclibRecord {
 export const LYRICS_OFFSET_STORAGE_KEY = 'sw_lyrics_offset_v1';
 const LYRICS_SESSION_CACHE_KEY = 'sw_lyrics_cache_v1';
 const MAX_SESSION_CACHE_ENTRIES = 60;
+const MAX_MEMORY_CACHE_ENTRIES = 200;
+const ERROR_CACHE_TTL_MS = 20_000;
 const MIN_OFFSET_SEC = -15;
 const MAX_OFFSET_SEC = 15;
 const REQUEST_TIMEOUT_MS = 7000;
+
+export type LyricsOffsetTarget = string | LyricsTrackInput | null | undefined;
 
 const IDLE_ENTRY: LyricsEntry = {
   status: 'idle',
@@ -63,7 +69,10 @@ const LOADING_ENTRY: LyricsEntry = {
 };
 
 const memoryCache = new Map<string, LyricsEntry>();
+const errorExpiresAtMap = new Map<string, number>();
+const trackIdIdentityMap = new Map<string, string>();
 const inFlightRequests = new Map<string, { controller: AbortController; promise: Promise<LyricsEntry> }>();
+const durationRefetchedTrackIds = new Set<string>();
 const listeners = new Set<() => void>();
 let activeAutoRequest: { trackKey: string; controller: AbortController } | null = null;
 let revision = 0;
@@ -168,21 +177,54 @@ function cacheKeysForTrack(track: LyricsTrackInput): string[] {
   const identityKey = buildLyricsIdentityKey(track);
   if (identityKey && identityKey !== track.id) {
     keys.push(identityKey);
+    if (track.id) {
+      trackIdIdentityMap.set(track.id, identityKey);
+    }
   }
   return keys;
 }
 
+function setMemoryCacheLru(key: string, entry: LyricsEntry, errorTtlMs = ERROR_CACHE_TTL_MS): void {
+  if (!key) return;
+  if (!memoryCache.has(key) && memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      memoryCache.delete(oldestKey);
+      errorExpiresAtMap.delete(oldestKey);
+    }
+  }
+  memoryCache.delete(key);
+  memoryCache.set(key, entry);
+  if (entry.status === 'error') {
+    errorExpiresAtMap.set(key, Date.now() + errorTtlMs);
+  } else {
+    errorExpiresAtMap.delete(key);
+  }
+}
+
 function readCachedEntry(track: LyricsTrackInput): LyricsEntry | null {
   const keys = cacheKeysForTrack(track);
+  const now = Date.now();
   for (const key of keys) {
     const hit = memoryCache.get(key);
-    if (hit) return hit;
+    if (!hit) continue;
+    if (hit.status === 'error') {
+      const expiresAt = errorExpiresAtMap.get(key) ?? 0;
+      if (now >= expiresAt) {
+        memoryCache.delete(key);
+        errorExpiresAtMap.delete(key);
+        continue;
+      }
+    }
+    memoryCache.delete(key);
+    memoryCache.set(key, hit);
+    return hit;
   }
   const sessionStore = readSessionCacheMap();
   for (const key of keys) {
     const hit = sessionStore[key];
     if (hit && (hit.status === 'synced' || hit.status === 'plain' || hit.status === 'instrumental')) {
-      for (const alias of keys) memoryCache.set(alias, hit);
+      for (const alias of keys) setMemoryCacheLru(alias, hit);
       return hit;
     }
   }
@@ -192,7 +234,7 @@ function readCachedEntry(track: LyricsTrackInput): LyricsEntry | null {
 function saveCachedEntry(track: LyricsTrackInput, entry: LyricsEntry): void {
   const keys = cacheKeysForTrack(track);
   for (const key of keys) {
-    memoryCache.set(key, entry);
+    setMemoryCacheLru(key, entry);
   }
   writeSessionCacheEntry(keys, entry);
 }
@@ -229,12 +271,49 @@ function clampOffset(seconds: number): number {
   return Object.is(clamped, -0) ? 0 : clamped;
 }
 
-function persistOffset(trackId: string, value: number): void {
+function resolveOffsetKeys(target: LyricsOffsetTarget): { primaryKey: string; identityKey: string | null } | null {
+  if (!target) return null;
+  if (typeof target === 'string') {
+    const trimmed = target.trim();
+    if (!trimmed) return null;
+    return {
+      primaryKey: trimmed,
+      identityKey: trackIdIdentityMap.get(trimmed) ?? null,
+    };
+  }
+  const primaryId = typeof target.id === 'string' ? target.id.trim() : '';
+  const identityKey = buildLyricsIdentityKey(target);
+  if (primaryId && identityKey && identityKey !== primaryId) {
+    trackIdIdentityMap.set(primaryId, identityKey);
+  }
+  const primaryKey = primaryId || identityKey || '';
+  if (!primaryKey) return null;
+  return {
+    primaryKey,
+    identityKey: identityKey && identityKey !== primaryKey ? identityKey : null,
+  };
+}
+
+function persistOffset(target: LyricsOffsetTarget, value: number): void {
+  const keys = resolveOffsetKeys(target);
+  if (!keys) return;
   const map = { ...readOffsets() };
-  if (value === 0) {
-    delete map[trackId];
+  if (keys.identityKey) {
+    delete map[keys.primaryKey];
+    for (const [trackedId, idKey] of trackIdIdentityMap.entries()) {
+      if (idKey === keys.identityKey) {
+        delete map[trackedId];
+      }
+    }
+    if (value === 0) {
+      delete map[keys.identityKey];
+    } else {
+      map[keys.identityKey] = value;
+    }
+  } else if (value === 0) {
+    delete map[keys.primaryKey];
   } else {
-    map[trackId] = value;
+    map[keys.primaryKey] = value;
   }
   offsetCache = map;
   try {
@@ -242,6 +321,46 @@ function persistOffset(trackId: string, value: number): void {
   } catch {
     // localStorage unavailable
   }
+}
+
+export function findActiveLyricIndex(
+  lines: readonly LyricLine[],
+  effectiveTime: number,
+  prevIndexHint = -1,
+): number {
+  const len = lines.length;
+  if (len === 0 || effectiveTime < lines[0]!.time) {
+    return -1;
+  }
+  if (prevIndexHint >= 0 && prevIndexHint < len) {
+    if (
+      lines[prevIndexHint]!.time <= effectiveTime
+      && (prevIndexHint + 1 >= len || lines[prevIndexHint + 1]!.time > effectiveTime)
+    ) {
+      return prevIndexHint;
+    }
+    const nextIdx = prevIndexHint + 1;
+    if (
+      nextIdx < len
+      && lines[nextIdx]!.time <= effectiveTime
+      && (nextIdx + 1 >= len || lines[nextIdx + 1]!.time > effectiveTime)
+    ) {
+      return nextIdx;
+    }
+  }
+  let lo = 0;
+  let hi = len - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid]!.time <= effectiveTime) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
 }
 
 function splitPlainLyrics(raw?: string | null): string[] {
@@ -253,6 +372,12 @@ function splitPlainLyrics(raw?: string | null): string[] {
 }
 
 function recordToEntry(record: LrclibRecord, matchedQuery?: string): LyricsEntry | null {
+  const matchedDurationSec =
+    typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration > 0
+      ? record.duration
+      : undefined;
+  const durMeta = matchedDurationSec !== undefined ? { matchedDurationSec } : {};
+
   if (record.instrumental) {
     return {
       status: 'instrumental',
@@ -260,6 +385,7 @@ function recordToEntry(record: LrclibRecord, matchedQuery?: string): LyricsEntry
       lines: [],
       plainLines: [],
       matchedQuery,
+      ...durMeta,
     };
   }
   if (typeof record.syncedLyrics === 'string' && record.syncedLyrics.trim()) {
@@ -271,6 +397,7 @@ function recordToEntry(record: LrclibRecord, matchedQuery?: string): LyricsEntry
         lines,
         plainLines: [],
         matchedQuery,
+        ...durMeta,
       };
     }
   }
@@ -282,6 +409,7 @@ function recordToEntry(record: LrclibRecord, matchedQuery?: string): LyricsEntry
       lines: [],
       plainLines,
       matchedQuery,
+      ...durMeta,
     };
   }
   return null;
@@ -337,10 +465,10 @@ export function scoreLrclibCandidate(
 
   if (durationSec > 0 && typeof record.duration === 'number' && Number.isFinite(record.duration) && record.duration > 0) {
     const diff = Math.abs(record.duration - durationSec);
-    if (diff <= 3) score += 25;
-    else if (diff <= 15) score += 15;
-    else if (diff <= 45) score += 5;
-    else if (diff > 90) score -= 30;
+    if (diff <= 2.5) score += 55;
+    else if (diff <= 6) score += 35;
+    else if (diff > 50) score -= 55;
+    else if (diff > 20) score -= 25;
   }
 
   return { entry, score };
@@ -383,6 +511,11 @@ async function runTwoStepLrclibFetch(
   const baseTitle = cleanLyricsTitle(track.title, false);
   const fallbackTitle = cleanLyricsTitle(track.title, true);
   const primaryArtist = extractPrimaryArtist(track.artist);
+  const fetchedWithoutDuration = !(durationSec > 0);
+  const withDurationFlag = (entry: LyricsEntry): LyricsEntry => ({
+    ...entry,
+    fetchedWithoutDuration,
+  });
 
   if (!trimmedCustom) {
     // Step 1: /api/get when we have both track_name and primary artist
@@ -398,22 +531,58 @@ async function runTwoStepLrclibFetch(
       }
       const res = await fetchJsonWithRateLimit<LrclibRecord>(getUrl, signal);
       if (res.data) {
+        const recDuration =
+          typeof res.data.duration === 'number' && Number.isFinite(res.data.duration) && res.data.duration > 0
+            ? res.data.duration
+            : 0;
+        const step1Diff = durationSec > 0 && recDuration > 0
+          ? Math.abs(recDuration - durationSec)
+          : 0;
         const durOk =
           durationSec <= 0
-          || !Number.isFinite(res.data.duration)
-          || Math.abs((res.data.duration ?? 0) - durationSec) <= 60;
-        if (durOk) {
-          const parsed = recordToEntry(res.data, `${baseTitle} — ${primaryArtist}`);
-          if (parsed && parsed.status === 'synced') return parsed;
-          // If step 1 only returned plain lyrics, still try step 2 search to check if synced lyrics exist
-          if (parsed && parsed.status === 'plain') {
-            const searchQuery = `${fallbackTitle || baseTitle} ${primaryArtist}`.trim();
-            const searchEntry = await trySearchCandidates(searchQuery, fallbackTitle || baseTitle, primaryArtist, durationSec, signal, false);
-            if (searchEntry && searchEntry.status === 'synced') return searchEntry;
-            return parsed;
+          || recDuration <= 0
+          || step1Diff <= 60;
+        const parsed = durOk ? recordToEntry(res.data, `${baseTitle} — ${primaryArtist}`) : null;
+
+        if (parsed && parsed.status === 'synced') {
+          if (durationSec <= 0 || (recDuration > 0 && step1Diff <= 4)) {
+            return withDurationFlag(parsed);
           }
-          if (parsed) return parsed;
+          // Step 1 synced result deviates > 4s from actual durationSec: try Step 2 search for a closer synced match
+          const searchQuery = `${fallbackTitle || baseTitle} ${primaryArtist}`.trim();
+          const searchEntry = await trySearchCandidates(
+            searchQuery,
+            fallbackTitle || baseTitle,
+            primaryArtist,
+            durationSec,
+            signal,
+            false,
+          );
+          if (searchEntry && searchEntry.status === 'synced') {
+            const searchDur = searchEntry.matchedDurationSec ?? 0;
+            const searchDiff = searchDur > 0 ? Math.abs(searchDur - durationSec) : Number.POSITIVE_INFINITY;
+            if (recDuration <= 0 || searchDiff < step1Diff) {
+              return withDurationFlag(searchEntry);
+            }
+          }
+          return withDurationFlag(parsed);
         }
+
+        // If step 1 only returned plain lyrics, still try step 2 search to check if synced lyrics exist
+        if (parsed && parsed.status === 'plain') {
+          const searchQuery = `${fallbackTitle || baseTitle} ${primaryArtist}`.trim();
+          const searchEntry = await trySearchCandidates(
+            searchQuery,
+            fallbackTitle || baseTitle,
+            primaryArtist,
+            durationSec,
+            signal,
+            false,
+          );
+          if (searchEntry && searchEntry.status === 'synced') return withDurationFlag(searchEntry);
+          return withDurationFlag(parsed);
+        }
+        if (parsed) return withDurationFlag(parsed);
       }
     }
   }
@@ -421,7 +590,7 @@ async function runTwoStepLrclibFetch(
   // Step 2: /api/search fallback (or manual custom query)
   const searchQuery = trimmedCustom || `${fallbackTitle || baseTitle} ${primaryArtist}`.trim();
   if (!searchQuery) {
-    return { status: 'not-found', source: null, lines: [], plainLines: [] };
+    return { status: 'not-found', source: null, lines: [], plainLines: [], fetchedWithoutDuration };
   }
 
   const matched = await trySearchCandidates(
@@ -432,7 +601,7 @@ async function runTwoStepLrclibFetch(
     signal,
     Boolean(trimmedCustom),
   );
-  if (matched) return matched;
+  if (matched) return withDurationFlag(matched);
 
   return {
     status: 'not-found',
@@ -440,6 +609,7 @@ async function runTwoStepLrclibFetch(
     lines: [],
     plainLines: [],
     matchedQuery: searchQuery,
+    fetchedWithoutDuration,
   };
 }
 
@@ -499,6 +669,15 @@ export const lyricsStore = {
     return readCachedEntry(track) ?? IDLE_ENTRY;
   },
 
+  hasDurationRefetched(trackId?: string | null): boolean {
+    if (!trackId) return false;
+    return durationRefetchedTrackIds.has(trackId);
+  },
+
+  markDurationRefetched(trackId: string): void {
+    if (trackId) durationRefetchedTrackIds.add(trackId);
+  },
+
   async ensureLyrics(
     track: LyricsTrackInput | null | undefined,
     durationSec = 0,
@@ -514,10 +693,25 @@ export const lyricsStore = {
       };
     }
 
+    const effectiveDuration = durationSec > 0
+      ? durationSec
+      : (track.duration_ms && track.duration_ms > 0 ? Math.round(track.duration_ms / 1000) : 0);
+
     const force = Boolean(options?.force || options?.customQuery?.trim());
     if (!force) {
       const cached = readCachedEntry(track);
       if (cached) {
+        if (
+          cached.fetchedWithoutDuration
+          && effectiveDuration > 0
+          && typeof cached.matchedDurationSec === 'number'
+          && cached.matchedDurationSec > 0
+          && Math.abs(cached.matchedDurationSec - effectiveDuration) > 5
+          && !durationRefetchedTrackIds.has(track.id)
+        ) {
+          durationRefetchedTrackIds.add(track.id);
+          return this.ensureLyrics(track, effectiveDuration, { force: true });
+        }
         return cached;
       }
       const existing = inFlightRequests.get(track.id);
@@ -541,10 +735,6 @@ export const lyricsStore = {
     const controller = new AbortController();
     activeAutoRequest = { trackKey: track.id, controller };
 
-    const effectiveDuration = durationSec > 0
-      ? durationSec
-      : (track.duration_ms && track.duration_ms > 0 ? Math.round(track.duration_ms / 1000) : 0);
-
     const promise = (async (): Promise<LyricsEntry> => {
       try {
         const result = await runTwoStepLrclibFetch(track, effectiveDuration, controller.signal, options?.customQuery);
@@ -567,8 +757,8 @@ export const lyricsStore = {
           plainLines: [],
           errorMessage: message.includes('LRCLIB') ? message : 'Không thể kết nối tới LRCLIB',
         };
-        // Cache transient error in memory only when explicit; don't write to sessionStorage
-        memoryCache.set(track.id, errorEntry);
+        // Cache transient error in memory with short 20s TTL only; never freeze permanently or write to sessionStorage
+        setMemoryCacheLru(track.id, errorEntry, ERROR_CACHE_TTL_MS);
         return errorEntry;
       } finally {
         const cur = inFlightRequests.get(track.id);
@@ -587,24 +777,32 @@ export const lyricsStore = {
     return promise;
   },
 
-  getOffset(trackId?: string | null): number {
-    if (!trackId) return 0;
-    return readOffsets()[trackId] ?? 0;
+  getOffset(target?: LyricsOffsetTarget): number {
+    const keys = resolveOffsetKeys(target);
+    if (!keys) return 0;
+    const offsets = readOffsets();
+    if (keys.identityKey && keys.identityKey in offsets) {
+      return offsets[keys.identityKey]!;
+    }
+    if (keys.primaryKey in offsets) {
+      return offsets[keys.primaryKey]!;
+    }
+    return 0;
   },
 
-  setOffset(trackId: string, nextSec: number): number {
+  setOffset(target: string | LyricsTrackInput, nextSec: number): number {
     const clamped = clampOffset(nextSec);
-    persistOffset(trackId, clamped);
+    persistOffset(target, clamped);
     notifyListeners();
     return clamped;
   },
 
-  nudgeOffset(trackId: string, deltaSec: number): number {
-    return this.setOffset(trackId, this.getOffset(trackId) + deltaSec);
+  nudgeOffset(target: string | LyricsTrackInput, deltaSec: number): number {
+    return this.setOffset(target, this.getOffset(target) + deltaSec);
   },
 
-  resetOffset(trackId: string): void {
-    persistOffset(trackId, 0);
+  resetOffset(target: string | LyricsTrackInput): void {
+    persistOffset(target, 0);
     notifyListeners();
   },
 
@@ -615,6 +813,9 @@ export const lyricsStore = {
     inFlightRequests.clear();
     activeAutoRequest = null;
     memoryCache.clear();
+    errorExpiresAtMap.clear();
+    trackIdIdentityMap.clear();
+    durationRefetchedTrackIds.clear();
     offsetCache = null;
     retryAfterTs = 0;
     try {
@@ -636,13 +837,13 @@ export function useTrackLyrics(track: LyricsTrackInput | null | undefined): Lyri
   return lyricsStore.getEntry(track);
 }
 
-export function useTrackLyricsOffset(trackId?: string | null): number {
+export function useTrackLyricsOffset(target?: LyricsOffsetTarget): number {
   useSyncExternalStore(
     lyricsStore.subscribe,
     lyricsStore.getRevision,
     lyricsStore.getRevision,
   );
-  return lyricsStore.getOffset(trackId);
+  return lyricsStore.getOffset(target);
 }
 
 export function useTrackLyricsState(track: LyricsTrackInput | null | undefined): {
@@ -656,6 +857,6 @@ export function useTrackLyricsState(track: LyricsTrackInput | null | undefined):
   );
   return {
     entry: lyricsStore.getEntry(track),
-    offsetSec: lyricsStore.getOffset(track?.id),
+    offsetSec: lyricsStore.getOffset(track),
   };
 }

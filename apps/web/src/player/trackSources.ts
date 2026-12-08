@@ -25,21 +25,26 @@ export type YouTubeSelection = YouTubeVideo & {
   playRequestId?: number;
   deferAutoplay?: boolean;
   collectionIds?: string[];
+  startPaused?: boolean;
 };
 
-export function toYouTubeTrack(video: YouTubeVideo, durationSeconds: number = 0): Track {
+export function toYouTubeTrack(video: YouTubeVideo, durationSeconds?: number): Track {
   const cleanId = resolveOfficialYouTubeId(video.id);
+  const resolvedDurationMs =
+    typeof durationSeconds === 'number' && durationSeconds > 0
+      ? Math.round(durationSeconds * 1000)
+      : (typeof video.duration_ms === 'number' && video.duration_ms > 0 ? Math.round(video.duration_ms) : 0);
   return {
     id: cleanId,
     title: video.title,
     artist: video.artist || 'YouTube',
-    artwork_url: `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
+    artwork_url: video.artwork_url || `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
     provider: 'youtube',
     youtube_id: cleanId,
     source_url: `https://www.youtube.com/watch?v=${cleanId}`,
     streamable: true,
     analytics_allowed: false,
-    duration_ms: Math.round(durationSeconds * 1000),
+    duration_ms: resolvedDurationMs,
   };
 }
 

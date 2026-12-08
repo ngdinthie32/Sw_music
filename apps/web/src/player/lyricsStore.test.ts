@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  buildLyricsIdentityKey,
   cleanLyricsTitle,
   extractPrimaryArtist,
+  findActiveLyricIndex,
   LYRICS_OFFSET_STORAGE_KEY,
   lyricsStore,
+  scoreLrclibCandidate,
 } from './lyricsStore';
 
 describe('lyricsStore', () => {
@@ -158,5 +161,167 @@ describe('lyricsStore', () => {
 
     lyricsStore.resetOffset('track_a');
     expect(lyricsStore.getOffset('track_a')).toBe(0);
+  });
+
+  it('continues to /api/search when /api/get deviates > 4s from actual duration and refetches once when initial duration was 0', async () => {
+    // 1. Verify duration rewards (+55 at <= 2.5s, +35 at <= 6s) and penalties (-25 at > 20s, -55 at > 50s)
+    const exactCand = scoreLrclibCandidate(
+      { trackName: 'Nàng Thơ', artistName: 'Hoàng Dũng', duration: 239, syncedLyrics: '[00:10.00] Câu 1' },
+      'Nàng Thơ',
+      'Hoàng Dũng',
+      240,
+    )!;
+    const farCand = scoreLrclibCandidate(
+      { trackName: 'Nàng Thơ', artistName: 'Hoàng Dũng', duration: 180, syncedLyrics: '[00:10.00] Câu 1' },
+      'Nàng Thơ',
+      'Hoàng Dũng',
+      240,
+    )!;
+    expect(exactCand.score - farCand.score).toBe(110); // +55 vs -55
+
+    // 2. When /api/get returns 200s Studio LRC for a 238s MV (diff = 38s > 4s), searches /api/search for closer synced match
+    const fetchCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        fetchCalls.push(url.pathname + url.search);
+        if (url.pathname === '/api/get') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              trackName: 'Chúng Ta Của Hiện Tại',
+              artistName: 'Sơn Tùng M-TP',
+              duration: 200,
+              syncedLyrics: '[00:12.00] Bản thu phòng thu',
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              trackName: 'Chúng Ta Của Hiện Tại',
+              artistName: 'Sơn Tùng M-TP',
+              duration: 200,
+              syncedLyrics: '[00:12.00] Bản thu phòng thu',
+            },
+            {
+              trackName: 'Chúng Ta Của Hiện Tại',
+              artistName: 'Sơn Tùng M-TP',
+              duration: 237,
+              syncedLyrics: '[00:48.00] Bản khớp chuẩn MV',
+            },
+          ],
+        };
+      }),
+    );
+
+    const mvEntry = await lyricsStore.ensureLyrics(
+      { id: 'yt-mv-1', title: 'Chúng Ta Của Hiện Tại (Official MV)', artist: 'Sơn Tùng M-TP' },
+      238,
+    );
+    expect(fetchCalls).toHaveLength(2);
+    expect(mvEntry.status).toBe('synced');
+    expect(mvEntry.matchedDurationSec).toBe(237);
+    expect(mvEntry.fetchedWithoutDuration).toBe(false);
+    expect(mvEntry.lines[0]?.text).toBe('Bản khớp chuẩn MV');
+
+    // 3. Initial fetch with durationSec === 0 sets fetchedWithoutDuration: true, then refetches strictly ONCE when real duration arrives (> 5s diff)
+    lyricsStore.clearCache();
+    fetchCalls.length = 0;
+
+    const zeroDurTrack = { id: 'yt-zero-dur', title: 'Chúng Ta Của Hiện Tại', artist: 'Sơn Tùng M-TP' };
+    const initialEntry = await lyricsStore.ensureLyrics(zeroDurTrack, 0);
+    expect(initialEntry.fetchedWithoutDuration).toBe(true);
+    expect(initialEntry.matchedDurationSec).toBe(200);
+    expect(fetchCalls).toHaveLength(1); // /api/get returned immediately at duration=0
+
+    // Real player reports 238s (diff = 38s > 5s) -> triggers 1-time forced refetch -> upgrades to 237s MV LRC!
+    const upgradedEntry = await lyricsStore.ensureLyrics(zeroDurTrack, 238);
+    expect(upgradedEntry.matchedDurationSec).toBe(237);
+    expect(upgradedEntry.fetchedWithoutDuration).toBe(false);
+    expect(fetchCalls).toHaveLength(3); // + /api/get + /api/search
+
+    // Subsequent calls with even another duration never refetch again
+    await lyricsStore.ensureLyrics(zeroDurTrack, 250);
+    expect(fetchCalls).toHaveLength(3);
+  });
+
+  it('expires transient error cache entries after 20s TTL so reopening automatically retries, and syncs offsets across track IDs via buildLyricsIdentityKey', async () => {
+    vi.useFakeTimers();
+    try {
+      let shouldFail = true;
+      const fetchMock = vi.fn(async () => {
+        if (shouldFail) {
+          throw new Error('Network unreachable');
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            duration: 195,
+            syncedLyrics: '[00:08.00] Câu lời đã khôi phục\n[00:16.50] Câu tiếp theo',
+          }),
+        };
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const homeTrack = {
+        id: 'curated-home-nt',
+        title: 'Nàng Thơ',
+        artist: 'Hoàng Dũng',
+        duration_ms: 195000,
+      };
+
+      const errEntry = await lyricsStore.ensureLyrics(homeTrack, 195);
+      expect(errEntry.status).toBe('error');
+      expect(lyricsStore.getEntry(homeTrack).status).toBe('error');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Advance past 20_000ms short error TTL -> error is no longer frozen; automatic ensureLyrics refetches cleanly
+      shouldFail = false;
+      vi.advanceTimersByTime(20_100);
+      expect(lyricsStore.getEntry(homeTrack).status).toBe('idle');
+
+      const recovered = await lyricsStore.ensureLyrics(homeTrack, 195);
+      expect(recovered.status).toBe('synced');
+      expect(recovered.lines[0]?.text).toBe('Câu lời đã khôi phục');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      // Offset adjusted on Home track is shared with the same song played from Search (yt-* ID) via buildLyricsIdentityKey
+      const searchTrack = {
+        id: 'yt-nangTho999A',
+        title: 'Nàng Thơ (Official MV)',
+        artist: 'Hoàng Dũng ft. Khách Mời',
+      };
+      expect(buildLyricsIdentityKey(homeTrack)).toBe(buildLyricsIdentityKey(searchTrack));
+
+      lyricsStore.nudgeOffset(homeTrack, 1.5);
+      expect(lyricsStore.getOffset(homeTrack)).toBe(1.5);
+      expect(lyricsStore.getOffset(searchTrack)).toBe(1.5);
+
+      lyricsStore.resetOffset(searchTrack);
+      expect(lyricsStore.getOffset(homeTrack)).toBe(0);
+      expect(lyricsStore.getOffset(searchTrack)).toBe(0);
+
+      // Verify O(1) hint + O(log N) binary search findActiveLyricIndex
+      const lines = [
+        { time: 5, text: 'L0' },
+        { time: 10, text: 'L1' },
+        { time: 18, text: 'L2' },
+        { time: 30, text: 'L3' },
+      ];
+      expect(findActiveLyricIndex(lines, 2, -1)).toBe(-1);
+      expect(findActiveLyricIndex(lines, 5, -1)).toBe(0);
+      expect(findActiveLyricIndex(lines, 9.9, 0)).toBe(0);
+      expect(findActiveLyricIndex(lines, 10.1, 0)).toBe(1);
+      expect(findActiveLyricIndex(lines, 45, 1)).toBe(3);
+      expect(findActiveLyricIndex(lines, 12, 3)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -8,6 +8,21 @@ export const ALLOWED_ARTWORK_HOSTS = new Set<string>([
   'i.scdn.co',
   'image-cdn-ak.spotifycdn.com',
   'lh3.googleusercontent.com',
+  'usercontent.jamendo.com',
+  'is1-ssl.mzstatic.com',
+  'is2-ssl.mzstatic.com',
+  'is3-ssl.mzstatic.com',
+  'is4-ssl.mzstatic.com',
+  'is5-ssl.mzstatic.com',
+]);
+
+export const ALLOWED_ARTWORK_MIMES = new Set<string>([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
 ]);
 
 export const MAX_ARTWORK_BYTES = Math.floor(2.5 * 1024 * 1024); // 2.5 MB
@@ -177,7 +192,7 @@ export function registerArtworkProxyRoutes(
         .trim()
         .toLowerCase();
 
-      if (!contentType.startsWith('image/')) {
+      if (!ALLOWED_ARTWORK_MIMES.has(contentType)) {
         try {
           await upstream.body?.cancel();
         } catch {}

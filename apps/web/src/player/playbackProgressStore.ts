@@ -34,6 +34,7 @@ export interface PlaybackProgressPatch {
 }
 
 const PROGRESS_EPSILON_SEC = 0.01;
+const MAX_INTERPOLATION_LEAD_SEC = 0.85;
 
 const INITIAL_PROGRESS: PlaybackProgressSnapshot = {
   position: 0,
@@ -43,6 +44,19 @@ const INITIAL_PROGRESS: PlaybackProgressSnapshot = {
 
 let currentProgress: PlaybackProgressSnapshot = INITIAL_PROGRESS;
 const progressListeners = new Set<() => void>();
+
+let isInterpolating = false;
+let allowInterpolationInActEnv = false;
+let anchorPosSec = 0;
+let anchorPerfMs = 0;
+let rafId: number | null = null;
+let visibilityListenerAttached = false;
+
+function nowPerfMs(): number {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
 
 function sanitizeSeconds(value: number | undefined, fallback: number): number {
   if (value === undefined) return fallback;
@@ -61,22 +75,120 @@ function notifyProgressListeners(): void {
   });
 }
 
+function canRunRafInterpolation(): boolean {
+  if (!isInterpolating || progressListeners.size === 0) return false;
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') return false;
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  const isActEnv = Boolean((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT);
+  if (isActEnv && !allowInterpolationInActEnv) return false;
+  return true;
+}
+
+function stopRafInterpolation(): void {
+  if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+    window.cancelAnimationFrame(rafId);
+  }
+  rafId = null;
+}
+
+function runRafTick(): void {
+  rafId = null;
+  if (!canRunRafInterpolation()) return;
+
+  const elapsedSec = Math.max(0, (nowPerfMs() - anchorPerfMs) / 1000);
+  const maxDuration = currentProgress.duration > 0 ? currentProgress.duration : Number.POSITIVE_INFINITY;
+  const interpolatedPos = Math.min(
+    maxDuration,
+    anchorPosSec + Math.min(MAX_INTERPOLATION_LEAD_SEC, elapsedSec),
+  );
+
+  if (hasSignificantDelta(interpolatedPos, currentProgress.position)) {
+    currentProgress = {
+      ...currentProgress,
+      position: interpolatedPos,
+    };
+    notifyProgressListeners();
+  }
+
+  if (canRunRafInterpolation() && rafId === null) {
+    rafId = window.requestAnimationFrame(runRafTick);
+  }
+}
+
+function ensureVisibilityListener(): void {
+  if (visibilityListenerAttached || typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
+    return;
+  }
+  visibilityListenerAttached = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopRafInterpolation();
+    } else if (canRunRafInterpolation()) {
+      anchorPosSec = currentProgress.position;
+      anchorPerfMs = nowPerfMs();
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(runRafTick);
+      }
+    }
+  });
+}
+
+function syncRafLoop(): void {
+  ensureVisibilityListener();
+  if (!canRunRafInterpolation()) {
+    stopRafInterpolation();
+    return;
+  }
+  if (rafId === null) {
+    rafId = window.requestAnimationFrame(runRafTick);
+  }
+}
+
 export const playbackProgressStore = {
   getSnapshot(): PlaybackProgressSnapshot {
     return currentProgress;
   },
 
   subscribe(listener: () => void): () => void {
+    const wasEmpty = progressListeners.size === 0;
     progressListeners.add(listener);
+    if (wasEmpty && isInterpolating) {
+      anchorPosSec = currentProgress.position;
+      anchorPerfMs = nowPerfMs();
+      syncRafLoop();
+    }
     return () => {
       progressListeners.delete(listener);
+      if (progressListeners.size === 0) {
+        stopRafInterpolation();
+      }
     };
+  },
+
+  setInterpolating(playing: boolean, options?: { allowInActEnv?: boolean }): void {
+    if (options?.allowInActEnv !== undefined) {
+      allowInterpolationInActEnv = Boolean(options.allowInActEnv);
+    }
+    const nextPlaying = Boolean(playing);
+    isInterpolating = nextPlaying;
+    anchorPosSec = currentProgress.position;
+    anchorPerfMs = nowPerfMs();
+    if (!nextPlaying) {
+      stopRafInterpolation();
+      return;
+    }
+    syncRafLoop();
   },
 
   setProgress(patch: PlaybackProgressPatch): void {
     const nextPosition = sanitizeSeconds(patch.position, currentProgress.position);
     const nextDuration = sanitizeSeconds(patch.duration, currentProgress.duration);
     const nextBuffered = sanitizeSeconds(patch.buffered, currentProgress.buffered);
+
+    if (patch.position !== undefined) {
+      anchorPosSec = nextPosition;
+      anchorPerfMs = nowPerfMs();
+    }
 
     if (
       !hasSignificantDelta(nextPosition, currentProgress.position) &&
@@ -95,6 +207,11 @@ export const playbackProgressStore = {
   },
 
   reset(): void {
+    isInterpolating = false;
+    allowInterpolationInActEnv = false;
+    anchorPosSec = 0;
+    anchorPerfMs = nowPerfMs();
+    stopRafInterpolation();
     if (
       currentProgress.position === 0 &&
       currentProgress.duration === 0 &&

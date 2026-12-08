@@ -27,6 +27,7 @@ export interface TopbarSearchProps {
   onRemoveRecent: (key: string) => void;
   onClearRecentAll: () => void;
   onNavigateSearch: (term: string) => void;
+  onOpenArtist?: (artistName: string) => void;
   albums: AlbumDetailData[];
   curatedTracks: Track[];
   libraryTracks: Track[];
@@ -48,6 +49,7 @@ export function TopbarSearch({
   onRemoveRecent,
   onClearRecentAll,
   onNavigateSearch,
+  onOpenArtist,
   albums,
   curatedTracks,
   libraryTracks,
@@ -115,9 +117,13 @@ export function TopbarSearch({
       onClose: () => setDropdownOpen(false),
       onSelectArtist: (artistName) => {
         onSaveRecent(toRichRecentSearch(item, searchTerm));
-        onQueryChange(artistName);
         setDropdownOpen(false);
-        onNavigateSearch(artistName);
+        if (onOpenArtist) {
+          onOpenArtist(artistName);
+        } else {
+          onQueryChange(artistName);
+          onNavigateSearch(artistName);
+        }
       },
       onPlayTrack,
       playableQueue,
@@ -146,6 +152,11 @@ export function TopbarSearch({
 
   function activateRecentEntry(entry: RichRecentSearch) {
     onSaveRecent(entry);
+    if (entry.kind === 'artist' && onOpenArtist) {
+      setDropdownOpen(false);
+      onOpenArtist(entry.title || entry.query);
+      return;
+    }
     if (entry.kind === 'album' && entry.albumId) {
       setDropdownOpen(false);
       onOpenAlbum(entry.albumId);

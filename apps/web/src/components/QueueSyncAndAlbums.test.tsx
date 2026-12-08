@@ -538,12 +538,13 @@ describe('Catalog and Queue Synchronization', () => {
     const nowMenuText = host.querySelector('.sp-ctx-menu')?.textContent ?? '';
     expect(nowMenuText).toContain('Phát tiếp theo');
     expect(nowMenuText).toContain('Đi tới nghệ sĩ');
+    expect(nowMenuText).not.toContain('Xem nghệ sĩ');
     expect(nowMenuText).not.toContain('Xóa khỏi hàng đợi');
     const artistBtn = [...host.querySelectorAll<HTMLButtonElement>('.sp-ctx-menu button')].find((b) =>
       b.textContent?.includes('Đi tới nghệ sĩ'),
     )!;
     act(() => artistBtn.click());
-    expect(onNavigate).toHaveBeenCalledWith('/search?q=%C4%90en');
+    expect(onNavigate).toHaveBeenCalledWith('/artist/den');
 
     // Verify /playlists page immediately sees the added track for USER_ID only
     act(() => {
