@@ -1,6 +1,7 @@
 import type {Track} from '@swmusic/contracts';
 import {parseLrc} from '../lyrics/lrc';
 import type {LyricLine} from '../lyrics/sampleLyrics';
+import {safeRandomUuid} from '../utils/randomUuid';
 import {cleanMusicTitle} from './trackSources';
 
 export type LocalTrack = Track & {localFile: File; addedAt: number; lyricLines?: LyricLine[]; analyticsTrackId?: string};
@@ -138,7 +139,7 @@ export async function addLocalTracks(files: File[]) {
       album: tags?.album?.trim() || undefined,
       duration_ms: durationMs,
       source_url: '', artwork_url: artwork, streamable: true, localFile: file, addedAt: Date.now(),
-      analyticsTrackId: crypto.randomUUID(),
+      analyticsTrackId: safeRandomUuid(),
       lyricLines: lyricLines?.length ? lyricLines : undefined
     });
   }

@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Disc3, Heart, Music, Play, Plus, Search, User, X } from 'lucide-react';
+import { Disc3, Heart, Music, Play, Search, User, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import type { PlaybackContext, Track } from '@swmusic/contracts';
+import { resolveOfficialYouTubeId, type PlaybackContext, type Track } from '@swmusic/contracts';
 import type { AlbumDetailData } from './AlbumDetailView';
+import type { UserPlaylist } from '../player/personalPlaylists';
 import type { YouTubeSelection } from '../player/trackSources';
+import { buildArtistProfilePath, getPrimaryArtistHref } from '../player/artistDirectory';
 import { BrowseGenres } from './SearchBrowse';
 import { SearchSkeleton } from './PageSkeletons';
+import { TrackRowMoreMenu } from './TrackRowMoreMenu';
+import './albums.css';
+import './searchResults.css';
 import {
   activateUnifiedSearchItem,
   formatUnifiedItemSubtitle,
+  stripRedundantArtistPrefix,
   useUnifiedSearch,
   type CommandPaletteItem,
   type OnlineAlbumResult,
@@ -24,12 +30,17 @@ export interface SearchResultsPageProps {
   onlineTracks?: Track[];
   onlineAlbums?: OnlineAlbumResult[];
   isSearchingOnline?: boolean;
+  userId?: string | null;
+  playlists?: UserPlaylist[];
   onToggleFavorite: (track: Track) => void;
   onPlayTrack: (track: Track, context: PlaybackContext, queue?: Track[]) => void;
   onPlayYouTube: (selection: YouTubeSelection) => void;
   onPlayAlbum: (album: AlbumDetailData, tracks: Track[]) => void;
   onAddToQueue: (track: Track) => void;
   onOpenAlbum: (albumId: string) => void;
+  onRequireAuth?: () => void;
+  onOpenShareStudio?: (track: Track) => void;
+  onNotify?: (message: string) => void;
 }
 
 type SongItem = Extract<CommandPaletteItem, { kind: 'track' | 'library' | 'direct' }>;
@@ -52,12 +63,17 @@ export function SearchResultsPage({
   onlineTracks,
   onlineAlbums,
   isSearchingOnline: isSearchingOnlineOverride,
+  userId,
+  playlists,
   onToggleFavorite,
   onPlayTrack,
   onPlayYouTube,
   onPlayAlbum,
   onAddToQueue,
   onOpenAlbum,
+  onRequireAuth,
+  onOpenShareStudio,
+  onNotify,
 }: SearchResultsPageProps) {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -86,6 +102,14 @@ export function SearchResultsPage({
   }, [searchTerm]);
 
   const favoriteIds = useMemo(() => new Set(favorites.map((track) => track.id)), [favorites]);
+  const favoriteYtIds = useMemo(() => {
+    const s = new Set<string>();
+    for (const fav of favorites) {
+      const raw = fav.youtube_id || (fav.id.startsWith('yt-') ? fav.id.slice(3) : (fav.provider === 'youtube' ? fav.id : ''));
+      if (raw) s.add(resolveOfficialYouTubeId(raw));
+    }
+    return s;
+  }, [favorites]);
   const playableQueue = useMemo(
     () => results
       .map((entry) => ('queueTrack' in entry ? entry.queueTrack : undefined))
@@ -111,7 +135,10 @@ export function SearchResultsPage({
     activateUnifiedSearchItem(item, playImmediately, {
       searchTerm,
       onClose: () => {},
-      onSelectArtist: (artistName) => navigate(`/search?q=${encodeURIComponent(artistName)}`),
+      onSelectArtist: (artistName) => {
+        const href = getPrimaryArtistHref(artistName) ?? buildArtistProfilePath(artistName);
+        navigate(href ?? `/search?q=${encodeURIComponent(artistName)}`);
+      },
       onPlayTrack,
       playableQueue,
       onPlayYouTube,
@@ -123,8 +150,10 @@ export function SearchResultsPage({
   function renderSongRow(item: SongItem) {
     const track = item.queueTrack;
     if (!track) return null;
-    const isLiked = favoriteIds.has(track.id);
+    const rawYt = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : (track.provider === 'youtube' ? track.id : ''));
+    const isLiked = favoriteIds.has(track.id) || Boolean(rawYt && favoriteYtIds.has(resolveOfficialYouTubeId(rawYt)));
     const isLocalFile = track.id.startsWith('local:');
+    const displayTitle = stripRedundantArtistPrefix(item.title, track.artist);
     return (
       <div className="cmd-palette-row sr-song-row" key={item.key}>
         <button type="button" className="cp-row-btn" onClick={() => activateItem(item, false)}>
@@ -142,7 +171,7 @@ export function SearchResultsPage({
             )}
           </span>
           <span className="cp-meta">
-            <strong className="cmd-palette-title">{item.title}</strong>
+            <strong className="cmd-palette-title">{displayTitle}</strong>
             <span className="cp-sub">{track.artist || item.subtitle}</span>
           </span>
         </button>
@@ -151,22 +180,32 @@ export function SearchResultsPage({
             <button
               type="button"
               className={`track-action-btn${isLiked ? ' active' : ''}`}
-              aria-label={isLiked ? `Bỏ yêu thích ${item.title}` : `Yêu thích ${item.title}`}
+              aria-label={isLiked ? `Bỏ yêu thích ${displayTitle}` : `Yêu thích ${displayTitle}`}
               onClick={() => onToggleFavorite(track)}
             >
               <Heart size={16} fill={isLiked ? 'var(--accent)' : 'none'} color={isLiked ? 'var(--accent)' : 'currentColor'} />
             </button>
           )}
-          <button
-            type="button"
-            className="cp-add sr-always"
-            aria-label={`Thêm ${item.title} vào hàng đợi`}
-            title="Thêm vào hàng đợi"
-            onClick={() => onAddToQueue(track)}
-          >
-            <Plus size={16} aria-hidden="true" />
-          </button>
           <span className="track-duration-col">{formatDuration(track.duration_ms)}</span>
+          <TrackRowMoreMenu
+            track={track}
+            displayTitle={displayTitle}
+            liked={isLiked}
+            userId={userId}
+            playlists={playlists}
+            onToggleFavorite={onToggleFavorite}
+            onAddToQueue={onAddToQueue}
+            onNavigate={(href) => {
+              if (href.startsWith('/album/')) {
+                onOpenAlbum(href.slice('/album/'.length));
+              } else {
+                navigate(href);
+              }
+            }}
+            onRequireAuth={onRequireAuth}
+            onOpenShareStudio={onOpenShareStudio}
+            onNotify={onNotify}
+          />
         </div>
       </div>
     );
@@ -195,7 +234,9 @@ export function SearchResultsPage({
               </div>
               <div className="album-card-info">
                 <span className="album-card-title">{album.release_title}</span>
-                <span className="album-card-artist">{album.artist_name}</span>
+                <span className="album-card-artist">
+                  {item.subtitle.includes('Góp mặt') ? `${album.artist_name} · Góp mặt` : album.artist_name}
+                </span>
               </div>
             </>
           );
@@ -339,7 +380,7 @@ export function SearchResultsPage({
                     )}
                   </span>
                   <h3 className="sr-top-title">
-                    <button type="button" className="sr-top-link" onClick={() => activateItem(topResult, topResult.kind === 'artist')}>
+                    <button type="button" className="sr-top-link" onClick={() => activateItem(topResult, false)}>
                       {topResult.title}
                     </button>
                   </h3>

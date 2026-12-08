@@ -21,6 +21,7 @@ import {
   Disc3,
   GripVertical,
   Heart,
+  Link2,
   List,
   ListMusic,
   ListPlus,
@@ -36,8 +37,10 @@ import {
   X,
 } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
+import { CURATED_ALBUMS } from '../data/curatedAlbums';
 import { normalizeMusicQuery } from '../data/openCatalog';
-import { getPrimaryArtistHref } from '../player/artistDirectory';
+import { buildArtistProfilePath, getPrimaryArtistHref } from '../player/artistDirectory';
+import { buildTrackShareUrl, isShareableTrack } from '../player/shareLinks';
 import {
   addTrackToPersonalPlaylist,
   createInstantPersonalPlaylist,
@@ -1162,89 +1165,133 @@ export function YouTubePlaylistsPage({
           }}
           onKeyDown={handleMenuKeyDown}
         >
-          {activeMenu.kind === 'row' && (
-            <>
-              <button
-                type="button"
-                className="sp-ctx-item"
-                role="menuitem"
-                onClick={() => {
-                  onPlayNext?.(activeMenu.track);
-                  notify(`Sẽ phát tiếp theo: “${activeMenu.displayTitle}”.`);
-                  closeMenu(false);
-                }}
-              >
-                <ListStart size={15} aria-hidden="true" />
-                <span>Phát tiếp theo</span>
-              </button>
-
-              <button
-                type="button"
-                className="sp-ctx-item"
-                role="menuitem"
-                onClick={() => {
-                  onToggleFavorite?.(activeMenu.track);
-                  closeMenu(false);
-                }}
-              >
-                <Heart
-                  size={15}
-                  fill={menuTrackLiked ? 'var(--accent)' : 'none'}
-                  color={menuTrackLiked ? 'var(--accent)' : 'currentColor'}
-                  aria-hidden="true"
-                />
-                <span>{menuTrackLiked ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}</span>
-              </button>
-
-              {getPrimaryArtistHref(activeMenu.track.artist) && (
+          {activeMenu.kind === 'row' && (() => {
+            const rowArtistHref = getPrimaryArtistHref(activeMenu.track.artist) ?? buildArtistProfilePath(activeMenu.track.artist);
+            const rawRowYt = activeMenu.track.youtube_id
+              || (activeMenu.track.id.startsWith('yt-') ? activeMenu.track.id.slice(3) : activeMenu.video.id);
+            const normRowYt = rawRowYt ? resolveOfficialYouTubeId(rawRowYt) : '';
+            const rowAlbum = normRowYt
+              ? CURATED_ALBUMS.find((album) =>
+                  album.tracks.some((t) => t.provider_track_id && resolveOfficialYouTubeId(t.provider_track_id) === normRowYt),
+                ) ?? null
+              : null;
+            const rowShareUrl = isShareableTrack(activeMenu.track) ? buildTrackShareUrl(activeMenu.track, 0) : null;
+            return (
+              <>
                 <button
                   type="button"
                   className="sp-ctx-item"
                   role="menuitem"
                   onClick={() => {
-                    const targetHref = getPrimaryArtistHref(activeMenu.track.artist)!;
+                    onToggleFavorite?.(activeMenu.track);
                     closeMenu(false);
-                    navigate(targetHref);
                   }}
                 >
-                  <User size={15} aria-hidden="true" />
-                  <span>Xem nghệ sĩ</span>
+                  <Heart
+                    size={15}
+                    fill={menuTrackLiked ? 'var(--accent)' : 'none'}
+                    color={menuTrackLiked ? 'var(--accent)' : 'currentColor'}
+                    aria-hidden="true"
+                  />
+                  <span>{menuTrackLiked ? 'Bỏ khỏi Yêu thích' : 'Thêm vào Yêu thích'}</span>
                 </button>
-              )}
 
-              {menuYouTubeUrl && (
-                <a
-                  href={menuYouTubeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
                   className="sp-ctx-item"
                   role="menuitem"
-                  onClick={() => closeMenu(false)}
+                  onClick={() => {
+                    onPlayNext?.(activeMenu.track);
+                    notify(`Sẽ phát tiếp theo: “${activeMenu.displayTitle}”.`);
+                    closeMenu(false);
+                  }}
                 >
-                  <ArrowUpRight size={15} aria-hidden="true" />
-                  <span>Mở trên YouTube</span>
-                </a>
-              )}
+                  <ListStart size={15} aria-hidden="true" />
+                  <span>Phát tiếp theo</span>
+                </button>
 
-              <hr className="sp-ctx-sep" />
+                <button
+                  type="button"
+                  className="sp-ctx-item is-danger"
+                  role="menuitem"
+                  onClick={() => {
+                    if (removeTrackFromPersonalPlaylist(userId, playlist.id, activeMenu.video.id)) {
+                      setPlaylists(readPersonalPlaylists(userId));
+                      notify(`Đã xóa “${activeMenu.displayTitle}” khỏi danh sách “${playlist.name}”.`);
+                    }
+                    closeMenu(false);
+                  }}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  <span>Xóa khỏi danh sách</span>
+                </button>
 
-              <button
-                type="button"
-                className="sp-ctx-item is-danger"
-                role="menuitem"
-                onClick={() => {
-                  if (removeTrackFromPersonalPlaylist(userId, playlist.id, activeMenu.video.id)) {
-                    setPlaylists(readPersonalPlaylists(userId));
-                    notify(`Đã xóa “${activeMenu.displayTitle}” khỏi danh sách “${playlist.name}”.`);
-                  }
-                  closeMenu(false);
-                }}
-              >
-                <Trash2 size={15} aria-hidden="true" />
-                <span>Xóa khỏi danh sách</span>
-              </button>
-            </>
-          )}
+                {(rowArtistHref || rowAlbum) && <hr className="sp-ctx-sep" />}
+
+                {rowArtistHref && (
+                  <button
+                    type="button"
+                    className="sp-ctx-item"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      navigate(rowArtistHref);
+                    }}
+                  >
+                    <User size={15} aria-hidden="true" />
+                    <span>Đi tới nghệ sĩ</span>
+                  </button>
+                )}
+
+                {rowAlbum && (
+                  <button
+                    type="button"
+                    className="sp-ctx-item"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      navigate(`/album/${rowAlbum.release_id}`);
+                    }}
+                  >
+                    <Disc3 size={15} aria-hidden="true" />
+                    <span>Đi tới album</span>
+                  </button>
+                )}
+
+                {(menuYouTubeUrl || rowShareUrl) && <hr className="sp-ctx-sep" />}
+
+                {menuYouTubeUrl && (
+                  <a
+                    href={menuYouTubeUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="sp-ctx-item"
+                    role="menuitem"
+                    onClick={() => closeMenu(false)}
+                  >
+                    <ArrowUpRight size={15} aria-hidden="true" />
+                    <span>Mở trên YouTube</span>
+                  </a>
+                )}
+
+                {rowShareUrl && (
+                  <button
+                    type="button"
+                    className="sp-ctx-item"
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu(false);
+                      void Promise.resolve(navigator.clipboard?.writeText?.(rowShareUrl)).catch(() => {});
+                      notify('Đã sao chép liên kết bài hát.');
+                    }}
+                  >
+                    <Link2 size={15} aria-hidden="true" />
+                    <span>Sao chép liên kết bài hát</span>
+                  </button>
+                )}
+              </>
+            );
+          })()}
 
           {activeMenu.kind === 'playlist' && (
             <>

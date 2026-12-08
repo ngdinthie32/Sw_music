@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
+import {useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
 import {Link, useInRouterContext} from 'react-router-dom';
 import {
   Pause,
@@ -24,19 +24,23 @@ import {useAdaptiveArtworkRgb} from '../player/artworkColor';
 import {getPrimaryArtistHref} from '../player/artistDirectory';
 import {player} from '../player/engine';
 import {useDiscretePlayerState, usePlaybackProgress} from '../player/playbackProgressStore';
+import {cleanMusicTitle, toYouTubeTrack} from '../player/trackSources';
 import {SeekBar} from './SeekBar';
 import {AttributionBadge} from './AttributionBadge';
-import {CrossfadeArtwork} from './CrossfadeArtwork';
+import {CrossfadeArtwork, isFourByThreeYouTubeThumb, resolveHighResTrackArtwork} from './CrossfadeArtwork';
 import {MarqueeText} from './MarqueeText';
+import {stripRedundantArtistPrefix} from './useUnifiedSearch';
 import type {YouTubePlayback} from './YouTubeEmbedPlayer';
 
 function PlayerSeekSection({
   isYouTube,
   mediaId,
+  disabled = false,
   onYouTubeSeek,
 }: {
   isYouTube: boolean;
   mediaId?: string;
+  disabled?: boolean;
   onYouTubeSeek?: (seconds: number) => void;
 }) {
   const {position, duration} = usePlaybackProgress();
@@ -45,8 +49,9 @@ function PlayerSeekSection({
       key={mediaId}
       position={position}
       duration={duration}
-      disabled={!mediaId || duration <= 0}
+      disabled={disabled || !mediaId || duration <= 0}
       onSeek={(seconds) => {
+        if (disabled) return;
         if (isYouTube) {
           onYouTubeSeek?.(seconds);
         } else {
@@ -107,6 +112,7 @@ export function PlayerBar({
   onTogglePip,
   jamOpen = false,
   jamActive = false,
+  jamListenerLocked = false,
   onToggleJam,
 }: {
   next?: () => void;
@@ -143,6 +149,7 @@ export function PlayerBar({
   onTogglePip?: () => void;
   jamOpen?: boolean;
   jamActive?: boolean;
+  jamListenerLocked?: boolean;
   onToggleJam?: () => void;
 }) {
   const inRouter = useInRouterContext();
@@ -176,11 +183,36 @@ export function PlayerBar({
   const isBuffering = isYouTube ? false : state.phase === 'buffering';
   const playing = isYouTube ? Boolean(youtube?.playing) : state.playing;
 
-  const title = isYouTube ? youtube?.video.title : state.track?.title;
+  const rawTitle = isYouTube ? youtube?.video.title : state.track?.title;
   const artist = isYouTube ? (youtube?.video.artist || 'YouTube') : state.track?.artist;
-  const artwork = isYouTube
-    ? (youtube?.video.id ? `https://i.ytimg.com/vi/${youtube.video.id}/hqdefault.jpg` : undefined)
-    : state.track?.artwork_url;
+  const title = rawTitle
+    ? stripRedundantArtistPrefix(cleanMusicTitle(rawTitle) || rawTitle, artist)
+    : undefined;
+  const { url: resolvedYtArtwork, isYt: resolvedYtIsThumb } = useMemo(() => {
+    if (!isYouTube || !youtube?.video) return { url: null, isYt: false };
+    if (
+      youtube.video.artwork_url
+      && !/i\.ytimg\.com\/vi\/[^/]+\/(?:mq|hq|default)default\.jpg/i.test(youtube.video.artwork_url)
+    ) {
+      return {
+        url: youtube.video.artwork_url,
+        isYt: isFourByThreeYouTubeThumb(youtube.video.artwork_url, false),
+      };
+    }
+    const highRes = resolveHighResTrackArtwork(toYouTubeTrack(youtube.video));
+    if (highRes.url) return highRes;
+    const fallback =
+      youtube.video.artwork_url
+      || (youtube.video.id ? `https://i.ytimg.com/vi/${youtube.video.id}/hqdefault.jpg` : null);
+    return {
+      url: fallback,
+      isYt: isFourByThreeYouTubeThumb(fallback, true),
+    };
+  }, [isYouTube, youtube?.video]);
+  const artwork = isYouTube ? (resolvedYtArtwork ?? undefined) : state.track?.artwork_url;
+  const isYtArtworkCrop = isYouTube
+    ? isFourByThreeYouTubeThumb(artwork, resolvedYtIsThumb)
+    : isFourByThreeYouTubeThumb(artwork, false);
   const mediaId = isYouTube ? youtube?.video.id : state.track?.id;
   const miniRgb = useAdaptiveArtworkRgb(artwork ?? undefined, mediaId || 'mini-player');
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -193,7 +225,15 @@ export function PlayerBar({
     swiping: boolean;
   } | null>(null);
   const suppressOpenClickRef = useRef(false);
-  const phaseMessage = checkingAvailability ? 'Đang kiểm tra nguồn phát…' : isLoading ? 'Đang tải nhạc…' : isBuffering ? 'Đang đệm…' : '';
+  const phaseMessage = checkingAvailability
+    ? 'Đang kiểm tra nguồn phát…'
+    : isLoading
+      ? 'Đang tải nhạc…'
+      : isBuffering
+        ? 'Đang đệm…'
+        : jamListenerLocked
+          ? 'Đồng bộ cùng Chủ phòng'
+          : '';
 
   const handleVolumeChange = (v: number) => {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
@@ -242,7 +282,7 @@ export function PlayerBar({
     if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.shiftKey
       || document.querySelector('dialog[open]')) return;
     const target = event.target;
-    if (target instanceof Element && target.closest('input, textarea, select, button, a, [contenteditable]:not([contenteditable="false"]), [role="button"], [role="slider"]')) return;
+    if (target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="slider"]')) return;
 
     if (event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault();
@@ -304,7 +344,7 @@ export function PlayerBar({
     if (Math.abs(swipe.dx) >= 8 || Math.abs(swipe.dy) >= 8) {
       suppressOpenClickRef.current = true;
     }
-    if (!triggerChange || !swipe.swiping) return;
+    if (!triggerChange || !swipe.swiping || jamListenerLocked) return;
     if (swipe.dx <= -48 && next) {
       next();
     } else if (swipe.dx >= 48 && prev) {
@@ -315,6 +355,7 @@ export function PlayerBar({
   return (
     <footer
       className={`player-bar${hasActiveTrack ? '' : ' player-bar--empty'}`}
+      data-jam-locked={jamListenerLocked ? 'true' : undefined}
       style={{'--mini-rgb': miniRgb} as CSSProperties}
       aria-label="Trình phát nhạc"
     >
@@ -324,7 +365,7 @@ export function PlayerBar({
           <CrossfadeArtwork
             src={artwork}
             alt=""
-            isYouTube={Boolean(isYouTube || artwork?.includes('i.ytimg.com'))}
+            isYouTube={isYtArtworkCrop}
             className={`player-thumb${artwork ? '' : ' player-thumb-placeholder'}`}
             imgClassName="player-thumb-img"
             fallbackIconSize={22}
@@ -396,7 +437,8 @@ export function PlayerBar({
               aria-label="Xáo trộn"
               aria-pressed={shuffle}
               data-active={shuffle}
-              data-tooltip={shuffle ? 'Tắt phát ngẫu nhiên' : 'Phát ngẫu nhiên'}
+              data-tooltip={jamListenerLocked ? 'Đồng bộ cùng Chủ phòng' : (shuffle ? 'Tắt phát ngẫu nhiên' : 'Phát ngẫu nhiên')}
+              disabled={jamListenerLocked}
               onClick={onToggleShuffle}
             >
               <Shuffle size={17} aria-hidden="true" />
@@ -406,8 +448,8 @@ export function PlayerBar({
             type="button"
             className="ctrl-btn"
             aria-label="Bài trước"
-            data-tooltip="Bài trước"
-            disabled={!prev || (!state.track && !isYouTube)}
+            data-tooltip={jamListenerLocked ? 'Đồng bộ cùng Chủ phòng' : 'Bài trước'}
+            disabled={jamListenerLocked || !prev || (!state.track && !isYouTube)}
             onClick={prev}
           >
             <SkipBack size={18} />
@@ -416,9 +458,9 @@ export function PlayerBar({
             type="button"
             className={`ctrl-btn ctrl-btn-play${isLoading ? ' is-loading' : ''}`}
             aria-label={isLoading ? 'Dừng tải' : playing ? 'Tạm dừng' : 'Phát'}
-            data-tooltip={isLoading ? 'Đang tải' : playing ? 'Tạm dừng' : 'Phát'}
+            data-tooltip={jamListenerLocked ? 'Đồng bộ cùng Chủ phòng' : (isLoading ? 'Đang tải' : playing ? 'Tạm dừng' : 'Phát')}
             data-loading={isLoading ? 'true' : undefined}
-            disabled={(!state.track && !isYouTube && !canStartQueued) || checkingAvailability}
+            disabled={jamListenerLocked || (!state.track && !isYouTube && !canStartQueued) || checkingAvailability}
             onClick={onTogglePlayback}
           >
             {playing ? <Pause size={20} /> : <Play size={20} style={{marginLeft: '2px'}} />}
@@ -427,8 +469,8 @@ export function PlayerBar({
             type="button"
             className="ctrl-btn"
             aria-label="Bài tiếp theo"
-            data-tooltip="Bài tiếp theo"
-            disabled={!next}
+            data-tooltip={jamListenerLocked ? 'Đồng bộ cùng Chủ phòng' : 'Bài tiếp theo'}
+            disabled={jamListenerLocked || !next}
             onClick={next}
           >
             <SkipForward size={18} />
@@ -439,7 +481,8 @@ export function PlayerBar({
               className="ctrl-btn player-mode-btn"
               aria-label={repeatLabels[repeat]}
               data-active={repeat !== 'off'}
-              data-tooltip={repeatLabels[repeat]}
+              data-tooltip={jamListenerLocked ? 'Đồng bộ cùng Chủ phòng' : repeatLabels[repeat]}
+              disabled={jamListenerLocked}
               onClick={onCycleRepeat}
             >
               {repeat === 'one' ? <Repeat1 size={17} aria-hidden="true" /> : <Repeat size={17} aria-hidden="true" />}
@@ -450,6 +493,7 @@ export function PlayerBar({
         <PlayerSeekSection
           isYouTube={isYouTube}
           mediaId={mediaId}
+          disabled={jamListenerLocked}
           onYouTubeSeek={onYouTubeSeek}
         />
       </div>
@@ -565,10 +609,10 @@ export function PlayerBar({
           <button
             type="button"
             className="ctrl-btn player-cinema-toggle"
-            aria-label="Chế độ sân khấu (F)"
+            aria-label="Chế độ sân khấu (F / F11)"
             aria-expanded={cinemaOpen}
             data-active={cinemaOpen ? 'true' : undefined}
-            data-tooltip="Chế độ sân khấu (F)"
+            data-tooltip="Chế độ sân khấu (F / F11)"
             data-tooltip-align="end"
             disabled={!hasActiveTrack && !cinemaOpen}
             onClick={onToggleCinema}
@@ -601,7 +645,7 @@ export function PlayerBar({
               Thử lại
             </button>
           )}
-          {next && (
+          {next && !jamListenerLocked && (
             <button
               type="button"
               className="player-error-action"

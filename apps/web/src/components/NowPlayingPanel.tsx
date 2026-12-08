@@ -1,14 +1,14 @@
 import { memo, useState } from 'react';
 import { Link, useInRouterContext } from 'react-router-dom';
-import { ArrowLeft, ChevronRight, Clock, Disc3, Heart, Link2, Maximize2, Mic2, Play, Share2, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Disc3, Heart, Link2, Maximize2, Mic2, Play, Share2, Type, X } from 'lucide-react';
 import type { Track } from '@swmusic/contracts';
 import { getPrimaryArtistHref } from '../player/artistDirectory';
-import { usePlaybackProgress } from '../player/playbackProgressStore';
-import { buildTrackShareUrl, formatShareTimestamp, isShareableTrack } from '../player/shareLinks';
+import { buildTrackShareUrl, isShareableTrack } from '../player/shareLinks';
 import { cleanMusicTitle } from '../player/trackSources';
-import { CrossfadeArtwork } from './CrossfadeArtwork';
+import { CrossfadeArtwork, resolveHighResTrackArtwork } from './CrossfadeArtwork';
 import { MarqueeText } from './MarqueeText';
 import type { QueueEntry } from './QueuePanel';
+import { stripRedundantArtistPrefix } from './useUnifiedSearch';
 
 export interface NowPlayingPanelProps {
   track: Track | null;
@@ -37,12 +37,8 @@ function NowPlayingShareSheet({
   onOpenShareStudio?: () => void;
   onCopied: (message: string) => void;
 }) {
-  const { position } = usePlaybackProgress();
-  const timeLabel = formatShareTimestamp(position);
-
-  const copyShareUrl = async (atCurrentTime: boolean) => {
-    const startSec = atCurrentTime ? position : 0;
-    const url = buildTrackShareUrl(track, startSec);
+  const copyShareUrl = async () => {
+    const url = buildTrackShareUrl(track, 0);
     if (!url) return;
     try {
       if (navigator.clipboard?.writeText) {
@@ -51,11 +47,7 @@ function NowPlayingShareSheet({
     } catch {
       // Clipboard API may require secure origin
     }
-    onCopied(
-      atCurrentTime
-        ? `Đã sao chép liên kết tại mốc ${timeLabel}.`
-        : 'Đã sao chép liên kết bài hát.',
-    );
+    onCopied('Đã sao chép liên kết bài hát.');
   };
 
   return (
@@ -67,44 +59,22 @@ function NowPlayingShareSheet({
           data-testid="np-open-share-studio"
           onClick={onOpenShareStudio}
         >
-          <Sparkles size={14} aria-hidden="true" />
-          <span>Tạo thẻ lời bài hát (Poster PNG)</span>
+          <Type size={14} aria-hidden="true" />
+          <span>Chia sẻ lời bài hát</span>
         </button>
       )}
       {canShareLink && (
-        <>
-          <button
-            type="button"
-            className="np-share-option"
-            onClick={() => void copyShareUrl(false)}
-          >
-            <Link2 size={14} aria-hidden="true" />
-            <span>Sao chép liên kết từ đầu</span>
-          </button>
-          <button
-            type="button"
-            className="np-share-option"
-            onClick={() => void copyShareUrl(true)}
-          >
-            <Clock size={14} aria-hidden="true" />
-            <span>Sao chép tại mốc hiện tại ({timeLabel})</span>
-          </button>
-        </>
+        <button
+          type="button"
+          className="np-share-option"
+          onClick={() => void copyShareUrl()}
+        >
+          <Link2 size={14} aria-hidden="true" />
+          <span>Sao chép liên kết bài hát</span>
+        </button>
       )}
     </div>
   );
-}
-
-function resolveArtwork(track: Track | null): { url: string | null; isYt: boolean } {
-  if (!track) return { url: null, isYt: false };
-  const isYt = track.provider === 'youtube'
-    || Boolean(track.youtube_id)
-    || track.id.startsWith('yt-')
-    || Boolean(track.artwork_url?.includes('i.ytimg.com'));
-  if (track.artwork_url) return { url: track.artwork_url, isYt };
-  const ytId = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
-  if (ytId) return { url: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`, isYt: true };
-  return { url: null, isYt };
 }
 
 export const NowPlayingPanel = memo(function NowPlayingPanel({
@@ -125,11 +95,15 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
   const inRouter = useInRouterContext();
   const [shareOpen, setShareOpen] = useState(false);
   const heading = sourceName?.trim() || 'Đang phát';
-  const displayTitle = track ? (cleanMusicTitle(track.title) || track.title) : '';
-  const { url: coverUrl, isYt } = resolveArtwork(track);
+  const displayTitle = track
+    ? stripRedundantArtistPrefix(cleanMusicTitle(track.title) || track.title, track.artist)
+    : '';
+  const { url: coverUrl, isYt } = resolveHighResTrackArtwork(track);
   const nextTrack = nextEntry?.track ?? null;
-  const nextArt = resolveArtwork(nextTrack);
-  const nextTitle = nextTrack ? (cleanMusicTitle(nextTrack.title) || nextTrack.title) : '';
+  const nextArt = resolveHighResTrackArtwork(nextTrack);
+  const nextTitle = nextTrack
+    ? stripRedundantArtistPrefix(cleanMusicTitle(nextTrack.title) || nextTrack.title, nextTrack.artist)
+    : '';
   const artistHref = track ? getPrimaryArtistHref(track.artist) : null;
   const canShareLink = isShareableTrack(track);
   const canOpenShareMenu = canShareLink || Boolean(track && onOpenShareStudio);
@@ -156,8 +130,8 @@ export const NowPlayingPanel = memo(function NowPlayingPanel({
           <button
             type="button"
             className="btn-icon sp-queue-close-btn"
-            aria-label="Chế độ sân khấu (F)"
-            title="Chế độ sân khấu (F)"
+            aria-label="Chế độ sân khấu (F / F11)"
+            title="Chế độ sân khấu (F / F11)"
             disabled={!track}
             onClick={onOpenCinema}
           >

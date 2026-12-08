@@ -512,4 +512,143 @@ describe('External YouTube tracks', () => {
       await app.close();
     }
   });
+
+  it('proxies SponsorBlock via 4-hex SHA-256 prefix, filters matching videoId, caches LRU, and fail-silents on network error', async () => {
+    const requestedUrls: string[] = [];
+    const targetVideoId = 'sxQCA_k_PcM';
+    // SHA-256('sxQCA_k_PcM') starts with '288b' (verified dynamically via node:crypto)
+    const { createHash } = await import('node:crypto');
+    const expectedPrefix = createHash('sha256').update(targetVideoId).digest('hex').slice(0, 4);
+
+    let shouldThrow = false;
+    const mockFetcher = async (url: string | URL | Request) => {
+      requestedUrls.push(url.toString());
+      if (shouldThrow) {
+        throw new Error('SponsorBlock upstream timeout');
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            videoID: 'otherVid123',
+            segments: [{ segment: [0, 25], category: 'music_offtopic' }],
+          },
+          {
+            videoID: targetVideoId,
+            segments: [
+              { segment: [0.4, 14.2], category: 'music_offtopic' },
+              { segment: [50, 50.8], category: 'music_offtopic' }, // too short (< 1.5s), ignored
+              { segment: [201.5, 224.0], category: 'music_offtopic' },
+            ],
+          },
+        ],
+      } as unknown as Response;
+    };
+
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
+    try {
+      const badRes = await app.inject({ method: 'GET', url: '/api/youtube/skip-segments?videoId=bad' });
+      expect(badRes.statusCode).toBe(400);
+
+      const okRes = await app.inject({
+        method: 'GET',
+        url: `/api/youtube/skip-segments?videoId=${targetVideoId}`,
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(1);
+      expect(requestedUrls[0]).toContain(`https://sponsor.ajay.app/api/skipSegments/${expectedPrefix}`);
+      expect(requestedUrls[0]).toContain(encodeURIComponent('["music_offtopic"]'));
+      expect(okRes.json()).toEqual({
+        ok: true,
+        segments: [
+          [0.4, 14.2],
+          [201.5, 224],
+        ],
+      });
+
+      // Second call hits in-memory LRU cache without calling upstream fetcher
+      const cachedRes = await app.inject({
+        method: 'GET',
+        url: `/api/youtube/skip-segments?videoId=${targetVideoId}`,
+      });
+      expect(cachedRes.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(1);
+
+      // Network failure on uncached videoId returns HTTP 200 { ok: true, segments: [] }
+      shouldThrow = true;
+      const failSilentRes = await app.inject({
+        method: 'GET',
+        url: '/api/youtube/skip-segments?videoId=zepHPnUDROE',
+      });
+      expect(failSilentRes.statusCode).toBe(200);
+      expect(failSilentRes.json()).toEqual({ ok: true, segments: [] });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('ranks Official Audio / - Topic studio tracks ahead of long MVs while keeping MVs as fallback', async () => {
+    const originalKey = process.env.YOUTUBE_DATA_API_KEY;
+    delete process.env.YOUTUBE_DATA_API_KEY;
+
+    const mockInitialData = {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      {
+                        videoRenderer: {
+                          videoId: 'mvLong00001',
+                          title: { runs: [{ text: 'Phùng Khánh Linh - Ước Anh Tan Nát Con Tim (Official Music Video)' }] },
+                          ownerText: { runs: [{ text: 'Phùng Khánh Linh Official' }] },
+                          lengthText: { simpleText: '6:12' },
+                        },
+                      },
+                      {
+                        videoRenderer: {
+                          videoId: 'topicClean1',
+                          title: { runs: [{ text: 'Ước Anh Tan Nát Con Tim' }] },
+                          ownerText: { runs: [{ text: 'Phùng Khánh Linh - Topic' }] },
+                          lengthText: { simpleText: '4:05' },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const app = createApp(
+      { ping: async () => {}, insert: async () => 0 },
+      (async () => ({
+        ok: true,
+        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`,
+      })) as unknown as typeof fetch,
+    );
+
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/youtube/search?q=%C6%B0%E1%BB%9Bc%20anh%20tan%20n%C3%A1t&fallback=true',
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json();
+      expect(data.items).toHaveLength(2);
+      expect(data.items[0].youtube_id).toBe('topicClean1');
+      expect(data.items[0].artist).toBe('Phùng Khánh Linh');
+      expect(data.items[1].youtube_id).toBe('mvLong00001');
+    } finally {
+      if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      await app.close();
+    }
+  });
 });

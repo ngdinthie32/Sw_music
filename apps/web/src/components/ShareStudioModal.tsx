@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Clock, Copy, Disc3, Download, Share2, Sparkles, Type, X } from 'lucide-react';
+import { Check, Disc3, Download, Link2, Share2, Type, X } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
 import { useAdaptiveArtworkRgb } from '../player/artworkColor';
 import { lyricsStore, useTrackLyricsState } from '../player/lyricsStore';
-import { playbackProgressStore, usePlaybackProgress } from '../player/playbackProgressStore';
-import { buildTrackShareUrl, formatShareTimestamp, isShareableTrack } from '../player/shareLinks';
+import { playbackProgressStore, usePlaybackProgressSelector } from '../player/playbackProgressStore';
+import { buildTrackShareUrl, isShareableTrack } from '../player/shareLinks';
 import { cleanMusicTitle } from '../player/trackSources';
+import { stripRedundantArtistPrefix } from './useUnifiedSearch';
 import './shareStudio.css';
 
 export const POSTER_WIDTH = 1080;
@@ -56,6 +57,27 @@ export function buildProxiedArtworkUrl(rawUrl: string | null | undefined): strin
   const trimmed = rawUrl.trim();
   if (!trimmed.startsWith('https://')) return null;
   return `/api/artwork-proxy?url=${encodeURIComponent(trimmed)}`;
+}
+
+function extractYouTubeIdFromArtworkUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const match = /^https:\/\/(?:i\.ytimg\.com|img\.youtube\.com)\/vi(?:_webp)?\/([a-zA-Z0-9_-]{11})\//i.exec(rawUrl.trim());
+  return match?.[1] ?? null;
+}
+
+async function waitForStudioFontsReady(timeoutMs = 600): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts?.ready) return;
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      Promise.resolve(document.fonts.ready).then(() => undefined, () => undefined),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer);
+  }
 }
 
 function parseRgbTriplet(rgb: string): [number, number, number] {
@@ -202,7 +224,6 @@ function renderPosterCanvas(params: {
   artworkWidth: number;
   artworkHeight: number;
   isYouTubeArtwork: boolean;
-  timestampLabel: string | null;
 }): void {
   const {
     canvas,
@@ -214,7 +235,6 @@ function renderPosterCanvas(params: {
     artworkWidth,
     artworkHeight,
     isYouTubeArtwork,
-    timestampLabel,
   } = params;
 
   const ctx = canvas.getContext?.('2d');
@@ -242,7 +262,7 @@ function renderPosterCanvas(params: {
   ctx.stroke();
   ctx.restore();
 
-  const cleanTitle = cleanMusicTitle(track.title) || track.title;
+  const cleanTitle = stripRedundantArtistPrefix(track.title, track.artist) || cleanMusicTitle(track.title) || track.title;
   const artistName = track.artist || 'SW Music';
   const useLyricLayout = mode === 'lyrics' && selectedLines.length > 0;
 
@@ -298,7 +318,7 @@ function renderPosterCanvas(params: {
       : selectedLines.length <= 3 && totalChars < 140
         ? 50
         : 44;
-    const lineHeight = Math.round(fontSize * 1.34);
+    const lineHeight = Math.round(fontSize * 1.42);
 
     ctx.fillStyle = '#ffffff';
     ctx.font = `800 ${fontSize}px "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif`;
@@ -373,14 +393,6 @@ function renderPosterCanvas(params: {
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 28px "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif';
   ctx.fillText('SW Music', 158, footerY - 2);
-
-  if (timestampLabel) {
-    ctx.fillStyle = 'rgba(244, 244, 245, 0.78)';
-    ctx.font = '700 24px "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, sans-serif';
-    const tag = `Mốc ${timestampLabel}`;
-    const tagW = typeof ctx.measureText === 'function' ? ctx.measureText(tag).width : tag.length * 14;
-    ctx.fillText(tag, w - 96 - tagW, footerY - 2);
-  }
 }
 
 function createFallbackPngBlob(): Blob {
@@ -484,21 +496,38 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
   const dialogRef = useRef<HTMLDialogElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const pressedOutsideRef = useRef(false);
+  const copyTimerRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const { position, duration } = usePlaybackProgress();
+  const duration = usePlaybackProgressSelector((snap) => Math.round(snap.duration));
   const { entry, offsetSec } = useTrackLyricsState(track);
   const { rawUrl: rawArtworkUrl, isYouTube: isYtArtwork } = useMemo(() => resolveRawTrackArtwork(track), [track]);
   const proxiedArtworkUrl = useMemo(() => buildProxiedArtworkUrl(rawArtworkUrl), [rawArtworkUrl]);
+  const fallbackHqProxiedUrl = useMemo(() => {
+    const rawYt = extractYouTubeIdFromArtworkUrl(rawArtworkUrl)
+      || track.youtube_id
+      || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
+    if (!rawYt) return null;
+    const normYtId = resolveOfficialYouTubeId(rawYt);
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(normYtId)) return null;
+    const hqUrl = `https://i.ytimg.com/vi/${normYtId}/hqdefault.jpg`;
+    if (!rawArtworkUrl || rawArtworkUrl.trim() === hqUrl) return null;
+    return buildProxiedArtworkUrl(hqUrl);
+  }, [rawArtworkUrl, track.id, track.youtube_id]);
   const adaptiveRgb = useAdaptiveArtworkRgb(rawArtworkUrl ?? undefined, track.id);
 
   const [paletteId, setPaletteId] = useState<StudioPaletteId>('adaptive');
   const [layoutMode, setLayoutMode] = useState<StudioLayoutMode>('lyrics');
   const [selectedIndices, setSelectedIndices] = useState<number[]>([]);
-  const [includeTimestamp, setIncludeTimestamp] = useState<boolean>(() => playbackProgressStore.getSnapshot().position >= 1);
   const [copiedLink, setCopiedLink] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+  }, []);
 
   const [loadedArtwork, setLoadedArtwork] = useState<{
     url: string;
@@ -566,7 +595,10 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
 
     const job = (async () => {
       try {
-        const res = await fetch(proxiedArtworkUrl);
+        let res = await fetch(proxiedArtworkUrl);
+        if (!res.ok && fallbackHqProxiedUrl) {
+          res = await fetch(fallbackHqProxiedUrl);
+        }
         if (!res.ok) {
           setLoadedArtwork({ url: proxiedArtworkUrl, source: null, width: 0, height: 0 });
           return;
@@ -589,7 +621,7 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
 
     artworkFetchPromiseRef.current = job;
     await job;
-  }, [loadedArtwork?.url, proxiedArtworkUrl]);
+  }, [fallbackHqProxiedUrl, loadedArtwork?.url, proxiedArtworkUrl]);
 
   useEffect(() => {
     void ensureProxiedArtworkLoaded();
@@ -651,11 +683,14 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
     [availableLines, selectedIndices],
   );
 
-  const currentTimeLabel = formatShareTimestamp(position);
+  const cleanHeaderTitle = useMemo(
+    () => stripRedundantArtistPrefix(track.title, track.artist) || cleanMusicTitle(track.title) || track.title,
+    [track.artist, track.title],
+  );
   const canShareUrl = isShareableTrack(track);
-  const deepLinkUrl = useMemo(
-    () => buildTrackShareUrl(track, includeTimestamp ? position : 0) ?? '',
-    [includeTimestamp, position, track],
+  const shareUrl = useMemo(
+    () => buildTrackShareUrl(track, 0) ?? '',
+    [track],
   );
 
   // Render live 1080x1350 poster preview on <canvas>
@@ -672,13 +707,10 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
       artworkWidth: loadedArtwork?.width ?? 0,
       artworkHeight: loadedArtwork?.height ?? 0,
       isYouTubeArtwork: isYtArtwork,
-      timestampLabel: includeTimestamp ? currentTimeLabel : null,
     });
   }, [
     activeRgb,
     availableLines.length,
-    currentTimeLabel,
-    includeTimestamp,
     isYtArtwork,
     layoutMode,
     loadedArtwork,
@@ -688,7 +720,14 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
   ]);
 
   useEffect(() => {
+    let cancelled = false;
     drawCurrentPoster();
+    void waitForStudioFontsReady().then(() => {
+      if (!cancelled) drawCurrentPoster();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [drawCurrentPoster]);
 
   const handleToggleLine = (idx: number) => {
@@ -724,7 +763,7 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
     if (exporting) return;
     setExporting(true);
     try {
-      await ensureProxiedArtworkLoaded();
+      await Promise.all([ensureProxiedArtworkLoaded(), waitForStudioFontsReady()]);
       drawCurrentPoster();
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -763,7 +802,7 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
     if (exporting) return;
     setExporting(true);
     try {
-      await ensureProxiedArtworkLoaded();
+      await Promise.all([ensureProxiedArtworkLoaded(), waitForStudioFontsReady()]);
       drawCurrentPoster();
       const canvas = canvasRef.current;
       const blob = canvas ? await canvasToPngBlob(canvas) : createFallbackPngBlob();
@@ -777,27 +816,27 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
       if (typeof nav.share === 'function') {
         if (typeof nav.canShare === 'function' && nav.canShare({ files: [file] })) {
           await nav.share({
-            title: `${track.title} • ${track.artist}`,
-            text: selectedLyricTexts.join('\n') || `${track.title} — ${track.artist}`,
-            ...(deepLinkUrl ? { url: deepLinkUrl } : {}),
+            title: `${cleanHeaderTitle} • ${track.artist}`,
+            text: selectedLyricTexts.join('\n') || `${cleanHeaderTitle} — ${track.artist}`,
+            ...(shareUrl ? { url: shareUrl } : {}),
             files: [file],
           });
           onNotify?.('Đã chia sẻ poster lời bài hát.');
           return;
         }
-        if (deepLinkUrl) {
+        if (shareUrl) {
           await nav.share({
-            title: `${track.title} • ${track.artist}`,
-            url: deepLinkUrl,
+            title: `${cleanHeaderTitle} • ${track.artist}`,
+            url: shareUrl,
           });
           onNotify?.('Đã mở bảng chia sẻ.');
           return;
         }
       }
 
-      if (deepLinkUrl && navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(deepLinkUrl);
-        onNotify?.('Đã sao chép liên kết chia sẻ.');
+      if (shareUrl && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        onNotify?.('Đã sao chép liên kết bài hát.');
       }
     } catch {
       // User cancelled native share sheet
@@ -806,20 +845,22 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
     }
   };
 
-  const handleCopyDeepLink = async () => {
-    if (!deepLinkUrl) return;
+  const handleCopyShareLink = async () => {
+    if (!shareUrl) return;
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(deepLinkUrl);
+        await navigator.clipboard.writeText(shareUrl);
       }
     } catch {}
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
     setCopiedLink(true);
-    window.setTimeout(() => setCopiedLink(false), 2000);
-    onNotify?.(
-      includeTimestamp
-        ? `Đã sao chép liên kết tại mốc ${currentTimeLabel}.`
-        : 'Đã sao chép liên kết bài hát.',
-    );
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedLink(false);
+    }, 2000);
+    onNotify?.('Đã sao chép liên kết bài hát.');
   };
 
   if (typeof document === 'undefined') return null;
@@ -851,17 +892,14 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
       <div className="studio-shell">
         <header className="studio-header">
           <div className="studio-header-title">
-            <Sparkles size={18} aria-hidden="true" />
-            <div>
-              <h1 id={titleId}>Lyric Card Studio</h1>
-              <p>Xuất poster {POSTER_WIDTH}×{POSTER_HEIGHT} sắc nét & chia sẻ đúng khoảnh khắc</p>
-            </div>
+            <h1 id={titleId}>Chia sẻ lời bài hát</h1>
+            <p>{cleanHeaderTitle} · {track.artist}</p>
           </div>
 
           <button
             type="button"
             className="studio-close-btn"
-            aria-label="Đóng Lyric Card Studio"
+            aria-label="Đóng cửa sổ chia sẻ lời bài hát"
             onClick={onClose}
           >
             <X size={18} aria-hidden="true" />
@@ -958,7 +996,7 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
               ) : availableLines.length > 0 ? (
                 <>
                   <p className="studio-picker-hint">
-                    Chạm để chọn từ 1–4 câu tâm đắc ({selectedIndices.length}/{MAX_LYRIC_CARD_LINES} câu đã chọn):
+                    Chọn tối đa {MAX_LYRIC_CARD_LINES} câu lời ({selectedIndices.length}/{MAX_LYRIC_CARD_LINES})
                   </p>
                   <div className="studio-lyric-list" role="group" aria-label="Danh sách câu lời bài hát">
                     {availableLines.map((lineText, idx) => {
@@ -973,7 +1011,7 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
                           onClick={() => handleToggleLine(idx)}
                         >
                           <span className="studio-lyric-check" aria-hidden="true">
-                            {isSelected ? <Check size={13} /> : null}
+                            {isSelected ? <Check size={13} strokeWidth={2.6} /> : null}
                           </span>
                           <span className="studio-lyric-text">{lineText}</span>
                         </button>
@@ -985,79 +1023,51 @@ export function ShareStudioModal({ track, onClose, onNotify }: ShareStudioModalP
                 <div className="studio-no-lyrics" data-testid="studio-spotlight-fallback">
                   <Disc3 size={28} aria-hidden="true" />
                   <p>
-                    Bài hát này hiện chưa có lời tự động — Studio đã tự chuyển sang bố cục{' '}
-                    <strong>Poster Đĩa Nhạc Spotlight</strong> sắc nét.
+                    Bài hát chưa có lời tự động — đang hiển thị bố cục <strong>Đĩa nhạc Spotlight</strong>.
                   </p>
                 </div>
               )}
             </div>
+          </div>
+        </div>
 
-            {/* Exact-Second Deep-Link Section */}
+        <footer className="studio-footer">
+          <div className="studio-export-actions">
+            <button
+              type="button"
+              className="studio-btn-primary"
+              data-testid="studio-download-png-btn"
+              disabled={exporting}
+              onClick={() => void handleDownloadPng()}
+            >
+              <Download size={15} aria-hidden="true" />
+              <span>{exporting ? 'Đang xuất ảnh…' : 'Tải ảnh PNG'}</span>
+            </button>
+
             {canShareUrl && (
-              <div className="studio-deeplink-card">
-                <div className="studio-deeplink-top">
-                  <span className="studio-deeplink-label">Liên kết nghe ngay</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={includeTimestamp}
-                    className={`studio-time-toggle${includeTimestamp ? ' is-on' : ''}`}
-                    data-testid="studio-timestamp-switch"
-                    onClick={() => setIncludeTimestamp((prev) => !prev)}
-                  >
-                    <Clock size={13} aria-hidden="true" />
-                    <span>Bắt đầu tại {currentTimeLabel}</span>
-                  </button>
-                </div>
-
-                <div className="studio-deeplink-row">
-                  <input
-                    type="text"
-                    readOnly
-                    className="studio-deeplink-input"
-                    data-testid="studio-deeplink-input"
-                    aria-label="Đường dẫn chia sẻ bài hát"
-                    value={deepLinkUrl}
-                  />
-                  <button
-                    type="button"
-                    className="studio-copy-btn"
-                    data-testid="studio-copy-link-btn"
-                    onClick={() => void handleCopyDeepLink()}
-                  >
-                    {copiedLink ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                    <span>{copiedLink ? 'Đã chép' : 'Sao chép'}</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Export & Share Footer */}
-            <div className="studio-export-actions">
-              <button
-                type="button"
-                className="studio-btn-primary"
-                data-testid="studio-download-png-btn"
-                disabled={exporting}
-                onClick={() => void handleDownloadPng()}
-              >
-                <Download size={16} aria-hidden="true" />
-                <span>{exporting ? 'Đang xuất ảnh…' : 'Tải ảnh PNG'}</span>
-              </button>
-
               <button
                 type="button"
                 className="studio-btn-secondary"
-                data-testid="studio-native-share-btn"
-                disabled={exporting}
-                onClick={() => void handleNativeShare()}
+                data-testid="studio-copy-link-btn"
+                onClick={() => void handleCopyShareLink()}
               >
-                <Share2 size={16} aria-hidden="true" />
-                <span>Chia sẻ</span>
+                {copiedLink ? <Check size={15} aria-hidden="true" /> : <Link2 size={15} aria-hidden="true" />}
+                <span>{copiedLink ? 'Đã sao chép' : 'Sao chép liên kết'}</span>
               </button>
-            </div>
+            )}
+
+            <button
+              type="button"
+              className="studio-btn-secondary"
+              data-testid="studio-native-share-btn"
+              disabled={exporting}
+              onClick={() => void handleNativeShare()}
+            >
+              <Share2 size={15} aria-hidden="true" />
+              <span>Chia sẻ</span>
+            </button>
           </div>
-        </div>
+        </footer>
       </div>
     </dialog>,
     document.body,

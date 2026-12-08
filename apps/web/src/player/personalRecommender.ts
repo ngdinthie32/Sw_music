@@ -3,6 +3,7 @@ import { isMusicTrackCandidate, type Track } from '@swmusic/contracts';
 import type { AccountUser } from '../account/client';
 import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS, type CuratedShelfData } from '../data/curatedTracks';
 import { albumTracksToAllPlayable, CURATED_ALBUMS } from '../data/curatedAlbums';
+import { normalizeMixTrackKeys } from './dailyMixEngine';
 import { resolveOfficialYouTubeId } from './trackSources';
 
 export type InteractionType = 'completed' | 'partial' | 'early_skip';
@@ -317,7 +318,14 @@ export function computePersonalizedRecommendations({
   const trackShelfMap = new Map<string, string>();
   const trackCategoryMap = new Map<string, string>();
   const seenIds = new Set<string>();
-  const excludedSet = new Set(excludeTrackIds);
+  const excludedSet = new Set<string>();
+  for (const rawId of excludeTrackIds) {
+    for (const key of normalizeMixTrackKeys(rawId, null)) {
+      excludedSet.add(key);
+    }
+  }
+  const isTrackExcluded = (t: Track): boolean =>
+    normalizeMixTrackKeys(t.id, t.youtube_id).some((key) => excludedSet.has(key));
 
   for (const shelf of catalog) {
     for (const track of shelf.tracks) {
@@ -359,7 +367,7 @@ export function computePersonalizedRecommendations({
     let score = 0;
 
     // Heavily demote excluded tracks if user requested reroll with excludeTrackIds
-    if (excludedSet.has(track.id) || (track.youtube_id && excludedSet.has(track.youtube_id))) {
+    if (isTrackExcluded(track)) {
       score -= 100;
     }
 
@@ -440,8 +448,8 @@ export function computePersonalizedRecommendations({
   // When excludeTrackIds has data, push unshown tracks to the front, only repeating if unshown candidates run out
   let candidatePool: typeof scored;
   if (excludedSet.size > 0) {
-    const unshown = scored.filter((item) => !excludedSet.has(item.track.id) && (!item.track.youtube_id || !excludedSet.has(item.track.youtube_id)));
-    const shown = scored.filter((item) => excludedSet.has(item.track.id) || (item.track.youtube_id && excludedSet.has(item.track.youtube_id)));
+    const unshown = scored.filter((item) => !isTrackExcluded(item.track));
+    const shown = scored.filter((item) => isTrackExcluded(item.track));
     candidatePool = unshown.length >= 10 ? unshown : [...unshown, ...shown];
   } else {
     candidatePool = [...scored];
@@ -530,7 +538,7 @@ export function computePersonalizedRecommendations({
     for (let round = 0; round < 3 && genreBalanced.length < 10; round++) {
       for (const cat of categories) {
         const catTracks = tracksByCategory.get(cat) ?? [];
-        const avail = catTracks.filter((t) => !usedIds.has(t.id) && !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id)));
+        const avail = catTracks.filter((t) => !usedIds.has(t.id) && !isTrackExcluded(t));
         if (avail.length > 0) {
           const offset = (seed + round) % avail.length;
           const picked = avail[offset] || avail[0];
@@ -569,9 +577,7 @@ export function computePersonalizedRecommendations({
       return art === primaryNorm || LOWERCASE_CLUSTERS.get(primaryNorm)?.includes(art);
     });
 
-    const filteredRelated = artistRelated.filter(
-      (t) => !excludedSet.has(t.id) && (!t.youtube_id || !excludedSet.has(t.youtube_id))
-    );
+    const filteredRelated = artistRelated.filter((t) => !isTrackExcluded(t));
     const pool = filteredRelated.length >= 4 ? filteredRelated : artistRelated;
     const offset = seed > 0 ? (seed % Math.max(1, pool.length)) : 0;
     const rotated = offset > 0 ? [...pool.slice(offset), ...pool.slice(0, offset)] : pool;
@@ -579,7 +585,7 @@ export function computePersonalizedRecommendations({
     if (rotated.length >= 4) {
       artistSpotlightShelf = {
         id: `spotlight_${primaryArtist.toLowerCase().replace(/\s+/g, '_')}`,
-        title: `Gợi ý từ ${primaryArtist}`,
+        title: `Tâm điểm: ${primaryArtist}`,
         subtitle: `Những ca khúc chọn lọc từ ${primaryArtist} và các nghệ sĩ tương đồng`,
         tracks: rotated.slice(0, 10)
       };
@@ -699,4 +705,97 @@ export function getPlaylistTrackRecommendations(
     return [...pool.slice(shift), ...pool.slice(0, shift)].slice(0, limit);
   }
   return pool.slice(0, limit);
+}
+
+export function getArtistReleaseRadarLocalTracks({
+  topArtists,
+  recentTrackIds = [],
+  excludeTrackIds = [],
+  variant = 0,
+  limit = 12,
+}: {
+  topArtists: readonly string[];
+  recentTrackIds?: readonly string[];
+  excludeTrackIds?: readonly string[];
+  variant?: number;
+  limit?: number;
+}): Track[] {
+  if (topArtists.length === 0) return [];
+
+  const topNorms = new Set(topArtists.map((a) => normalizeArtist(a)).filter(Boolean));
+  if (topNorms.size === 0) return [];
+
+  const clusterNorms = new Set<string>();
+  for (const norm of topNorms) {
+    for (const related of LOWERCASE_CLUSTERS.get(norm) ?? []) {
+      if (!topNorms.has(related)) clusterNorms.add(related);
+    }
+  }
+
+  const recentSet = new Set<string>();
+  for (const rawId of recentTrackIds) {
+    for (const key of normalizeMixTrackKeys(rawId, null)) {
+      recentSet.add(key);
+    }
+  }
+  const excludeSet = new Set<string>();
+  for (const rawId of excludeTrackIds) {
+    for (const key of normalizeMixTrackKeys(rawId, null)) {
+      excludeSet.add(key);
+    }
+  }
+  const isInSet = (t: Track, set: ReadonlySet<string>): boolean =>
+    normalizeMixTrackKeys(t.id, t.youtube_id).some((key) => set.has(key));
+
+  // Pull deep album cuts first, then curated shelves
+  const seenKeys = new Set<string>();
+  const exactFresh: Track[] = [];
+  const clusterFresh: Track[] = [];
+  const exactFallback: Track[] = [];
+  const clusterFallback: Track[] = [];
+
+  const inspectTrack = (track: Track) => {
+    if (isDirtyOrJunkTrack(track)) return;
+    const key = trackCanonicalKey(track);
+    if (seenKeys.has(key)) return;
+    const artNorm = normalizeArtist(track.artist);
+    const isExact = topNorms.has(artNorm);
+    const isCluster = !isExact && clusterNorms.has(artNorm);
+    if (!isExact && !isCluster) return;
+
+    seenKeys.add(key);
+    const isSuppressed = isInSet(track, recentSet) || isInSet(track, excludeSet);
+    if (isExact) {
+      if (isSuppressed) exactFallback.push(track);
+      else exactFresh.push(track);
+    } else {
+      if (isSuppressed) clusterFallback.push(track);
+      else clusterFresh.push(track);
+    }
+  };
+
+  for (const album of CURATED_ALBUMS) {
+    for (const track of albumTracksToAllPlayable(album.tracks ?? [], album.cover_url)) {
+      inspectTrack(track);
+    }
+  }
+  for (const shelf of ALL_CURATED_SHELVES) {
+    for (const track of shelf.tracks) {
+      inspectTrack(track);
+    }
+  }
+
+  const rotate = (list: Track[], step: number): Track[] => {
+    if (step <= 0 || list.length <= 1) return list;
+    const offset = step % list.length;
+    return offset === 0 ? list : [...list.slice(offset), ...list.slice(0, offset)];
+  };
+
+  const step = Math.max(0, Math.trunc(variant)) * 3;
+  return [
+    ...rotate(exactFresh, step),
+    ...rotate(clusterFresh, step),
+    ...rotate(exactFallback, step),
+    ...rotate(clusterFallback, step),
+  ].slice(0, limit);
 }

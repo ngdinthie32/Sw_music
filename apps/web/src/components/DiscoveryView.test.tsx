@@ -286,3 +286,96 @@ it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized re
     vi.unstubAllGlobals();
   }
 });
+
+it('renders artist_release_radar + artistSpotlightShelf for users with history, merges online artist-radar tracks, and rotates on reroll without calling network for guests', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.localStorage.clear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onPlayYouTube = vi.fn();
+
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/api/recommendations/artist-radar')) {
+      const isVariant1 = url.includes('variant=1');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          items: [
+            {
+              id: isVariant1 ? 'yt-radarVar111' : 'yt-radarVar000',
+              provider: 'youtube',
+              youtube_id: isVariant1 ? 'radarVar111' : 'radarVar000',
+              title: isVariant1 ? 'Bài Mới Vòng 2' : 'Bài Mới Phát Hành',
+              artist: 'Hoàng Dũng',
+              album: 'Mới phát hành',
+              duration_ms: 215000,
+              source_url: 'https://www.youtube.com/watch?v=radarVar000',
+              artwork_url: 'https://i.ytimg.com/vi/radarVar000/hqdefault.jpg',
+              streamable: false,
+              analytics_allowed: false,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ ok: false }), { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  try {
+    // 1. Guest with no history: no artist_release_radar shelf and ZERO fetch calls
+    await act(async () => root.render(<MemoryRouter>
+      <DiscoveryView onPlayYouTube={onPlayYouTube} />
+    </MemoryRouter>));
+    expect(host.querySelector('#shelf-artist_release_radar')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 2. User with Hoàng Dũng listening history: shows Release Radar + Tâm điểm: Hoàng Dũng and merges online tracks
+    const testUser = { id: 'usr_radar', email: 'radar@example.com', displayName: 'Linh' };
+    const favTrack = SPOTIFY_VPOP_HITS.tracks[0]; // Hoàng Dũng
+
+    await act(async () => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={testUser}
+        favorites={[favTrack]}
+        recentPlayed={[favTrack]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const radarHeading = host.querySelector('#shelf-artist_release_radar');
+    expect(radarHeading?.textContent).toBe('Mới phát hành từ nghệ sĩ bạn nghe');
+    expect(host.textContent).toContain(`Tâm điểm: ${favTrack.artist}`);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/recommendations/artist-radar?');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('variant=0');
+
+    const radarCarousel = host.querySelector('#carousel-artist_release_radar');
+    expect(radarCarousel?.textContent).toContain('Bài Mới Phát Hành');
+
+    // 3. Clicking "Đổi gợi ý" on artist_release_radar increments variant to 1 and rotates tracks
+    const radarRerollBtn = radarHeading?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn');
+    expect(radarRerollBtn).not.toBeNull();
+    await act(async () => {
+      radarRerollBtn?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const variant1Call = fetchMock.mock.calls.find((call) => String(call[0]).includes('variant=1'));
+    expect(variant1Call).toBeDefined();
+    expect(host.querySelector('#carousel-artist_release_radar')?.textContent).toContain('Bài Mới Vòng 2');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

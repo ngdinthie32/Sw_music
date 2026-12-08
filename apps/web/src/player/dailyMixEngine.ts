@@ -11,8 +11,8 @@ import {
   KPOP_HITS_SHELF,
   POP_DANCE_ENERGY_SHELF
 } from '../data/curatedTracks';
-import { CURATED_ALBUMS } from '../data/curatedAlbums';
-import { youtubeTrackSelection, youtubeWatchUrl } from './trackSources';
+import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
+import { resolveOfficialYouTubeId, youtubeTrackSelection, youtubeWatchUrl } from './trackSources';
 
 const YOUTUBE_ID_TO_ALBUM_COVER = (() => {
   const map = new Map<string, string>();
@@ -112,6 +112,58 @@ function seededShuffle<T>(array: T[], seed: number): T[] {
   return result;
 }
 
+function collectAlbumTracksByIds(albumIds: readonly string[]): Track[] {
+  const idSet = new Set(albumIds);
+  const list: Track[] = [];
+  for (const album of CURATED_ALBUMS) {
+    if (!idSet.has(album.release_id)) continue;
+    const playable = albumTracksToAllPlayable(album.tracks ?? [], album.cover_url);
+    for (const track of playable) {
+      if (track.duration_ms > 0 && track.duration_ms < 60_000) continue;
+      list.push(track);
+    }
+  }
+  return list;
+}
+
+function collectAlbumTracksByCategories(categories: readonly string[]): Track[] {
+  const catSet = new Set(categories);
+  const list: Track[] = [];
+  for (const album of CURATED_ALBUMS) {
+    if ((album as { data_origin?: string }).data_origin === 'synthetic_fixture') continue;
+    if (!album.category || !catSet.has(album.category)) continue;
+    const playable = albumTracksToAllPlayable(album.tracks ?? [], album.cover_url);
+    for (const track of playable) {
+      if (track.duration_ms > 0 && track.duration_ms < 60_000) continue;
+      list.push(track);
+    }
+  }
+  return list;
+}
+
+export function normalizeMixTrackKeys(rawId?: string | null, rawYtId?: string | null): string[] {
+  const keys = new Set<string>();
+  const addKey = (val?: string | null) => {
+    if (!val) return;
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    keys.add(trimmed);
+    const bare = trimmed.startsWith('yt-') ? trimmed.slice(3) : trimmed;
+    if (bare) {
+      keys.add(bare);
+      keys.add(`yt-${bare}`);
+      const resolved = resolveOfficialYouTubeId(bare);
+      if (resolved) {
+        keys.add(resolved);
+        keys.add(`yt-${resolved}`);
+      }
+    }
+  };
+  addKey(rawId);
+  addKey(rawYtId);
+  return [...keys];
+}
+
 const mixThemes = [
   {
     id: 'daily_mix_vpop',
@@ -122,7 +174,19 @@ const mixThemes = [
     gradient: 'linear-gradient(135deg, #0284c7 0%, #0369a1 52%, #082f49 100%)',
     accentColor: '#38bdf8',
     mood: 'vpop',
-    pool: [...SPOTIFY_VPOP_HITS.tracks, ...PHUNG_KHANH_LINH_SHELF.tracks],
+    pool: [
+      ...SPOTIFY_VPOP_HITS.tracks,
+      ...PHUNG_KHANH_LINH_SHELF.tracks,
+      ...collectAlbumTracksByIds([
+        'album_citopia',
+        'album_yesteryear',
+        'album_giua_mot_van_nguoi',
+        'album_yen',
+        'album_25_hoang_dung',
+        'album_du_bao_thoi_tiet',
+        'album_tan_mui',
+      ]),
+    ],
   },
   {
     id: 'daily_mix_genz',
@@ -133,7 +197,16 @@ const mixThemes = [
     gradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 52%, #2e1065 100%)',
     accentColor: '#a78bfa',
     mood: 'genz',
-    pool: [...VPOP_HOT_TREND_SHELF.tracks],
+    pool: [
+      ...VPOP_HOT_TREND_SHELF.tracks,
+      ...collectAlbumTracksByIds([
+        'album_loichoi',
+        'album_mtp_m_tp',
+        'album_chung_ta_cua_tuong_lai',
+        'album_ai_cung_phai_bat_dau_tu_dau_do',
+        'album_22_mono',
+      ]),
+    ],
   },
   {
     id: 'daily_mix_international',
@@ -144,7 +217,13 @@ const mixThemes = [
     gradient: 'linear-gradient(135deg, #059669 0%, #047857 52%, #022c22 100%)',
     accentColor: '#34d399',
     mood: 'international',
-    pool: [...GLOBAL_HOT_TREND_SHELF.tracks, ...THE_WEEKND_SHELF.tracks, ...DOJA_CAT_SHELF.tracks, ...POP_DANCE_ENERGY_SHELF.tracks],
+    pool: [
+      ...GLOBAL_HOT_TREND_SHELF.tracks,
+      ...THE_WEEKND_SHELF.tracks,
+      ...DOJA_CAT_SHELF.tracks,
+      ...POP_DANCE_ENERGY_SHELF.tracks,
+      ...collectAlbumTracksByCategories(['international']),
+    ],
   },
   {
     id: 'daily_mix_asian',
@@ -155,7 +234,11 @@ const mixThemes = [
     gradient: 'linear-gradient(135deg, #e11d48 0%, #be123c 52%, #4c0519 100%)',
     accentColor: '#fb7185',
     mood: 'asian',
-    pool: [...KPOP_HITS_SHELF.tracks, ...INDIE_VIET_SHELF.tracks],
+    pool: [
+      ...KPOP_HITS_SHELF.tracks,
+      ...INDIE_VIET_SHELF.tracks,
+      ...collectAlbumTracksByCategories(['kpop', 'indie']),
+    ],
   },
 ];
 
@@ -187,7 +270,14 @@ export function generateDailyMixes(
 ): DailyMix[] {
   const variation = typeof salt === 'number' ? (Number.isSafeInteger(salt) ? Math.max(0, salt) : 0) : hashString(salt);
   const dayNumber = Math.floor((Date.parse(`${dateStr}T00:00:00Z`) || 0) / dayMs);
-  const excludeSet = new Set(options?.excludeTrackIds ?? []);
+  const excludeSet = new Set<string>();
+  for (const rawExcluded of options?.excludeTrackIds ?? []) {
+    for (const k of normalizeMixTrackKeys(rawExcluded, null)) {
+      excludeSet.add(k);
+    }
+  }
+  const isTrackExcluded = (track: Track): boolean =>
+    excludeSet.size > 0 && normalizeMixTrackKeys(track.id, track.youtube_id).some((k) => excludeSet.has(k));
 
   const filteredThemes = options?.selectedMood && options.selectedMood !== 'all'
     ? mixThemes.filter((t) => t.mood === options.selectedMood)
@@ -195,22 +285,24 @@ export function generateDailyMixes(
 
   return filteredThemes.map(({pool, ...theme}) => {
     const mixNumber = theme.mixNumber;
-    let candidates = youtubeCandidates(pool);
+    const allCandidates = youtubeCandidates(pool);
 
-    // If exclusions are provided, prioritize fresh tracks over recent ones
-    if (excludeSet.size > 0) {
-      const fresh = candidates.filter((t) => !excludeSet.has(t.id) && !(t.youtube_id && excludeSet.has(t.youtube_id)));
-      const repeated = candidates.filter((t) => excludeSet.has(t.id) || (t.youtube_id && excludeSet.has(t.youtube_id)));
-      candidates = fresh.length >= mixSize ? fresh : [...fresh, ...repeated];
-    }
-
-    const rotation = seededShuffle(candidates, hashString(theme.id));
+    const rotation = seededShuffle(allCandidates, hashString(theme.id));
     const position = rotation.length ? ((dayNumber % rotation.length + variation % rotation.length) % rotation.length + rotation.length) % rotation.length : 0;
     const first = rotation[position];
     // Keep the following opener out of this edition when the catalog is larger than the mix.
     const next = rotation.length > mixSize ? rotation[(position + 1) % rotation.length] : undefined;
-    const rest = candidates.filter((track) => track !== first && track !== next);
-    const tracks = first ? [first, ...seededShuffle(rest, hashString(`${dateStr}_${variation}_${theme.id}`))].slice(0, mixSize) : [];
+    const rest = allCandidates.filter((track) => track !== first && track !== next);
+    const orderedEdition = first ? [first, ...seededShuffle(rest, hashString(`${dateStr}_${variation}_${theme.id}`))] : [];
+
+    // Prioritize fresh tracks over recently played tracks while keeping deterministic edition order
+    const prioritized = excludeSet.size > 0
+      ? [
+          ...orderedEdition.filter((t) => !isTrackExcluded(t)),
+          ...orderedEdition.filter((t) => isTrackExcluded(t)),
+        ]
+      : orderedEdition;
+    const tracks = prioritized.slice(0, mixSize);
 
     return {
       ...theme,

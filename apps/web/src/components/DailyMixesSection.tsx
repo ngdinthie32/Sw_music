@@ -7,11 +7,14 @@ import './dailyMixes.css';
 
 const storageKey = 'swmusic.daily-mix.v3';
 
-function readMix(day: string) {
+function readMix(day: string): { day: string; variant: number; excluded?: string[] } {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
     if (saved?.day === day && Number.isSafeInteger(saved.variant) && saved.variant > 0) {
-      return { day, variant: Number(saved.variant) };
+      const excluded = Array.isArray(saved.excluded)
+        ? saved.excluded.filter((item: unknown): item is string => typeof item === 'string')
+        : undefined;
+      return { day, variant: Number(saved.variant), ...(excluded ? { excluded } : {}) };
     }
   } catch {
     // The mix still works when storage is unavailable.
@@ -47,6 +50,7 @@ function formatMixArtistDescription(tracks: Track[], fallback?: string): string 
 export const DailyMixesSection = memo(function DailyMixesSection({
   onPlayYouTube,
   recentTrackIds = [],
+  accountId = null,
   activeQueueName,
   activeTrackId,
   activePlaying = false,
@@ -54,13 +58,31 @@ export const DailyMixesSection = memo(function DailyMixesSection({
 }: {
   onPlayYouTube: (selection: YouTubeSelection) => void;
   recentTrackIds?: string[];
+  accountId?: string | null;
   activeQueueName?: string;
   activeTrackId?: string | null;
   activePlaying?: boolean;
   onTogglePlayback?: () => void;
 }) {
-  const [{ day, variant }, setMix] = useState(() => readMix(getTodayDateString()));
-  const [excludeSnapshot, setExcludeSnapshot] = useState<string[]>(() => recentTrackIds ?? []);
+  const [{ day, variant }, setMix] = useState(() => {
+    const initial = readMix(getTodayDateString());
+    return { day: initial.day, variant: initial.variant };
+  });
+  const [excludeSnapshot, setExcludeSnapshot] = useState<string[]>(() => {
+    const initial = readMix(getTodayDateString());
+    return initial.variant > 0 && initial.excluded ? initial.excluded : (recentTrackIds ?? []);
+  });
+  const prevAccountIdRef = useMemo(() => ({ current: accountId }), []);
+
+  useEffect(() => {
+    if (prevAccountIdRef.current !== accountId) {
+      prevAccountIdRef.current = accountId;
+      const saved = readMix(getTodayDateString());
+      if (saved.variant === 0 || !saved.excluded) {
+        setExcludeSnapshot(recentTrackIds ?? []);
+      }
+    }
+  }, [accountId, prevAccountIdRef, recentTrackIds]);
 
   useEffect(() => {
     let timer: number;
@@ -87,11 +109,12 @@ export const DailyMixesSection = memo(function DailyMixesSection({
     const today = getTodayDateString();
     const current = day === today ? { day, variant } : readMix(today);
     const nextVariant = (current.variant % 1_000_000) + 1;
+    const latestExcluded = recentTrackIds ?? [];
     const next = { day: today, variant: nextVariant };
     setMix(next);
-    setExcludeSnapshot(recentTrackIds ?? []);
+    setExcludeSnapshot(latestExcluded);
     try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      localStorage.setItem(storageKey, JSON.stringify({ ...next, excluded: latestExcluded }));
     } catch {
       // Keep the new selection for this tab even when storage is unavailable.
     }

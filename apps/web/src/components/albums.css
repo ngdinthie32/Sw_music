@@ -90,11 +90,14 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
   gap: 18px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .album-card {
   position: relative;
   height: 100%;
+  min-width: 0;
   overflow: hidden;
   border-radius: 10px;
   padding: 12px;
@@ -133,6 +136,20 @@
   overflow: hidden;
   border-radius: 8px;
   background: var(--surface-card);
+}
+
+.album-card-artwork .album-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.album-card-artwork .album-cover-img.is-yt-crop {
+  transform: scale(1.36);
+  transform-origin: center;
 }
 
 .album-artwork-fallback {

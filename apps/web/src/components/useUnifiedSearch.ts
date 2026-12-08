@@ -5,6 +5,7 @@ import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums'
 import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS } from '../data/curatedTracks';
 import { youtubeCuratedSongPool } from '../data/youtubeDiscoveryCatalog';
 import { normalizeMusicQuery, openCatalogShelves } from '../data/openCatalog';
+import { splitArtistCredits } from '../player/artistDirectory';
 import {
   cleanMusicTitle,
   parseYouTubeSelection,
@@ -230,7 +231,11 @@ export function createQueryRecentSearch(term: string): RichRecentSearch | null {
 /** Formats kind-prefixed subtitle for Spotify-style Topbar dropdown & Top Result card. */
 export function formatUnifiedItemSubtitle(item: CommandPaletteItem): string {
   if (item.kind === 'artist') return 'Nghệ sĩ';
-  if (item.kind === 'album') return `Album · ${item.album.artist_name}`;
+  if (item.kind === 'album') {
+    return item.subtitle.includes('Góp mặt')
+      ? `Album · ${item.album.artist_name} · Góp mặt`
+      : `Album · ${item.album.artist_name}`;
+  }
   if (item.kind === 'library') return `Thư viện · ${item.track.artist}`;
   if (item.kind === 'direct') return `Bài hát · ${item.selection.artist || 'YouTube'}`;
   return `Bài hát · ${item.track.artist || 'YouTube Music'}`;
@@ -333,6 +338,46 @@ const SOFT_DEMOTE_PATTERNS = [
   /\bcover\b/i,
 ] as const;
 
+const LIVE_VARIANT_PATTERNS = [
+  /[\(\[][^()[\]]*\blive\b[^()[\]]*[\)\]]/i,
+  /\blive\s+(?:performance|from|at|in|session|version|video|concert|tour|stage)\b/i,
+  /\s[-–—|]\s*(?:official\s+)?live\b/i,
+] as const;
+
+/** Strips redundant "<Artist> - " prefix when it duplicates the track's artist credit. */
+export function stripRedundantArtistPrefix(rawTitle: string, rawArtist?: string | null): string {
+  const cleaned = cleanMusicTitle(rawTitle) || rawTitle.trim();
+  if (!cleaned || !rawArtist) return cleaned;
+  const match = /^(.+?)\s+[-–—]\s+(.+)$/.exec(cleaned);
+  if (!match) return cleaned;
+  const left = match[1].trim();
+  const right = match[2].trim();
+  if (!left || !right) return cleaned;
+
+  const cleanArtist = rawArtist.replace(/\s*(?:-\s*Topic|Official|VEVO)$/i, '').trim() || rawArtist;
+  const normLeft = normalizeMusicQuery(left.replace(/\s*(?:-\s*Topic|Official|VEVO)$/i, '').trim() || left);
+  const normArtist = normalizeMusicQuery(cleanArtist);
+  if (!normLeft || !normArtist) return cleaned;
+
+  const artistCreditNorms = new Set(
+    splitArtistCredits(cleanArtist).map(normalizeMusicQuery).filter(Boolean),
+  );
+  const leftCredits = splitArtistCredits(left).map(normalizeMusicQuery).filter(Boolean);
+  const matchesCredit =
+    normLeft === normArtist
+    || artistCreditNorms.has(normLeft)
+    || (leftCredits.length > 0 && leftCredits.length <= 4 && leftCredits.some((credit) => artistCreditNorms.has(credit)));
+
+  return matchesCredit ? right : cleaned;
+}
+
+export function isLiveVariantOnlineTrack(title: string, searchQuery: string): boolean {
+  const normQuery = normalizeMusicQuery(searchQuery);
+  if (/\blive\b/i.test(normQuery)) return false;
+  return LIVE_VARIANT_PATTERNS.some((pattern) => pattern.test(title));
+}
+
+const ONLINE_SEARCH_CACHE_MAX = 100;
 const ONLINE_SEARCH_CACHE_TTL_MS = 60_000;
 const onlineSearchCache = new Map<string, { items: Track[]; albums: OnlineAlbumResult[]; expiresAt: number }>();
 
@@ -349,6 +394,8 @@ function getCachedOnlineSearch(rawQuery: string): { items: Track[]; albums: Onli
     onlineSearchCache.delete(key);
     return null;
   }
+  onlineSearchCache.delete(key);
+  onlineSearchCache.set(key, entry);
   return entry;
 }
 
@@ -552,6 +599,11 @@ export function useUnifiedSearch({
           const rawItems = data.items;
           const rawAlbums = Array.isArray(data.albums) ? data.albums : [];
           const cacheKey = normalizeMusicQuery(text) || text.toLowerCase();
+          if (!onlineSearchCache.has(cacheKey) && onlineSearchCache.size >= ONLINE_SEARCH_CACHE_MAX) {
+            const oldestKey = onlineSearchCache.keys().next().value;
+            if (oldestKey !== undefined) onlineSearchCache.delete(oldestKey);
+          }
+          onlineSearchCache.delete(cacheKey);
           onlineSearchCache.set(cacheKey, {
             items: rawItems,
             albums: rawAlbums,
@@ -685,7 +737,8 @@ export function useUnifiedSearch({
           artwork_url: `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
           provider: 'youtube',
           source_url: `https://www.youtube.com/watch?v=${cleanId}`,
-          streamable: true,
+          streamable: false,
+          analytics_allowed: false,
           duration_ms: directYouTube.duration_ms || 0,
         },
       });
@@ -728,9 +781,13 @@ export function useUnifiedSearch({
         const tScore = scoreField(words, normalizedSearch, albumTrack.title, albumTrack.artist);
         if (tScore > bestTrackScore) bestTrackScore = tScore;
       }
-      const trackMatchScore = bestTrackScore >= 0 ? Math.max(18, Math.round(bestTrackScore * 0.75)) : -1;
-      const score = Math.max(titleScore, trackMatchScore);
-      if (score < 0) continue;
+      const isFeaturedMatch = titleScore < 0 && bestTrackScore >= 0;
+      const albumScore = titleScore >= 0
+        ? titleScore + 28
+        : isFeaturedMatch
+          ? Math.max(12, Math.min(46, Math.round(bestTrackScore * 0.55)))
+          : -1;
+      if (albumScore < 0) continue;
 
       const albumNormKey = normalizeMusicQuery(album.release_title);
       if (albumNormKey) matchedAlbumKeys.add(albumNormKey);
@@ -741,11 +798,11 @@ export function useUnifiedSearch({
         key: `album:${album.release_id}`,
         kind: 'album',
         title: album.release_title,
-        subtitle: `${album.artist_name} · ${typeLabel}${count ? ` · ${count} bài` : ''}`,
+        subtitle: `${album.artist_name}${isFeaturedMatch ? ' · Góp mặt' : ''} · ${typeLabel}${count ? ` · ${count} bài` : ''}`,
         artwork: album.cover_url,
         isYouTubeThumb: Boolean(album.cover_url?.includes('ytimg.com')),
         badge: 'Album',
-        score: score + 6,
+        score: albumScore,
         album,
       });
     }
@@ -870,7 +927,7 @@ export function useUnifiedSearch({
       matchedSongs.push({
         key: `lib:${track.id}`,
         kind: 'library',
-        title: track.title,
+        title: stripRedundantArtistPrefix(track.title, track.artist),
         subtitle: track.artist,
         artwork: track.artwork_url,
         isYouTubeThumb: false,
@@ -890,7 +947,7 @@ export function useUnifiedSearch({
       matchedSongs.push({
         key: `curated:${dedup}`,
         kind: 'track',
-        title: cleanMusicTitle(track.title),
+        title: stripRedundantArtistPrefix(track.title, track.artist),
         subtitle: track.artist,
         artwork: track.artwork_url,
         isYouTubeThumb: Boolean(track.provider === 'youtube' || track.youtube_id),
@@ -908,15 +965,16 @@ export function useUnifiedSearch({
       const textScore = scoreField(words, normalizedSearch, track.title, track.artist);
       const baseScore = textScore > 0 ? textScore : 10;
       const demoted = isSoftDemotedOnlineTrack(track.title, searchTerm);
+      const livePenalty = isLiveVariantOnlineTrack(track.title, searchTerm) ? 18 : 0;
       matchedSongs.push({
         key: `online:${dedup}`,
         kind: 'track',
-        title: cleanMusicTitle(track.title),
+        title: stripRedundantArtistPrefix(track.title, track.artist),
         subtitle: track.artist || 'YouTube Music',
         artwork: track.artwork_url,
         isYouTubeThumb: true,
         badge: 'Bài hát',
-        score: demoted ? -50 + Math.min(10, baseScore * 0.05) : baseScore,
+        score: demoted ? -50 + Math.min(10, baseScore * 0.05) : baseScore - livePenalty,
         track,
         queueTrack: track,
       });

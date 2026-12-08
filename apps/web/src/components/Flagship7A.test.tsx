@@ -347,7 +347,7 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
     expect(document.querySelector('[data-testid="cinema-stage"]')).toBeNull();
   });
 
-  it('Task 3: invokes window.documentPictureInPicture.requestWindow synchronously inside user click, renders live lyric line, and cleans up on pagehide', async () => {
+  it('Task 3: invokes window.documentPictureInPicture.requestWindow synchronously inside user click, renders interactive scrub slider + controls + Up Next without lyrics, and cleans up on pagehide', async () => {
     const pipDoc = document.implementation.createHTMLDocument('SW PiP');
     const pipTarget = new EventTarget();
     let isPipClosed = false;
@@ -378,6 +378,35 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
       value: { requestWindow: requestWindowMock },
     });
 
+    const ytSeekSpy = vi.fn();
+    const ytPlayerForPip = {
+      playVideo: vi.fn(),
+      pauseVideo: vi.fn(),
+      destroy: vi.fn(),
+      seekTo: ytSeekSpy,
+      loadVideoById: vi.fn(),
+      cuePlaylist: vi.fn(),
+      playVideoAt: vi.fn(),
+      getPlaylist: () => [],
+      getPlaylistIndex: () => 0,
+      getPlayerState: () => 1,
+      getDuration: () => 214,
+      getCurrentTime: () => mockYtCurrentTime,
+      getVolume: () => 100,
+      isMuted: () => false,
+      mute: vi.fn(),
+      unMute: vi.fn(),
+      setVolume: vi.fn(),
+    };
+    vi.stubGlobal('YT', {
+      Player: class {
+        constructor(_f: HTMLIFrameElement, opts: { events?: { onReady?: (e: { target: unknown }) => void } }) {
+          queueMicrotask(() => opts.events?.onReady?.({ target: ytPlayerForPip }));
+          return ytPlayerForPip;
+        }
+      },
+    });
+
     await act(async () => {
       root.render(
         <MemoryRouter initialEntries={['/?play=yt-sxQCA_k_PcM']}>
@@ -387,7 +416,6 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
     });
     await flushLazy(() => !container.querySelector<HTMLButtonElement>('.player-pip-toggle')?.disabled);
 
-    // Advance playbackProgressStore to 43s so synced lyric line at 00:42.00 is active
     mockYtCurrentTime = 43;
     act(() => {
       playbackProgressStore.setProgress({ position: 43, duration: 214 });
@@ -409,15 +437,105 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
     await flushLazy(() => {
       const pipRoot = pipDoc.body.querySelector('[data-testid="document-pip-player"]');
       const pipStyles = pipDoc.head.querySelector('style[data-sw-pip-styles]');
-      const lyricText = pipDoc.body.querySelector('[data-testid="pip-lyric-line"]')?.textContent;
-      return Boolean(pipRoot && pipStyles && lyricText === 'Ánh đèn phản chiếu trên mặt gương');
+      const slider = pipDoc.body.querySelector('[role="slider"][aria-label="Tua bài hát"]');
+      return Boolean(pipRoot && pipStyles && slider);
     });
 
-    const pipRoot = pipDoc.body.querySelector('[data-testid="document-pip-player"]');
+    const pipRoot = pipDoc.body.querySelector('[data-testid="document-pip-player"]')!;
     expect(pipRoot).not.toBeNull();
-    expect(pipDoc.head.querySelector('style[data-sw-pip-styles]')).not.toBeNull();
-    const lyricEl = pipDoc.body.querySelector('[data-testid="pip-lyric-line"]');
-    expect(lyricEl?.textContent).toBe('Ánh đèn phản chiếu trên mặt gương');
+    const stylesText = pipDoc.head.querySelector('style[data-sw-pip-styles]')?.textContent ?? '';
+    expect(stylesText).toContain('@media (max-height: 108px)');
+    expect(stylesText).toContain('@media (min-height: 109px) and (max-height: 219px)');
+    expect(stylesText).toContain('@media (min-height: 109px) and (max-height: 174px)');
+    expect(stylesText).toContain('@media (min-height: 220px)');
+    expect(stylesText).toContain('@media (min-height: 270px)');
+    expect(stylesText).toContain('@media (min-height: 440px)');
+    expect(stylesText).toContain('@media (min-height: 109px) and (max-width: 309px)');
+    expect(stylesText).toContain('.sw-pip-art::after');
+
+    // Verify 3-tier Spotify "My Lady" separation: .sw-pip-topbar, .sw-pip-stage-overlay (inside .sw-pip-stage), and separate .sw-pip-info-row
+    const stageEl = pipDoc.body.querySelector('.sw-pip-stage');
+    const stageOverlay = pipDoc.body.querySelector('.sw-pip-stage-overlay');
+    const infoRow = pipDoc.body.querySelector('.sw-pip-info-row');
+    expect(pipDoc.body.querySelector('.sw-pip-topbar')).not.toBeNull();
+    expect(stageEl).not.toBeNull();
+    expect(stageOverlay).not.toBeNull();
+    expect(infoRow).not.toBeNull();
+    expect(stageOverlay?.contains(pipDoc.body.querySelector('[data-testid="pip-scrub-bar"]')!)).toBe(true);
+    expect(infoRow?.contains(stageOverlay!)).toBe(false);
+    expect(stageOverlay?.contains(infoRow!)).toBe(false);
+
+    // Enriched catalog queue items show real formatted durations (never '--:--' for catalog items)
+    const liveQueueItems = [...pipDoc.body.querySelectorAll('[data-testid="pip-queue-item"]')];
+    expect(liveQueueItems.length).toBeGreaterThan(0);
+    expect(liveQueueItems.some((el) => /\b\d+:\d{2}\b/.test(el.textContent ?? ''))).toBe(true);
+    expect(liveQueueItems.every((el) => !(el.textContent ?? '').includes('--:--'))).toBe(true);
+
+    // No native <input type="range"> anywhere (replaced by custom 3px volume slider)
+    expect(pipDoc.body.querySelector('input[type="range"]')).toBeNull();
+
+    // Lyrics are completely removed from DocumentPipPlayer
+    expect(pipDoc.body.querySelector('[data-testid="pip-lyric-line"]')).toBeNull();
+
+    // Interactive scrub bar seeks accurately on click/drag
+    const scrubSlider = pipDoc.body.querySelector<HTMLElement>('[role="slider"][aria-label="Tua bài hát"]')!;
+    expect(scrubSlider).not.toBeNull();
+    vi.spyOn(scrubSlider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 200,
+      bottom: 14,
+      width: 200,
+      height: 14,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    await act(async () => {
+      scrubSlider.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 100 }));
+    });
+    expect(ytSeekSpy).toHaveBeenCalledWith(107, true);
+
+    // Transport controls & text-only Spotify Queue section are rendered with strict 3-vs-3 left/right symmetry around Play
+    const leftSide = pipDoc.body.querySelector('.sw-pip-controls-side.is-left');
+    const rightSide = pipDoc.body.querySelector('.sw-pip-controls-side.is-right');
+    expect(leftSide?.querySelectorAll('button')).toHaveLength(3);
+    expect(rightSide?.querySelectorAll('button')).toHaveLength(3);
+    expect(pipDoc.body.querySelector('[aria-label="Xáo trộn"]')).not.toBeNull();
+    expect(pipDoc.body.querySelector('[aria-label^="Lặp lại"]')).not.toBeNull();
+    expect(pipDoc.body.querySelector('[aria-label="Chia sẻ bài hát"]')).not.toBeNull();
+    expect(stylesText).not.toContain('.sw-pip-vol-wrap:focus-within');
+    const queueSection = pipDoc.body.querySelector('[data-testid="pip-queue-section"]');
+    expect(queueSection).not.toBeNull();
+    expect(queueSection?.textContent).toContain('Hàng đợi');
+    expect(queueSection?.querySelector('img')).toBeNull();
+
+    // Full-frame Settings screen opens via SlidersHorizontal, toggles switches, and closes via "Xong"
+    const settingsBtn = pipDoc.body.querySelector<HTMLButtonElement>('[data-testid="pip-settings-btn"]')!;
+    expect(settingsBtn).not.toBeNull();
+    await act(async () => {
+      settingsBtn.click();
+    });
+    const settingsScreen = pipDoc.body.querySelector('[data-testid="pip-settings-screen"]');
+    expect(settingsScreen).not.toBeNull();
+    expect(settingsScreen?.textContent).toContain('Cài đặt trình phát nổi');
+    const switches = [...pipDoc.body.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    expect(switches).toHaveLength(2);
+    expect(switches[0]?.textContent).toContain('Màu nền theo ảnh bìa');
+    expect(switches[1]?.textContent).toContain('Hàng đợi');
+    await act(async () => {
+      switches[0]?.click();
+      switches[1]?.click();
+    });
+    expect(pipRoot.getAttribute('data-adaptive')).toBe('false');
+    expect(pipRoot.getAttribute('data-show-queue')).toBe('false');
+    const doneBtn = pipDoc.body.querySelector<HTMLButtonElement>('[data-testid="pip-settings-done"]')!;
+    expect(doneBtn.textContent?.trim()).toBe('Xong');
+    await act(async () => {
+      doneBtn.click();
+    });
+    expect(pipDoc.body.querySelector('[data-testid="pip-settings-screen"]')).toBeNull();
+    expect(pipDoc.body.querySelector('[data-testid="pip-scrub-bar"]')).not.toBeNull();
 
     // Dispatch pagehide on pipWindow -> unmounts portal and resets button state cleanly
     await act(async () => {
@@ -543,5 +661,236 @@ describe('Flagship 7A — Artist Hub, Cinema Stage, Document PiP & Exact-Second 
       ytEventsB.onReady?.({ target: ytPlayerB });
     });
     expect(seekToSpyB).not.toHaveBeenCalledWith(65, true);
+  });
+
+  it('Batch 7E-C: DocumentPipPlayer renders text-only queue with duration, custom volume slider, and enforces jamListenerLocked', async () => {
+    const { DocumentPipPlayer } = await import('./DocumentPipPlayer');
+    const pipDoc = document.implementation.createHTMLDocument('PiP Unit');
+    const mockPipWindow = Object.assign(new EventTarget(), {
+      document: pipDoc,
+      closed: false,
+      close: vi.fn(),
+    }) as unknown as Window;
+
+    const currentTrack: Track = {
+      id: 'trk_now',
+      provider: 'youtube',
+      youtube_id: 'sxQCA_k_PcM',
+      title: 'Anh Là Thằng Tồi',
+      artist: 'Phùng Khánh Linh',
+      duration_ms: 214000,
+      source_url: 'https://www.youtube.com/watch?v=sxQCA_k_PcM',
+      artwork_url: 'https://i.ytimg.com/vi/sxQCA_k_PcM/hqdefault.jpg',
+      streamable: false,
+      analytics_allowed: false,
+    };
+
+    const nextTrack: Track = {
+      id: 'trk_next',
+      provider: 'youtube',
+      youtube_id: 'zepHPnUDROE',
+      title: 'Chờ Anh Nhé',
+      artist: 'Hoàng Dũng',
+      duration_ms: 182000,
+      source_url: 'https://www.youtube.com/watch?v=zepHPnUDROE',
+      artwork_url: 'https://i.ytimg.com/vi/zepHPnUDROE/hqdefault.jpg',
+      streamable: false,
+      analytics_allowed: false,
+    };
+
+    const foreignZeroDurTrack: Track = {
+      id: 'yt-unknownZero99',
+      provider: 'youtube',
+      youtube_id: 'unknownZero99',
+      title: 'Unknown Foreign Track',
+      artist: 'Guest Artist',
+      duration_ms: 0,
+      source_url: 'https://www.youtube.com/watch?v=unknownZero99',
+      artwork_url: null,
+      streamable: false,
+      analytics_allowed: false,
+    };
+
+    const onSeek = vi.fn();
+    const onSelectUpcomingTrack = vi.fn();
+    const onVolumeChange = vi.fn();
+    const onTogglePlayback = vi.fn();
+
+    act(() => {
+      playbackProgressStore.setProgress({ position: 46, duration: 214 });
+      root.render(
+        <DocumentPipPlayer
+          pipWindow={mockPipWindow}
+          track={currentTrack}
+          playing
+          liked={false}
+          onFavorite={vi.fn()}
+          onTogglePlayback={onTogglePlayback}
+          prev={vi.fn()}
+          next={vi.fn()}
+          onSeek={onSeek}
+          shuffle={false}
+          repeat="off"
+          onToggleShuffle={vi.fn()}
+          onCycleRepeat={vi.fn()}
+          volume={0.7}
+          muted={false}
+          onVolumeChange={onVolumeChange}
+          onToggleMute={vi.fn()}
+          upcomingTracks={[
+            { id: 'q-1', track: nextTrack },
+            { id: 'q-2', track: foreignZeroDurTrack },
+          ]}
+          onSelectUpcomingTrack={onSelectUpcomingTrack}
+          jamListenerLocked={false}
+          onPageHide={vi.fn()}
+        />,
+      );
+    });
+
+    // No native <input type="range"> anywhere
+    expect(pipDoc.body.querySelector('input[type="range"]')).toBeNull();
+
+    // Text-only queue row shows title · artist and formatted duration 3:02 without thumbnails; zero-duration foreign track hides '--:--' cleanly
+    const queueItems = pipDoc.body.querySelectorAll<HTMLButtonElement>('[data-testid="pip-queue-item"]');
+    expect(queueItems).toHaveLength(2);
+    expect(queueItems[0]?.textContent).toContain('Chờ Anh Nhé');
+    expect(queueItems[0]?.textContent).toContain('Hoàng Dũng');
+    expect(queueItems[0]?.textContent).toContain('3:02');
+    expect(queueItems[0]?.querySelector('img')).toBeNull();
+    expect(queueItems[1]?.textContent).toContain('Unknown Foreign Track');
+    expect(queueItems[1]?.textContent).not.toContain('--:--');
+    expect(queueItems[1]?.querySelector('.sw-pip-queue-dur')).toBeNull();
+
+    await act(async () => {
+      queueItems[0]?.click();
+    });
+    expect(onSelectUpcomingTrack).toHaveBeenCalledWith('q-1');
+
+    // Custom volume slider adjusts volume via keyboard & supports vertical pointer orientation
+    const volSlider = pipDoc.body.querySelector<HTMLElement>('[role="slider"][aria-label="Âm lượng Miniplayer"]')!;
+    expect(volSlider).not.toBeNull();
+    await act(async () => {
+      volSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(onVolumeChange).toHaveBeenCalledWith(0.75);
+
+    vi.spyOn(volSlider, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 10,
+      right: 16,
+      bottom: 64,
+      width: 16,
+      height: 54,
+      x: 0,
+      y: 10,
+      toJSON: () => ({}),
+    });
+    await act(async () => {
+      volSlider.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 8, clientY: 20, detail: 1 }));
+    });
+    expect(onVolumeChange).toHaveBeenLastCalledWith(0.8);
+    expect(pipDoc.activeElement).not.toBe(volSlider);
+
+    // Share button copies Share Studio link via pipWindow.navigator.clipboard and shows confirmation toast
+    const pipWriteTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(mockPipWindow, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText: pipWriteTextSpy } },
+    });
+    const shareBtn = pipDoc.body.querySelector<HTMLButtonElement>('[aria-label="Chia sẻ bài hát"]')!;
+    expect(shareBtn).not.toBeNull();
+    await act(async () => {
+      shareBtn.click();
+      await Promise.resolve();
+    });
+    expect(pipWriteTextSpy).toHaveBeenCalledTimes(1);
+    expect(pipWriteTextSpy.mock.calls[0]?.[0]).toContain('?play=yt-sxQCA_k_PcM');
+    expect(pipDoc.body.querySelector('[data-testid="pip-share-toast"]')?.textContent).toContain('Đã sao chép liên kết');
+
+    // When clipboard write fails/denies in PiP, Share falls back to opening Share Studio directly
+    pipWriteTextSpy.mockRejectedValueOnce(new Error('Document is not focused'));
+    const mainWriteTextSpy = vi.fn().mockRejectedValue(new Error('Inactive document'));
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: mainWriteTextSpy },
+    });
+    const onOpenShareStudioSpy = vi.fn();
+    act(() => {
+      root.render(
+        <DocumentPipPlayer
+          pipWindow={mockPipWindow}
+          track={currentTrack}
+          playing
+          liked={false}
+          onFavorite={vi.fn()}
+          onTogglePlayback={onTogglePlayback}
+          prev={vi.fn()}
+          next={vi.fn()}
+          onSeek={onSeek}
+          shuffle={false}
+          repeat="off"
+          onToggleShuffle={vi.fn()}
+          onCycleRepeat={vi.fn()}
+          volume={0.7}
+          muted={false}
+          onVolumeChange={onVolumeChange}
+          onToggleMute={vi.fn()}
+          upcomingTracks={[{ id: 'q-1', track: nextTrack }]}
+          onSelectUpcomingTrack={onSelectUpcomingTrack}
+          onOpenShareStudio={onOpenShareStudioSpy}
+          jamListenerLocked={false}
+          onPageHide={vi.fn()}
+        />,
+      );
+    });
+    await act(async () => {
+      pipDoc.body.querySelector<HTMLButtonElement>('[data-testid="pip-share-btn"]')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(onOpenShareStudioSpy).toHaveBeenCalledTimes(1);
+
+    // Re-render with jamListenerLocked=true: controls, scrub bar, and queue items are locked
+    onSeek.mockClear();
+    onSelectUpcomingTrack.mockClear();
+    act(() => {
+      root.render(
+        <DocumentPipPlayer
+          pipWindow={mockPipWindow}
+          track={currentTrack}
+          playing
+          liked={false}
+          onFavorite={vi.fn()}
+          onTogglePlayback={onTogglePlayback}
+          prev={vi.fn()}
+          next={vi.fn()}
+          onSeek={onSeek}
+          shuffle={false}
+          repeat="off"
+          onToggleShuffle={vi.fn()}
+          onCycleRepeat={vi.fn()}
+          volume={0.7}
+          muted={false}
+          onVolumeChange={onVolumeChange}
+          onToggleMute={vi.fn()}
+          upcomingTracks={[{ id: 'q-1', track: nextTrack }]}
+          onSelectUpcomingTrack={onSelectUpcomingTrack}
+          jamListenerLocked
+          onPageHide={vi.fn()}
+        />,
+      );
+    });
+
+    expect(pipDoc.body.querySelector('.sw-pip-artist')?.textContent).toContain('Đồng bộ cùng Chủ phòng');
+    const lockedScrub = pipDoc.body.querySelector<HTMLElement>('[data-testid="pip-scrub-bar"]')!;
+    expect(lockedScrub.getAttribute('aria-disabled')).toBe('true');
+    const lockedPlayBtns = [...pipDoc.body.querySelectorAll<HTMLButtonElement>('.sw-pip-btn.is-play')];
+    expect(lockedPlayBtns.every((b) => b.disabled)).toBe(true);
+    const lockedQueueItem = pipDoc.body.querySelector<HTMLButtonElement>('[data-testid="pip-queue-item"]')!;
+    expect(lockedQueueItem.disabled).toBe(true);
+    await act(async () => {
+      lockedQueueItem.click();
+    });
+    expect(onSelectUpcomingTrack).not.toHaveBeenCalled();
   });
 });

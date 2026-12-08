@@ -1,4 +1,5 @@
 import {useRef, useState, type CSSProperties} from 'react';
+import {playbackProgressStore} from '../player/playbackProgressStore';
 
 const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 type Edit = {kind: 'pointer' | 'keyboard'; value: number | null};
@@ -20,7 +21,10 @@ export function SeekBar({position, duration, disabled, onSeek}: {
     edit.current = null;
     setPreview(null);
     setScrubbing(false);
-    if (commit && next != null) onSeek(next);
+    if (commit && next != null) {
+      playbackProgressStore.setProgress({position: next});
+      onSeek(next);
+    }
   }
 
   return (
@@ -48,13 +52,16 @@ export function SeekBar({position, duration, disabled, onSeek}: {
         onPointerCancel={(event) => { if (event.isPrimary && edit.current?.kind === 'pointer') finish(false); }}
         onLostPointerCapture={(event) => { if (event.isPrimary && edit.current?.kind === 'pointer') finish(false); }}
         onKeyDown={(event) => {
+          if (disabled) return;
           if (seekKeys.has(event.key) && !edit.current) edit.current = {kind: 'keyboard', value: null};
         }}
-        onKeyUp={(event) => { if (seekKeys.has(event.key) && edit.current?.kind === 'keyboard') finish(true); }}
+        onKeyUp={(event) => { if (!disabled && seekKeys.has(event.key) && edit.current?.kind === 'keyboard') finish(true); }}
         onBlur={() => { if (edit.current?.kind === 'keyboard') finish(true); }}
         onChange={(event) => {
+          if (disabled) return;
           const next = Number(event.currentTarget.value);
           if (!edit.current) {
+            playbackProgressStore.setProgress({position: next});
             onSeek(next);
             return;
           }

@@ -175,7 +175,11 @@ it('limits default development CORS to known local development origins',async()=
     const local = await checkOrigin('http://127.0.0.1:5173');
     expect(local.statusCode).toBe(200);
     expect(local.headers['access-control-allow-origin']).toBe('http://127.0.0.1:5173');
-    expect((await checkOrigin('http://192.168.1.15:5173')).headers['access-control-allow-origin']).toBeUndefined();
+    const lan = await checkOrigin('http://192.168.1.15:5173');
+    expect(lan.statusCode).toBe(200);
+    expect(lan.headers['access-control-allow-origin']).toBe('http://192.168.1.15:5173');
+    expect((await checkOrigin('http://192.168.1.15:5180')).headers['access-control-allow-origin']).toBeUndefined();
+    expect((await checkOrigin('https://evil.example.test')).headers['access-control-allow-origin']).toBeUndefined();
   }finally{await app.close();}
 });
 it('keeps Apple catalog links when Audius fails and drops Apple preview and artwork fields', async () => {
@@ -494,10 +498,60 @@ it('serves active license policies via /api/licenses/policy', async () => {
   try {
     const res = await app.inject({ method: 'GET', url: '/api/licenses/policy' });
     expect(res.statusCode).toBe(200);
+    expect(res.headers['x-ratelimit-limit']).toBe('60');
     const body = res.json();
     expect(body.policies.length).toBe(1);
     expect(body.policies[0].provider).toBe('jamendo');
     expect(body.policies[0].allow_logging).toBe(true);
+  } finally {
+    await app.close();
+  }
+});
+
+it('attaches @fastify/rate-limit headers to /api/ready, /api/licenses/policy (with 60s RAM cache), and /api/analytics/playback-kpi', async () => {
+  let licenseQueryCount = 0;
+  const app = createApp({
+    async ping() {},
+    async insert() { return 0; },
+    async query(sql: string) {
+      if (sql.includes('FROM app.license_policy')) {
+        licenseQueryCount += 1;
+        return {
+          rows: [
+            {
+              provider: 'audius',
+              license_pattern: '%audius.co%',
+              allow_playback: true,
+              allow_logging: false,
+              note: 'Audius policy',
+              reviewed_at: '2026-11-16T12:00:00Z',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+  });
+
+  try {
+    const readyRes = await app.inject({ method: 'GET', url: '/api/ready' });
+    expect(readyRes.statusCode).toBe(200);
+    expect(readyRes.headers['x-ratelimit-limit']).toBe('60');
+
+    const policyRes1 = await app.inject({ method: 'GET', url: '/api/licenses/policy' });
+    const policyRes2 = await app.inject({ method: 'GET', url: '/api/licenses/policy' });
+    expect(policyRes1.statusCode).toBe(200);
+    expect(policyRes2.statusCode).toBe(200);
+    expect(policyRes1.headers['x-ratelimit-limit']).toBe('60');
+    expect(licenseQueryCount).toBe(1);
+
+    const kpiRes = await app.inject({
+      method: 'GET',
+      url: '/api/analytics/playback-kpi',
+      remoteAddress: '127.0.0.1',
+    });
+    expect(kpiRes.statusCode).toBe(200);
+    expect(kpiRes.headers['x-ratelimit-limit']).toBe('30');
   } finally {
     await app.close();
   }

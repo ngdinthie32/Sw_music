@@ -6,7 +6,7 @@ export const JAM_GUEST_NAME_STORAGE_KEY = 'sw_jam_guest_name_v1';
 
 export const JAM_TRACK_GRACE_MS = 3000;
 export const JAM_SEEK_COOLDOWN_MS = 2500;
-export const JAM_DRIFT_THRESHOLD_SEC = 1.5;
+export const JAM_DRIFT_THRESHOLD_SEC = 1.0;
 
 export type JamReactionKind = 'fire' | 'heart' | 'headphones' | 'sparkles';
 export type JamPlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'seek';
@@ -18,9 +18,20 @@ export type JamQueuedTrack = Track & {
 export interface JamParticipant {
   id: string;
   displayName: string;
+  memberTag: string;
+  avatarHue: number;
   isHost: boolean;
   joinedAtMs: number;
   connected: boolean;
+}
+
+export interface JamPendingTrackRequest {
+  requestId: string;
+  participantId: string;
+  displayName: string;
+  memberTag: string;
+  track: JamQueuedTrack;
+  createdAtMs: number;
 }
 
 export interface JamRoomSnapshot {
@@ -32,10 +43,15 @@ export interface JamRoomSnapshot {
   basePositionSec: number;
   serverTimeMs: number;
   upcoming: JamQueuedTrack[];
-  allowGuestControl: boolean;
+  pendingRequests: JamPendingTrackRequest[];
   members: JamParticipant[];
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface JamMemberKickedEvent {
+  participantId: string;
+  code: string;
 }
 
 export interface JamGuestRequestEvent {
@@ -60,6 +76,7 @@ export interface JamReactionEvent {
 export interface StoredJamSession {
   roomCode: string;
   participantId: string;
+  participantToken?: string | null;
   hostToken: string | null;
   guestName: string;
 }
@@ -122,6 +139,10 @@ export function readStoredJamSession(): StoredJamSession | null {
     return {
       roomCode: code,
       participantId,
+      participantToken:
+        typeof parsed.participantToken === 'string' && parsed.participantToken.trim()
+          ? parsed.participantToken.trim()
+          : null,
       hostToken: typeof parsed.hostToken === 'string' && parsed.hostToken.trim() ? parsed.hostToken.trim() : null,
       guestName: typeof parsed.guestName === 'string' ? parsed.guestName.trim() : '',
     };
@@ -194,8 +215,35 @@ export function resolveJamTrackKey(track: Track | null | undefined): string | nu
   return track.id || null;
 }
 
-export function computeTargetPositionSec(room: Pick<JamRoomSnapshot, 'playing' | 'basePositionSec' | 'serverTimeMs'>, nowMs = Date.now()): number {
-  const elapsed = room.playing ? Math.max(0, (nowMs - room.serverTimeMs) / 1000) : 0;
+const snapshotReceivedAtMap = new WeakMap<object, number>();
+
+export function stampJamSnapshot<T extends Pick<JamRoomSnapshot, 'serverTimeMs'>>(
+  room: T,
+  receivedAtLocalMs = Date.now(),
+): T {
+  if (room && typeof room === 'object') {
+    snapshotReceivedAtMap.set(room, receivedAtLocalMs);
+  }
+  return room;
+}
+
+export function computeTargetPositionSec(
+  room: Pick<JamRoomSnapshot, 'playing' | 'basePositionSec' | 'serverTimeMs'> & {
+    receivedAtLocalMs?: number;
+  },
+  nowMs = Date.now(),
+  clockOffsetMs?: number,
+): number {
+  if (!room.playing) {
+    return Math.max(0, room.basePositionSec);
+  }
+  const anchorLocalMs =
+    typeof clockOffsetMs === 'number' && Number.isFinite(clockOffsetMs)
+      ? room.serverTimeMs + clockOffsetMs
+      : typeof room.receivedAtLocalMs === 'number' && Number.isFinite(room.receivedAtLocalMs)
+        ? room.receivedAtLocalMs
+        : (room && typeof room === 'object' ? snapshotReceivedAtMap.get(room) : undefined) ?? room.serverTimeMs;
+  const elapsed = Math.max(0, (nowMs - anchorLocalMs) / 1000);
   return Math.max(0, room.basePositionSec + elapsed);
 }
 
@@ -228,10 +276,11 @@ export class JamListenerSyncGuard {
     localPositionSec: number;
     isBufferingOrLoading: boolean;
     nowMs?: number;
+    clockOffsetMs?: number;
     forceManual?: boolean;
   }): ListenerSyncEvaluation {
     const nowMs = params.nowMs ?? Date.now();
-    const { room, localTrack, localPlaying, localPositionSec, isBufferingOrLoading, forceManual = false } = params;
+    const { room, localTrack, localPlaying, localPositionSec, isBufferingOrLoading, clockOffsetMs, forceManual = false } = params;
 
     if (!room.track) {
       this.lastTrackKey = null;
@@ -245,7 +294,7 @@ export class JamListenerSyncGuard {
 
     const hostKey = resolveJamTrackKey(room.track);
     const localKey = resolveJamTrackKey(localTrack);
-    const targetPosSec = computeTargetPositionSec(room, nowMs);
+    const targetPosSec = computeTargetPositionSec(room, nowMs, clockOffsetMs);
 
     if (!hostKey) {
       return { action: 'none', targetPosSec, shouldPlay: room.playing, shouldSeek: false };
@@ -341,6 +390,7 @@ export interface JamStreamHandlers {
   onSnapshot?: (room: JamRoomSnapshot) => void;
   onMemberJoined?: (room: JamRoomSnapshot) => void;
   onMemberLeft?: (room: JamRoomSnapshot) => void;
+  onMemberKicked?: (ev: JamMemberKickedEvent) => void;
   onGuestRequest?: (req: JamGuestRequestEvent) => void;
   onReaction?: (reaction: JamReactionEvent) => void;
   onRoomEnded?: (reason: string) => void;
@@ -350,9 +400,14 @@ export function connectJamEventStream(
   code: string,
   participantId: string,
   handlers: JamStreamHandlers,
+  participantToken?: string | null,
 ): () => void {
   const cleanCode = normalizeJamCodeInput(code) ?? code;
-  const url = `/api/jam/${encodeURIComponent(cleanCode)}/events?participantId=${encodeURIComponent(participantId)}`;
+  const query = new URLSearchParams({ participantId });
+  if (participantToken && participantToken.trim()) {
+    query.set('token', participantToken.trim());
+  }
+  const url = `/api/jam/${encodeURIComponent(cleanCode)}/events?${query.toString()}`;
 
   if (typeof window !== 'undefined' && typeof window.EventSource === 'function') {
     const es = new window.EventSource(url);
@@ -367,17 +422,25 @@ export function connectJamEventStream(
 
     es.addEventListener('snapshot', (ev) => {
       const data = parseJson<{ room?: JamRoomSnapshot }>(ev as MessageEvent);
-      if (data?.room) handlers.onSnapshot?.(data.room);
+      if (data?.room) handlers.onSnapshot?.(stampJamSnapshot(data.room));
     });
 
     es.addEventListener('member_joined', (ev) => {
       const data = parseJson<{ room?: JamRoomSnapshot }>(ev as MessageEvent);
-      if (data?.room) handlers.onMemberJoined?.(data.room);
+      if (data?.room) handlers.onMemberJoined?.(stampJamSnapshot(data.room));
     });
 
     es.addEventListener('member_left', (ev) => {
       const data = parseJson<{ room?: JamRoomSnapshot }>(ev as MessageEvent);
-      if (data?.room) handlers.onMemberLeft?.(data.room);
+      if (data?.room) handlers.onMemberLeft?.(stampJamSnapshot(data.room));
+    });
+
+    es.addEventListener('member_kicked', (ev) => {
+      const data = parseJson<JamMemberKickedEvent>(ev as MessageEvent);
+      if (data?.participantId) {
+        handlers.onMemberKicked?.(data);
+        es.close();
+      }
     });
 
     es.addEventListener('guest_request', (ev) => {
@@ -415,7 +478,7 @@ export function connectJamEventStream(
       if (res.ok) {
         const data = (await res.json()) as { room?: JamRoomSnapshot };
         if (data.room && !stopped) {
-          handlers.onSnapshot?.(data.room);
+          handlers.onSnapshot?.(stampJamSnapshot(data.room));
         }
       }
     } catch {

@@ -1,5 +1,5 @@
 // apps/web/src/components/DiscoveryView.tsx
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Track } from '@swmusic/contracts';
 import {
   ArrowUpRight,
@@ -18,7 +18,7 @@ import { DailyMixesSection } from './DailyMixesSection';
 import { EqualizerBars } from './EqualizerBars';
 import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
 import { CURATED_ALBUMS, albumTracksToAllPlayable, type AlbumDetailData } from '../data/curatedAlbums';
-import { generateDailyMixes, getTodayDateString } from '../player/dailyMixEngine';
+import { generateDailyMixes, getTodayDateString, normalizeMixTrackKeys } from '../player/dailyMixEngine';
 import { extractArtworkRgb, getDeterministicArtworkRgb, useAdaptiveArtworkRgb } from '../player/artworkColor';
 import {
   DISCOVERY_FILTERS,
@@ -26,7 +26,11 @@ import {
   getTimeOfDayRule,
   type DiscoveryFilter
 } from '../player/dynamicShelfRules';
-import { computePersonalizedRecommendations, loadInteractionSignals } from '../player/personalRecommender';
+import {
+  computePersonalizedRecommendations,
+  getArtistReleaseRadarLocalTracks,
+  loadInteractionSignals,
+} from '../player/personalRecommender';
 import {
   cleanMusicTitle,
   youtubeTrackSelection,
@@ -53,6 +57,33 @@ export interface DiscoveryViewProps {
 
 const FAVORITES_RGB = '79, 70, 229';
 const DAILY_MIX_STORAGE_KEY = 'swmusic.daily-mix.v3';
+const HOME_VISIT_SEED_KEY = 'sw:home_visit_seed_v1';
+const ROLLING_THEMATIC_SHELVES = new Set([
+  'global_hot_trend',
+  'vpop_hot_trend',
+  'indie_viet_chill',
+  'kpop_asian_hits',
+  'pop_dance_energy',
+]);
+
+function getHomeVisitSeed(): number {
+  if ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) {
+    return 0;
+  }
+  if (typeof window === 'undefined' || !window.sessionStorage) {
+    return 0;
+  }
+  try {
+    const raw = window.sessionStorage.getItem(HOME_VISIT_SEED_KEY);
+    const prev = raw ? Number.parseInt(raw, 10) : 0;
+    const nextVisit = Number.isFinite(prev) && prev >= 0 ? prev + 1 : 1;
+    window.sessionStorage.setItem(HOME_VISIT_SEED_KEY, String(nextVisit));
+    const timeStep = Math.floor(Date.now() / (20 * 60 * 1000)) % 97;
+    return nextVisit + timeStep;
+  } catch {
+    return 0;
+  }
+}
 
 const ARTIST_SHELF_MATCHERS: Record<string, string[]> = {
   doja_cat_hits: ['doja cat'],
@@ -271,7 +302,7 @@ function ShelfCarousel({
   );
 }
 
-export function DiscoveryView({
+export const DiscoveryView = memo(function DiscoveryView({
   tracks = [],
   user = null,
   favorites = [],
@@ -292,8 +323,17 @@ export function DiscoveryView({
   const [expandedShelves, setExpandedShelves] = useState<Record<string, boolean>>({});
   const [shelfFreshTracks, setShelfFreshTracks] = useState<Record<string, Track[]>>({});
 
+  const visitSeed = useMemo(() => getHomeVisitSeed(), []);
   const timeRule = useMemo(() => getTimeOfDayRule(), []);
-  const recentTrackIds = useMemo(() => recentPlayed.map((t) => t.id), [recentPlayed]);
+  const recentTrackIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const t of recentPlayed) {
+      for (const k of normalizeMixTrackKeys(t.id, t.youtube_id)) {
+        set.add(k);
+      }
+    }
+    return [...set];
+  }, [recentPlayed]);
 
   const currentAccountId = user?.id ?? null;
   const favoritesKey = useMemo(() => favorites.map((t) => t.id).join(','), [favorites]);
@@ -307,8 +347,11 @@ export function DiscoveryView({
     recentPlayed,
     signals: loadInteractionSignals(currentAccountId ?? 'guest'),
   }));
+  const [liveProfileSnapshot, setLiveProfileSnapshot] = useState(() => profileSnapshot);
 
   const [personalizedExcludedIds, setPersonalizedExcludedIds] = useState<string[]>([]);
+  const [radarExcludedIds, setRadarExcludedIds] = useState<string[]>([]);
+  const [radarOnlineTracks, setRadarOnlineTracks] = useState<Track[]>([]);
 
   useEffect(() => {
     const accountChanged = prevAccountIdRef.current !== currentAccountId;
@@ -321,12 +364,16 @@ export function DiscoveryView({
       prevRecentSigRef.current = recentSignature;
       awaitingAccountRecentRef.current = !recentChanged;
       setPersonalizedExcludedIds([]);
+      setRadarExcludedIds([]);
+      setRadarOnlineTracks([]);
       setShelfSeeds({});
       setShelfFreshTracks({});
-      setProfileSnapshot({
+      const nextSnap = {
         recentPlayed,
         signals: loadInteractionSignals(currentAccountId ?? 'guest'),
-      });
+      };
+      setProfileSnapshot(nextSnap);
+      setLiveProfileSnapshot(nextSnap);
       return;
     }
 
@@ -334,20 +381,35 @@ export function DiscoveryView({
       awaitingAccountRecentRef.current = false;
       prevRecentSigRef.current = recentSignature;
       prevFavoritesKeyRef.current = favoritesKey;
-      setProfileSnapshot({
+      const nextSnap = {
         recentPlayed,
         signals: loadInteractionSignals(currentAccountId ?? 'guest'),
-      });
+      };
+      setProfileSnapshot(nextSnap);
+      setLiveProfileSnapshot(nextSnap);
       return;
     }
 
     if (favoritesChanged) {
       prevFavoritesKeyRef.current = favoritesKey;
       prevRecentSigRef.current = recentSignature;
-      setProfileSnapshot({
+      const nextSnap = {
         recentPlayed,
         signals: loadInteractionSignals(currentAccountId ?? 'guest'),
-      });
+      };
+      setProfileSnapshot(nextSnap);
+      setLiveProfileSnapshot(nextSnap);
+      return;
+    }
+
+    if (recentChanged) {
+      prevRecentSigRef.current = recentSignature;
+      const nextSnap = {
+        recentPlayed,
+        signals: loadInteractionSignals(currentAccountId ?? 'guest'),
+      };
+      setLiveProfileSnapshot(nextSnap);
+      setProfileSnapshot((prev) => (prev.recentPlayed.length === 0 ? nextSnap : prev));
       return;
     }
 
@@ -360,34 +422,168 @@ export function DiscoveryView({
       favorites,
       recentPlayed: profileSnapshot.recentPlayed,
       catalog: ALL_CURATED_SHELVES,
-      seed: shelfSeeds['user_personalized_mix'] ?? 0,
+      seed: (shelfSeeds['user_personalized_mix'] ?? 0) + visitSeed,
       excludeTrackIds: personalizedExcludedIds,
       interactionSignals: profileSnapshot.signals,
     });
-  }, [user, favorites, profileSnapshot, shelfSeeds, personalizedExcludedIds]);
+  }, [user, favorites, profileSnapshot, shelfSeeds, visitSeed, personalizedExcludedIds]);
+
+  const livePersonalized = useMemo(() => {
+    if (liveProfileSnapshot === profileSnapshot) return personalized;
+    return computePersonalizedRecommendations({
+      user,
+      favorites,
+      recentPlayed: liveProfileSnapshot.recentPlayed,
+      catalog: ALL_CURATED_SHELVES,
+      seed: (shelfSeeds['user_personalized_mix'] ?? 0) + visitSeed,
+      excludeTrackIds: personalizedExcludedIds,
+      interactionSignals: liveProfileSnapshot.signals,
+    });
+  }, [
+    liveProfileSnapshot,
+    profileSnapshot,
+    personalized,
+    user,
+    favorites,
+    shelfSeeds,
+    visitSeed,
+    personalizedExcludedIds,
+  ]);
+
+  const radarArtists = useMemo(() => livePersonalized.topArtists.slice(0, 4), [livePersonalized.topArtists]);
+  const radarArtistsKey = radarArtists.join(',');
+  const radarVariant = ((shelfSeeds['artist_release_radar'] ?? 0) + visitSeed) % 10;
+
+  useEffect(() => {
+    if (!radarArtistsKey) {
+      setRadarOnlineTracks([]);
+      return;
+    }
+    if (typeof fetch !== 'function') return;
+
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/recommendations/artist-radar?artists=${encodeURIComponent(radarArtistsKey)}&variant=${radarVariant}`,
+          { signal: controller.signal }
+        );
+        if (controller.signal.aborted || !res.ok) return;
+        const data = (await res.json()) as { ok?: boolean; items?: Track[] } | null;
+        if (controller.signal.aborted || !data?.ok || !Array.isArray(data.items)) return;
+        const cleanOnline = data.items
+          .filter((item): item is Track => Boolean(item && item.id && isCleanSingleTrack(item)))
+          .map((item) => ({ ...item, analytics_allowed: false as const }));
+        setRadarOnlineTracks(cleanOnline);
+      } catch {
+        // Fail silently when offline, aborted, or endpoint unavailable
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [radarArtistsKey, radarVariant]);
+
+  const artistReleaseRadarShelf = useMemo<CuratedShelfData | null>(() => {
+    if (radarArtists.length === 0) return null;
+
+    const localTracks = getArtistReleaseRadarLocalTracks({
+      topArtists: radarArtists,
+      recentTrackIds,
+      excludeTrackIds: radarExcludedIds,
+      variant: radarVariant,
+      limit: 12,
+    });
+
+    const excludedSet = new Set(radarExcludedIds);
+    const recentSet = new Set(recentTrackIds);
+    const matchesAnyKey = (track: Track, set: ReadonlySet<string>) =>
+      normalizeMixTrackKeys(track.id, track.youtube_id).some((k) => set.has(k));
+
+    const freshOnline = radarOnlineTracks.filter(
+      (t) => !matchesAnyKey(t, excludedSet) && !matchesAnyKey(t, recentSet)
+    );
+    const fallbackOnline = radarOnlineTracks.filter(
+      (t) => matchesAnyKey(t, excludedSet) || matchesAnyKey(t, recentSet)
+    );
+
+    const merged: Track[] = [];
+    const seenIds = new Set<string>();
+    const seenTitles = new Set<string>();
+    const pushUnique = (list: readonly Track[]) => {
+      for (const track of list) {
+        if (merged.length >= 12) break;
+        const keys = normalizeMixTrackKeys(track.id, track.youtube_id);
+        if (keys.some((k) => seenIds.has(k))) continue;
+        const normTitle = normalizeArtistText(track.title);
+        if (normTitle && seenTitles.has(normTitle)) continue;
+        for (const k of keys) seenIds.add(k);
+        if (normTitle) seenTitles.add(normTitle);
+        merged.push(track);
+      }
+    };
+
+    pushUnique(freshOnline);
+    pushUnique(localTracks);
+    pushUnique(fallbackOnline);
+
+    if (merged.length === 0) return null;
+
+    return {
+      id: 'artist_release_radar',
+      title: 'Mới phát hành từ nghệ sĩ bạn nghe',
+      subtitle: `Khám phá từ ${radarArtists.slice(0, 3).join(', ')} và các nghệ sĩ cùng gu`,
+      tracks: merged,
+    };
+  }, [radarArtists, radarOnlineTracks, recentTrackIds, radarExcludedIds, radarVariant]);
+
+  const effectiveShelfSeeds = useMemo(() => {
+    if (visitSeed <= 0) return shelfSeeds;
+    const next: Record<string, number> = { ...shelfSeeds };
+    for (const shelf of ALL_CURATED_SHELVES) {
+      if (next[shelf.id] === undefined) {
+        next[shelf.id] = visitSeed;
+      }
+    }
+    return next;
+  }, [shelfSeeds, visitSeed]);
 
   const curatedShelves = useMemo(() => {
     return filterAndOrderShelves({
       shelves: ALL_CURATED_SHELVES,
       filter,
       timeRule,
-      shelfSeeds
+      shelfSeeds: effectiveShelfSeeds,
     });
-  }, [filter, timeRule, shelfSeeds]);
+  }, [filter, timeRule, effectiveShelfSeeds]);
 
   const displayShelves = useMemo(() => {
     const list: CuratedShelfData[] = [];
-    if (personalized.hasProfile) {
+    const hasLiveProfile = personalized.hasProfile || livePersonalized.hasProfile;
+    if (hasLiveProfile) {
       if (filter === 'all') {
         if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
           list.push(personalized.madeForYouShelf);
+        }
+        if (artistReleaseRadarShelf && artistReleaseRadarShelf.tracks.length > 0) {
+          list.push(artistReleaseRadarShelf);
+        }
+        if (livePersonalized.artistSpotlightShelf && livePersonalized.artistSpotlightShelf.tracks.length > 0) {
+          list.push(livePersonalized.artistSpotlightShelf);
         }
       } else if (filter === 'for_you') {
         if (personalized.madeForYouShelf && personalized.madeForYouShelf.tracks.length > 0) {
           list.push(personalized.madeForYouShelf);
         }
-        if (personalized.recentShelf && personalized.recentShelf.tracks.length > 0) {
-          list.push(personalized.recentShelf);
+        if (artistReleaseRadarShelf && artistReleaseRadarShelf.tracks.length > 0) {
+          list.push(artistReleaseRadarShelf);
+        }
+        if (livePersonalized.artistSpotlightShelf && livePersonalized.artistSpotlightShelf.tracks.length > 0) {
+          list.push(livePersonalized.artistSpotlightShelf);
+        }
+        if (livePersonalized.recentShelf && livePersonalized.recentShelf.tracks.length > 0) {
+          list.push(livePersonalized.recentShelf);
         }
       }
     }
@@ -396,14 +592,36 @@ export function DiscoveryView({
       list.push(...curatedShelves);
     }
 
+    const recentSet = visitSeed > 0 ? new Set(recentTrackIds) : null;
     return list.map((shelf) => {
       const fresh = shelfFreshTracks[shelf.id];
       if (fresh && fresh.length > 0) {
         return { ...shelf, tracks: fresh };
       }
+      if (visitSeed > 0 && ROLLING_THEMATIC_SHELVES.has(shelf.id)) {
+        const candidates = getCuratedCandidatesForShelf(shelf.id);
+        if (candidates.length > 0) {
+          const unplayed = recentSet
+            ? candidates.filter((t) => !normalizeMixTrackKeys(t.id, t.youtube_id).some((k) => recentSet.has(k)))
+            : candidates;
+          const pool = unplayed.length >= 10 ? unplayed : candidates;
+          const offset = (visitSeed * 4) % pool.length;
+          const rotated = offset > 0 ? [...pool.slice(offset), ...pool.slice(0, offset)] : pool;
+          return { ...shelf, tracks: rotated.slice(0, 10) };
+        }
+      }
       return shelf;
     });
-  }, [personalized, filter, curatedShelves, shelfFreshTracks]);
+  }, [
+    personalized,
+    livePersonalized,
+    artistReleaseRadarShelf,
+    filter,
+    curatedShelves,
+    shelfFreshTracks,
+    visitSeed,
+    recentTrackIds,
+  ]);
 
   const quickPickItems = useMemo<QuickPickItem[]>(() => {
     const items: QuickPickItem[] = [];
@@ -466,8 +684,7 @@ export function DiscoveryView({
       if (recentAlbumIds.length >= 2) break;
     }
 
-    const preferredAlbumIds = [
-      ...recentAlbumIds,
+    const defaultFeaturedIds = [
       'album_giua_mot_van_nguoi',
       'album_loichoi',
       'album_citopia',
@@ -475,15 +692,34 @@ export function DiscoveryView({
       'album_rosie',
       'album_starboy',
     ];
-    const orderedAlbums: AlbumDetailData[] = [];
-    for (const id of preferredAlbumIds) {
+    const recentAlbums: AlbumDetailData[] = [];
+    for (const id of recentAlbumIds) {
       const found = CURATED_ALBUMS.find((a) => a.release_id === id);
-      if (found && !orderedAlbums.includes(found)) orderedAlbums.push(found);
+      if (found && !recentAlbums.includes(found)) recentAlbums.push(found);
+    }
+
+    const fallbackPool: AlbumDetailData[] = [];
+    for (const id of defaultFeaturedIds) {
+      const found = CURATED_ALBUMS.find((a) => a.release_id === id);
+      if (found && !recentAlbums.includes(found) && !fallbackPool.includes(found)) {
+        fallbackPool.push(found);
+      }
     }
     for (const album of CURATED_ALBUMS) {
-      if (orderedAlbums.length >= 10) break;
-      if (!orderedAlbums.includes(album)) orderedAlbums.push(album);
+      if (!recentAlbums.includes(album) && !fallbackPool.includes(album)) {
+        fallbackPool.push(album);
+      }
     }
+
+    const rotatedFallback =
+      visitSeed > 0 && fallbackPool.length > 1
+        ? (() => {
+            const offset = visitSeed % fallbackPool.length;
+            return [...fallbackPool.slice(offset), ...fallbackPool.slice(0, offset)];
+          })()
+        : fallbackPool;
+
+    const orderedAlbums: AlbumDetailData[] = [...recentAlbums, ...rotatedFallback].slice(0, 10);
 
     for (const album of orderedAlbums) {
       if (items.length >= 8) break;
@@ -513,7 +749,7 @@ export function DiscoveryView({
     }
 
     return items.slice(0, 8);
-  }, [favorites, onPlayAlbum, onPlayAudio, onPlayRadio, onPlayYouTube, recentPlayed, recentTrackIds, user]);
+  }, [favorites, onPlayAlbum, onPlayAudio, onPlayRadio, onPlayYouTube, recentPlayed, recentTrackIds, user, visitSeed]);
 
   // Adaptive top wash: defaults to active track artwork or first Quick-Pick item, crossfades on hover
   const defaultWashItem = quickPickItems[0];
@@ -570,19 +806,38 @@ export function DiscoveryView({
     if (shelfId === 'user_personalized_mix') {
       const currentShelf = displayShelves.find((s) => s.id === shelfId);
       const currentKeys = (currentShelf?.tracks ?? []).flatMap((t) =>
-        t.youtube_id && t.youtube_id !== t.id ? [t.id, t.youtube_id] : [t.id]
+        normalizeMixTrackKeys(t.id, t.youtube_id)
       );
       setPersonalizedExcludedIds((prev) => {
-        const merged = Array.from(new Set([...prev, ...currentKeys]));
+        const merged = Array.from(new Set([...prev, ...currentKeys, ...recentTrackIds]));
         const excludedSet = new Set(merged);
         const remainingCount = PERSONALIZED_CANDIDATE_KEYS.filter(
           (item) => !excludedSet.has(item.id) && (!item.yt || !excludedSet.has(item.yt))
         ).length;
         return remainingCount >= 10 ? merged : currentKeys;
       });
-      setProfileSnapshot({
+      const nextSnap = {
         recentPlayed,
         signals: loadInteractionSignals(currentAccountId ?? 'guest'),
+      };
+      setProfileSnapshot(nextSnap);
+      setLiveProfileSnapshot(nextSnap);
+      setShelfFreshTracks((prev) => {
+        const next = { ...prev };
+        delete next[shelfId];
+        return next;
+      });
+      return;
+    }
+
+    if (shelfId === 'artist_release_radar') {
+      const currentShelf = displayShelves.find((s) => s.id === shelfId);
+      const currentKeys = (currentShelf?.tracks ?? []).flatMap((t) =>
+        normalizeMixTrackKeys(t.id, t.youtube_id)
+      );
+      setRadarExcludedIds((prev) => {
+        const merged = Array.from(new Set([...prev, ...currentKeys, ...recentTrackIds]));
+        return merged.length > 60 ? currentKeys : merged;
       });
       setShelfFreshTracks((prev) => {
         const next = { ...prev };
@@ -604,12 +859,20 @@ export function DiscoveryView({
     const currentShelf = displayShelves.find((s) => s.id === shelfId);
     const currentKeys = new Set<string>();
     for (const track of currentShelf?.tracks ?? []) {
-      currentKeys.add(track.id);
-      if (track.youtube_id) currentKeys.add(track.youtube_id);
+      for (const k of normalizeMixTrackKeys(track.id, track.youtube_id)) {
+        currentKeys.add(k);
+      }
     }
+    const recentSet = new Set(recentTrackIds);
+    const hasMatchInSet = (t: Track, set: ReadonlySet<string>) =>
+      normalizeMixTrackKeys(t.id, t.youtube_id).some((k) => set.has(k));
+
     const candidates = getCuratedCandidatesForShelf(shelfId);
-    const fresh = candidates.filter((t) => !currentKeys.has(t.id) && (!t.youtube_id || !currentKeys.has(t.youtube_id)));
-    const pool = fresh.length >= 6 ? fresh : candidates;
+    const notShown = candidates.filter((t) => !hasMatchInSet(t, currentKeys));
+    const basePool = notShown.length >= 6 ? notShown : candidates;
+    const unplayed = basePool.filter((t) => !hasMatchInSet(t, recentSet));
+    const played = basePool.filter((t) => hasMatchInSet(t, recentSet));
+    const pool = unplayed.length >= 10 ? unplayed : [...unplayed, ...played];
 
     const offset = (nextSeed * 6) % Math.max(1, pool.length);
     const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
@@ -777,6 +1040,7 @@ export function DiscoveryView({
         <DailyMixesSection
           onPlayYouTube={onPlayYouTube}
           recentTrackIds={recentTrackIds}
+          accountId={currentAccountId}
           activeQueueName={activeQueueName}
           activeTrackId={activeTrackId}
           activePlaying={activePlaying}
@@ -811,6 +1075,7 @@ export function DiscoveryView({
             const isExpanded = Boolean(expandedShelves[shelf.id]);
             const isPersonalized =
               shelf.id === 'user_personalized_mix' ||
+              shelf.id === 'artist_release_radar' ||
               shelf.id.startsWith('spotlight_') ||
               shelf.id === 'recently_played_shelf';
 
@@ -959,4 +1224,4 @@ export function DiscoveryView({
       )}
     </div>
   );
-}
+});

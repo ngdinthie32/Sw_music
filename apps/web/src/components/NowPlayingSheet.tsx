@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   Check,
   ChevronDown,
-  Clock,
   Disc3,
   Heart,
   Link2,
@@ -18,44 +17,43 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { resolveOfficialYouTubeId, type Track } from '@swmusic/contracts';
 import { CURATED_ALBUMS } from '../data/curatedAlbums';
 import { useAdaptiveArtworkRgb } from '../player/artworkColor';
-import { getPrimaryArtistHref } from '../player/artistDirectory';
+import { buildArtistProfilePath, getPrimaryArtistHref } from '../player/artistDirectory';
 import { player } from '../player/engine';
-import { lyricsStore, useTrackLyricsState } from '../player/lyricsStore';
+import { findActiveLyricIndex, lyricsStore, useTrackLyricsState } from '../player/lyricsStore';
+import {
+  extractTrackYouTubeVideoId,
+  resolveLyricsSyncTiming,
+  useCachedIntroOutroBounds,
+} from '../player/mvSkipStore';
 import {
   addTrackToPersonalPlaylist,
   createInstantPersonalPlaylist,
   isTrackInPersonalPlaylist,
   type UserPlaylist,
 } from '../player/personalPlaylists';
-import { playbackProgressStore, useDiscretePlayerState, usePlaybackProgress } from '../player/playbackProgressStore';
-import { buildTrackShareUrl, formatShareTimestamp, isShareableTrack } from '../player/shareLinks';
+import { useDiscretePlayerState, usePlaybackProgress, usePlaybackProgressSelector } from '../player/playbackProgressStore';
+import { buildTrackShareUrl } from '../player/shareLinks';
 import { cleanMusicTitle } from '../player/trackSources';
 import type { RepeatMode } from '../player/queueTransport';
 import { AttributionBadge } from './AttributionBadge';
-import { CrossfadeArtwork } from './CrossfadeArtwork';
+import { CrossfadeArtwork, resolveHighResTrackArtwork } from './CrossfadeArtwork';
 import { MarqueeText } from './MarqueeText';
 import { SeekBar } from './SeekBar';
 import { SyncedLyricsView } from './SyncedLyricsView';
+import { stripRedundantArtistPrefix } from './useUnifiedSearch';
 
 function resolveTrackArt(track: Track | null | undefined): { url?: string; isYt: boolean } {
-  if (!track) return { url: undefined, isYt: false };
-  const isYt = track.provider === 'youtube'
-    || Boolean(track.youtube_id)
-    || track.id.startsWith('yt-')
-    || Boolean(track.artwork_url?.includes('i.ytimg.com'));
-  if (track.artwork_url) return { url: track.artwork_url, isYt };
-  const ytId = track.youtube_id || (track.id.startsWith('yt-') ? track.id.slice(3) : '');
-  if (ytId) return { url: `https://i.ytimg.com/vi/${resolveOfficialYouTubeId(ytId)}/hqdefault.jpg`, isYt: true };
-  return { url: undefined, isYt };
+  const { url, isYt } = resolveHighResTrackArtwork(track);
+  return { url: url ?? undefined, isYt };
 }
 
 function NowPlayingProgress({
@@ -63,12 +61,14 @@ function NowPlayingProgress({
   propPosition,
   propDuration,
   hasTrack,
+  disabled = false,
   onSeek,
 }: {
   mediaId?: string;
   propPosition?: number;
   propDuration?: number;
   hasTrack: boolean;
+  disabled?: boolean;
   onSeek: (seconds: number) => void;
 }) {
   const storeProgress = usePlaybackProgress();
@@ -79,8 +79,11 @@ function NowPlayingProgress({
       key={mediaId}
       position={resolvedPos}
       duration={resolvedDur}
-      disabled={!hasTrack || resolvedDur <= 0}
-      onSeek={onSeek}
+      disabled={disabled || !hasTrack || resolvedDur <= 0}
+      onSeek={(seconds) => {
+        if (disabled) return;
+        onSeek(seconds);
+      }}
     />
   );
 }
@@ -97,22 +100,49 @@ function SheetLyricsPreviewCard({
   onOpenLyrics: () => void;
 }) {
   const { entry, offsetSec } = useTrackLyricsState(track);
-  const storeProgress = usePlaybackProgress();
-  const position = propPosition !== undefined ? propPosition : storeProgress.position;
-  const duration = propDuration !== undefined ? propDuration : storeProgress.duration;
+  const quantizedPos = usePlaybackProgressSelector((s) => Math.floor(s.position * 4) / 4);
+  const quantizedDur = usePlaybackProgressSelector((s) => Math.round(s.duration));
+  const position = propPosition !== undefined ? propPosition : quantizedPos;
+  const duration = propDuration !== undefined ? propDuration : quantizedDur;
+  const prevActiveIdxRef = useRef(-1);
   const effectiveDuration = duration > 0
     ? duration
     : (track?.duration_ms ? Math.round(track.duration_ms / 1000) : 0);
+  const ytVideoId = extractTrackYouTubeVideoId(track);
+  const { introEnd, outroStart } = useCachedIntroOutroBounds(ytVideoId, effectiveDuration);
 
   useEffect(() => {
     if (!track) return;
     void lyricsStore.ensureLyrics(track, effectiveDuration);
   }, [track?.id, track?.title, track?.artist]);
 
-  const effectiveTime = position + offsetSec;
+  useEffect(() => {
+    if (!track || !(effectiveDuration > 0)) return;
+    if (
+      entry.fetchedWithoutDuration
+      && typeof entry.matchedDurationSec === 'number'
+      && entry.matchedDurationSec > 0
+      && Math.abs(entry.matchedDurationSec - effectiveDuration) > 5
+      && !lyricsStore.hasDurationRefetched(track.id)
+    ) {
+      lyricsStore.markDurationRefetched(track.id);
+      void lyricsStore.ensureLyrics(track, effectiveDuration, { force: true });
+    }
+  }, [track, effectiveDuration, entry.fetchedWithoutDuration, entry.matchedDurationSec]);
+
+  const { effectiveTime } = resolveLyricsSyncTiming({
+    isYouTube: Boolean(ytVideoId),
+    introEnd,
+    outroStart,
+    matchedDurationSec: entry.matchedDurationSec,
+    effectiveDurationSec: effectiveDuration,
+    positionSec: position,
+    manualOffsetSec: offsetSec,
+  });
   const activeIndex = entry.status === 'synced'
-    ? entry.lines.reduce((acc, line, idx) => (line.time <= effectiveTime ? idx : acc), -1)
+    ? findActiveLyricIndex(entry.lines, effectiveTime, prevActiveIdxRef.current)
     : -1;
+  prevActiveIdxRef.current = activeIndex;
 
   const syncedWindow = useMemo(() => {
     if (entry.status !== 'synced' || entry.lines.length === 0) return [];
@@ -215,6 +245,7 @@ interface NowPlayingSheetProps {
   onOpenLyrics?: () => void;
   onOpenQueue?: () => void;
   jamActive?: boolean;
+  jamListenerLocked?: boolean;
   onOpenJam?: () => void;
   onOpenShareStudio?: () => void;
   userId?: string | null;
@@ -226,33 +257,6 @@ interface NowPlayingSheetProps {
   onDismissSheets?: () => void;
   onNotify?: (message: string) => void;
   onPlaylistChanged?: () => void;
-}
-
-function SheetCopyTimestampItem({
-  track,
-  propPosition,
-  onCopyAtTime,
-}: {
-  track: Track | null | undefined;
-  propPosition?: number;
-  onCopyAtTime: (seconds: number, label: string) => void;
-}) {
-  const storeProgress = usePlaybackProgress();
-  const currentSec = propPosition !== undefined ? propPosition : storeProgress.position;
-  const label = formatShareTimestamp(currentSec);
-  const shareable = isShareableTrack(track);
-  if (!shareable) return null;
-
-  return (
-    <button
-      type="button"
-      className="sheet-action-item"
-      onClick={() => onCopyAtTime(currentSec, label)}
-    >
-      <Clock size={20} aria-hidden="true" />
-      <span>Sao chép liên kết tại mốc hiện tại ({label})</span>
-    </button>
-  );
 }
 
 const repeatLabels: Record<RepeatMode, string> = {
@@ -287,6 +291,7 @@ export function NowPlayingSheet({
   onOpenLyrics,
   onOpenQueue,
   jamActive = false,
+  jamListenerLocked = false,
   onOpenJam,
   onOpenShareStudio,
   userId = null,
@@ -363,11 +368,13 @@ export function NowPlayingSheet({
   if (!isOpen) return null;
 
   const displayTitle = activeTrack
-    ? (cleanMusicTitle(activeTrack.title) || activeTrack.title)
+    ? stripRedundantArtistPrefix(cleanMusicTitle(activeTrack.title) || activeTrack.title, activeTrack.artist)
     : 'Chưa chọn bài';
   const displayArtist = activeTrack?.artist ?? 'SW Music';
   const nextArt = resolveTrackArt(nextTrack);
-  const nextDisplayTitle = nextTrack ? (cleanMusicTitle(nextTrack.title) || nextTrack.title) : '';
+  const nextDisplayTitle = nextTrack
+    ? stripRedundantArtistPrefix(cleanMusicTitle(nextTrack.title) || nextTrack.title, nextTrack.artist)
+    : '';
 
   const providerName = activeTrack?.provider === 'youtube'
     ? 'YouTube'
@@ -381,11 +388,13 @@ export function NowPlayingSheet({
             ? 'SW Music'
             : '';
 
-  const playingFromText = sourceLabel
-    ? `Đang phát từ ${sourceLabel}`
-    : providerName
-      ? `Đang phát từ ${providerName}`
-      : 'Đang phát';
+  const playingFromText = jamListenerLocked
+    ? 'Đồng bộ cùng Chủ phòng'
+    : sourceLabel
+      ? `Đang phát từ ${sourceLabel}`
+      : providerName
+        ? `Đang phát từ ${providerName}`
+        : 'Đang phát';
 
   const closeActionMenu = () => {
     setActionMenuOpen(false);
@@ -401,6 +410,7 @@ export function NowPlayingSheet({
   };
 
   const handleArtPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (jamListenerLocked) return;
     if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     artSwipeRef.current = {
       pointerId: event.pointerId,
@@ -451,8 +461,8 @@ export function NowPlayingSheet({
     }
   };
 
-  const handleCopyTrackLink = async (startSec?: number, timeLabel?: string) => {
-    const deepShareUrl = buildTrackShareUrl(activeTrack, startSec);
+  const handleCopyTrackLink = async () => {
+    const deepShareUrl = buildTrackShareUrl(activeTrack, 0);
     const rawYt = activeTrack?.youtube_id
       || (activeTrack?.id.startsWith('yt-') ? activeTrack.id.slice(3) : '');
     const shareUrl = deepShareUrl
@@ -465,14 +475,12 @@ export function NowPlayingSheet({
       }
     } catch {}
     closeActionMenu();
-    onNotify?.(
-      timeLabel
-        ? `Đã sao chép liên kết tại mốc ${timeLabel}.`
-        : 'Đã sao chép liên kết.',
-    );
+    onNotify?.('Đã sao chép liên kết bài hát.');
   };
 
-  const artistHref = activeTrack ? getPrimaryArtistHref(activeTrack.artist) : null;
+  const artistHref = activeTrack
+    ? (getPrimaryArtistHref(activeTrack.artist) ?? buildArtistProfilePath(activeTrack.artist))
+    : null;
 
   const handleSelectAddToPlaylist = () => {
     if (!userId) {
@@ -610,6 +618,7 @@ export function NowPlayingSheet({
             propPosition={propPosition}
             propDuration={propDuration}
             hasTrack={Boolean(activeTrack)}
+            disabled={jamListenerLocked}
             onSeek={handleSeek}
           />
 
@@ -620,7 +629,7 @@ export function NowPlayingSheet({
               aria-label="Xáo trộn"
               aria-pressed={shuffle}
               data-active={shuffle}
-              disabled={!onToggleShuffle}
+              disabled={jamListenerLocked || !onToggleShuffle}
               onClick={onToggleShuffle}
             >
               <Shuffle size={20} aria-hidden="true" />
@@ -630,7 +639,7 @@ export function NowPlayingSheet({
               className="ctrl-btn"
               aria-label="Bài trước"
               onClick={prev}
-              disabled={!activeTrack || !prev}
+              disabled={jamListenerLocked || !activeTrack || !prev}
             >
               <SkipBack size={26} aria-hidden="true" />
             </button>
@@ -639,7 +648,7 @@ export function NowPlayingSheet({
               className={`ctrl-btn ctrl-btn-play${loading ? ' is-loading' : ''}`}
               aria-label={loading ? 'Đang tải' : isPlaying ? 'Tạm dừng' : 'Phát'}
               data-loading={loading ? 'true' : undefined}
-              disabled={!activeTrack || loading}
+              disabled={jamListenerLocked || !activeTrack || loading}
               onClick={onTogglePlayback}
             >
               {isPlaying ? (
@@ -653,7 +662,7 @@ export function NowPlayingSheet({
               className="ctrl-btn"
               aria-label="Bài tiếp theo"
               onClick={next}
-              disabled={!activeTrack || !next}
+              disabled={jamListenerLocked || !activeTrack || !next}
             >
               <SkipForward size={26} aria-hidden="true" />
             </button>
@@ -662,7 +671,7 @@ export function NowPlayingSheet({
               className="ctrl-btn player-mode-btn"
               aria-label={repeatLabels[repeat]}
               data-active={repeat !== 'off'}
-              disabled={!onCycleRepeat}
+              disabled={jamListenerLocked || !onCycleRepeat}
               onClick={onCycleRepeat}
             >
               {repeat === 'one' ? <Repeat1 size={20} aria-hidden="true" /> : <Repeat size={20} aria-hidden="true" />}
@@ -718,7 +727,9 @@ export function NowPlayingSheet({
               type="button"
               className="np-next-row sheet-next-row"
               aria-label={`Phát tiếp theo ${nextDisplayTitle} của ${nextTrack.artist}`}
+              disabled={jamListenerLocked}
               onClick={() => {
+                if (jamListenerLocked) return;
                 if (onPlayNextTrack) {
                   onPlayNextTrack();
                 } else if (next) {
@@ -779,7 +790,6 @@ export function NowPlayingSheet({
           <div
             className="sheet-action-panel"
             role="dialog"
-            aria-modal="true"
             aria-label="Menu hành động bài đang phát"
           >
             <div className="sheet-action-grab" aria-hidden="true" />
@@ -897,7 +907,7 @@ export function NowPlayingSheet({
                     }}
                   >
                     <User size={20} aria-hidden="true" />
-                    <span>Xem nghệ sĩ</span>
+                    <span>Đi tới nghệ sĩ</span>
                   </button>
                 )}
 
@@ -965,8 +975,8 @@ export function NowPlayingSheet({
                       onOpenShareStudio();
                     }}
                   >
-                    <Sparkles size={20} aria-hidden="true" />
-                    <span>Tạo thẻ lời bài hát / Chia sẻ</span>
+                    <Share2 size={20} aria-hidden="true" />
+                    <span>Chia sẻ lời bài hát</span>
                   </button>
                 )}
 
@@ -979,12 +989,6 @@ export function NowPlayingSheet({
                   <Link2 size={20} aria-hidden="true" />
                   <span>Sao chép liên kết bài hát</span>
                 </button>
-
-                <SheetCopyTimestampItem
-                  track={activeTrack}
-                  propPosition={propPosition ?? playbackProgressStore.getSnapshot().position}
-                  onCopyAtTime={(sec, label) => void handleCopyTrackLink(sec, label)}
-                />
               </div>
             )}
 

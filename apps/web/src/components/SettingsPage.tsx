@@ -1,5 +1,9 @@
 import { BarChart3 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import {
+  setAutoSkipSilenceEnabled,
+  useAutoSkipSilenceEnabled,
+} from '../player/mvSkipStore';
 
 export interface SettingsTelemetryState {
   consent?: { enabled: boolean; eligible: boolean; policyVersion: string };
@@ -24,6 +28,8 @@ export function SettingsPage({
   onExtendedPlayerChange,
   supportLink,
 }: SettingsPageProps) {
+  const autoSkipSilence = useAutoSkipSilenceEnabled();
+
   return (
     <>
       <h1 style={{ fontSize: '28px', fontWeight: 700, margin: '0 0 20px' }}>
@@ -81,6 +87,14 @@ export function SettingsPage({
             onChange={(event) => onExtendedPlayerChange(event.currentTarget.checked)}
           />{' '}
           Hiện màn hình đang phát và lời bài hát
+        </label>
+        <label style={{ display: 'block', marginTop: '10px' }}>
+          <input
+            type="checkbox"
+            checked={autoSkipSilence}
+            onChange={(event) => setAutoSkipSilenceEnabled(event.currentTarget.checked)}
+          />{' '}
+          Tự động bỏ đoạn dạo/kết thừa trên MV
         </label>
       </section>
       <section className="settings-panel">

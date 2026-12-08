@@ -1,5 +1,6 @@
 import {argon2, createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
+import {isDevLanOriginMatch} from './runtimeConfig';
 import {expectedTelemetryAccount, isLocalTelemetryRequest, readTelemetryKey, telemetryPolicyVersion} from './telemetryPrivacy';
 
 export type AccountQuery = (sql: string, params?: unknown[]) => Promise<{rows: unknown[]}>;
@@ -11,7 +12,6 @@ const passwordVersion = 'argon2id-v1';
 const dummyPasswordHash = `${passwordVersion}:${Buffer.alloc(16).toString('base64url')}:${Buffer.alloc(32).toString('base64url')}`;
 const accountColumns = 'id, email, display_name AS "displayName"';
 const credentialColumns = `${accountColumns}, password_hash AS "passwordHash", credential_version AS "credentialVersion"`;
-const devWebOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
 
 function derivePasswordKey(password: string, nonce: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => argon2('argon2id', {
@@ -107,7 +107,7 @@ export function isAccountMutationAllowed(request: FastifyRequest, allowedOrigin:
   if (!origin) return fetchSite === 'same-origin';
   if (origin === allowedOrigin) return true;
   return process.env.NODE_ENV !== 'production' && fetchSite === 'same-origin' &&
-    devWebOrigins.has(allowedOrigin) && devWebOrigins.has(origin);
+    isDevLanOriginMatch(origin, allowedOrigin);
 }
 
 function fail(reply: FastifyReply, status: number, error: string, message: string) {
@@ -122,7 +122,7 @@ export function requireAccountScope(request: FastifyRequest, reply: FastifyReply
 
 // Collect bounded login attempts by normalized email in addition to Fastify's IP cap.
 // Clearing a successful attempt only clears the window it was counted in.
-function createLoginLimit() {
+export function createLoginLimit(maxEntries = 10_000) {
   const windows = new Map<string, {attempts: number; expiresAt: number}>();
   const duration = 15 * 60 * 1000;
   let sweepAt = 0;
@@ -133,9 +133,24 @@ function createLoginLimit() {
       sweepAt = now + 60_000;
     }
     let window = windows.get(key);
-    if (!window || window.expiresAt <= now) {
-      if (!window && windows.size >= 10_000) return {retryAfter: Math.max(1, Math.ceil((sweepAt - now) / 1000))};
+    if (window && window.expiresAt <= now) {
+      windows.delete(key);
+      window = undefined;
+    }
+    if (!window) {
+      if (windows.size >= maxEntries) {
+        for (const [emailKey, entry] of windows) {
+          if (entry.expiresAt <= now) windows.delete(emailKey);
+        }
+        if (windows.size >= maxEntries) {
+          const oldestKey = windows.keys().next().value;
+          if (oldestKey !== undefined) windows.delete(oldestKey);
+        }
+      }
       window = {attempts: 0, expiresAt: now + duration};
+      windows.set(key, window);
+    } else {
+      windows.delete(key);
       windows.set(key, window);
     }
     if (window.attempts >= 8) return {retryAfter: Math.ceil((window.expiresAt - now) / 1000)};
@@ -173,8 +188,8 @@ export function registerAccountRoutes(app: FastifyInstance, query: AccountQuery 
     const email = emailFrom(request.body?.email);
     const displayName = nameFrom(request.body?.displayName);
     const password = request.body?.password;
-    if (!email || !displayName || !isPassword(password, 15)) {
-      return fail(reply, 400, 'invalid_input', 'Hãy nhập tên, email hợp lệ và mật khẩu từ 15 đến 128 ký tự.');
+    if (!email || !displayName || !isPassword(password, 10)) {
+      return fail(reply, 400, 'invalid_input', 'Hãy nhập tên, email hợp lệ và mật khẩu từ 10 đến 128 ký tự.');
     }
     const runQuery = requireQuery(query);
     const passwordHash = await hashPassword(password);
@@ -262,8 +277,8 @@ export function registerAccountRoutes(app: FastifyInstance, query: AccountQuery 
   }, async (request, reply) => {
     const currentPassword = request.body?.currentPassword;
     const newPassword = request.body?.newPassword;
-    if (!isPassword(currentPassword) || !isPassword(newPassword, 15)) {
-      return fail(reply, 400, 'invalid_input', 'Hãy nhập mật khẩu hiện tại và mật khẩu mới từ 15 đến 128 ký tự.');
+    if (!isPassword(currentPassword) || !isPassword(newPassword, 10)) {
+      return fail(reply, 400, 'invalid_input', 'Hãy nhập mật khẩu hiện tại và mật khẩu mới từ 10 đến 128 ký tự.');
     }
     if (currentPassword.normalize('NFC') === newPassword.normalize('NFC')) {
       return fail(reply, 400, 'invalid_input', 'Mật khẩu mới phải khác mật khẩu hiện tại.');

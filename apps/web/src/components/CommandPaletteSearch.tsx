@@ -33,6 +33,7 @@ export interface CommandPaletteSearchProps {
   onPlayAlbum?: (album: AlbumDetailData, tracks: Track[]) => void;
   onAddToQueue: (track: Track) => void;
   onOpenAlbum: (albumId: string) => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 const prefersInstantPaletteClose = () =>
@@ -84,6 +85,7 @@ function CommandPaletteDialog({
   onPlayAlbum,
   onAddToQueue,
   onOpenAlbum,
+  onOpenArtist,
 }: Omit<CommandPaletteSearchProps, 'isOpen'> & { closing: boolean }) {
   // Always starts fresh on Ctrl+K open and never syncs to Topbar or swmusic.recent-searches.
   const [paletteQuery, setPaletteQuery] = useState(initialQuery);
@@ -162,6 +164,11 @@ function CommandPaletteDialog({
       searchTerm,
       onClose,
       onSelectArtist: (artistName) => {
+        if (onOpenArtist) {
+          onOpenArtist(artistName);
+          onClose();
+          return;
+        }
         setPaletteQuery(artistName);
         inputRef.current?.focus({ preventScroll: true });
       },

@@ -81,4 +81,26 @@ describe('dailyMixEngine', () => {
       expect(vpopArtists.some((va) => track.artist.includes(va))).toBe(false);
     }
   });
+
+  it('normalizes yt- prefixed excludeTrackIds so yt-zepHPnUDROE excludes youtube_id zepHPnUDROE from Daily Mix priority', () => {
+    // Find a variation where zepHPnUDROE appears in Daily Mix 2 without exclusions
+    let matchingVariation = 0;
+    let baselineHasTarget = false;
+    for (let v = 0; v < 40; v++) {
+      const candidateMixes = generateDailyMixes('2026-11-16', v, { selectedMood: 'genz' });
+      if (candidateMixes[0].tracks.some((t) => t.youtube_id === 'zepHPnUDROE')) {
+        matchingVariation = v;
+        baselineHasTarget = true;
+        break;
+      }
+    }
+    expect(baselineHasTarget).toBe(true);
+
+    const filteredMixes = generateDailyMixes('2026-11-16', matchingVariation, {
+      selectedMood: 'genz',
+      excludeTrackIds: ['yt-zepHPnUDROE'],
+    });
+    expect(filteredMixes[0].tracks).toHaveLength(8);
+    expect(filteredMixes[0].tracks.some((t) => t.youtube_id === 'zepHPnUDROE')).toBe(false);
+  });
 });
