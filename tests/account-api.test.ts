@@ -318,3 +318,111 @@ it('binds telemetry to the active account, requires versioned consent and suppor
     vi.unstubAllEnvs();
   }
 });
+
+it('accepts 10-character passwords, rejects 9-character passwords, and allows same-origin LAN dev mutations only on the allowed port', async () => {
+  const {app} = openTestApp();
+  const lanOrigin = 'http://192.168.1.25:5173';
+  try {
+    const tooShort = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin},
+      payload: {...credentials, email: 'short9@example.test', password: '123456789'}
+    });
+    expect(tooShort.statusCode).toBe(400);
+    expect(tooShort.json().message).toContain('10 đến 128 ký tự');
+
+    const minValid = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin},
+      payload: {...credentials, email: 'valid10@example.test', password: '1234567890'}
+    });
+    expect(minValid.statusCode).toBe(201);
+    const cookie = authCookie(minValid);
+    const scope = {'x-swmusic-account': minValid.json().user.id};
+
+    const badChange = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: {origin, cookie, ...scope},
+      payload: {currentPassword: '1234567890', newPassword: 'abcdefghi'}
+    });
+    expect(badChange.statusCode).toBe(400);
+
+    const okChange = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: {origin, cookie, ...scope},
+      payload: {currentPassword: '1234567890', newPassword: 'abcdefghij'}
+    });
+    expect(okChange.statusCode).toBe(204);
+
+    // LAN dev origin requires sec-fetch-site: same-origin and exact matching port (:5173)
+    const lanNoFetchSite = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin: lanOrigin},
+      payload: {...credentials, email: 'lan-blocked@example.test', password: '1234567890'}
+    });
+    expect(lanNoFetchSite.statusCode).toBe(403);
+
+    const lanWrongPort = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin: 'http://192.168.1.25:5180', 'sec-fetch-site': 'same-origin'},
+      payload: {...credentials, email: 'lan-port@example.test', password: '1234567890'}
+    });
+    expect(lanWrongPort.statusCode).toBe(403);
+
+    const lanAllowed = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin: lanOrigin, 'sec-fetch-site': 'same-origin'},
+      payload: {...credentials, email: 'lan-ok@example.test', password: '1234567890'}
+    });
+    expect(lanAllowed.statusCode).toBe(201);
+  } finally {
+    await app.close();
+  }
+
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('WEB_ORIGIN', 'http://localhost:5173');
+  const prod = openTestApp();
+  try {
+    const blockedInProd = await prod.app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin: lanOrigin, 'sec-fetch-site': 'same-origin'},
+      payload: {...credentials, email: 'lan-prod@example.test', password: '1234567890'}
+    });
+    expect(blockedInProd.statusCode).toBe(403);
+  } finally {
+    await prod.app.close();
+    vi.unstubAllEnvs();
+  }
+});
+
+it('evicts the least-recently-used key in createLoginLimit at capacity without locking out new users', async () => {
+  const {createLoginLimit} = await import('../apps/api/src/accounts');
+  const limit = createLoginLimit(3);
+
+  expect(limit('user-a').retryAfter).toBeUndefined();
+  expect(limit('user-b').retryAfter).toBeUndefined();
+  expect(limit('user-c').retryAfter).toBeUndefined();
+
+  // Touch user-a so user-b becomes the oldest LRU key
+  expect(limit('user-a').retryAfter).toBeUndefined();
+
+  // New user-d arrives when map is at capacity (3): must NOT return retryAfter; evicts user-b instead
+  expect(limit('user-d').retryAfter).toBeUndefined();
+
+  // Exhaust user-a up to 8 attempts (already at 2 attempts -> 6 more allowed, 9th blocked)
+  for (let i = 0; i < 6; i++) {
+    expect(limit('user-a').retryAfter).toBeUndefined();
+  }
+  expect(limit('user-a').retryAfter).toBeGreaterThan(0);
+
+  // Evicted user-b starts fresh with 0 attempts instead of being locked
+  expect(limit('user-b').retryAfter).toBeUndefined();
+});

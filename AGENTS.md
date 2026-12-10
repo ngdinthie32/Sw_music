@@ -7,6 +7,8 @@ This project is indexed by GitNexus as **Sw_music**.
 
 ## Always Do
 
+- Always load and follow `.agents/skills/sw-music-project/SKILL.md` for any UI, CSS, playback, queue, search, or playlist changes in this repository.
+
 - **MUST run impact before editing.** Use `impact({target: "symbolName", direction: "upstream"})` or `node .gitnexus/run.cjs impact "symbolName" --direction upstream --repo .`; report callers, processes, and risk. Never substitute grep for graph analysis.
 - **MUST analyze graph changes before committing.** Use `detect_changes({scope: "all"})` (MCP) or `node .gitnexus/run.cjs detect-changes --scope all --repo .` (CLI fallback). `partial: true` or `truncated: true` is not a clean check — a zero means unseen, not unaffected; re-run it. For regression review: `detect_changes({scope: "compare", base_ref: "main"})` or `node .gitnexus/run.cjs detect-changes --scope compare --base-ref "main" --repo .`.
 - MUST warn on HIGH/CRITICAL `risk` pre-edit; never use `riskSharedAxes` to waive a HIGH/CRITICAL `risk` warning. Compare File/symbol: MCP File omits axes; Graph-RAG expands File.
@@ -31,3 +33,14 @@ This project is indexed by GitNexus as **Sw_music**.
 | `gitnexus://repo/Sw_music/process/{name}` | Step-by-step execution trace |
 
 <!-- gitnexus:end -->
+
+## Design System & UI Skills
+
+- Read [`DESIGN.md`](DESIGN.md) as the visual design specification before creating or modifying UI, CSS, tokens, or motion. Validate edits with `npx -y -p @google/design.md designmd lint DESIGN.md`.
+- Available project, UI, and motion skills in `.agents/skills/` (6 installed):
+  - **Product & catalog guardrails:** `sw-music-project`
+  - **Design critique & polish (`pbakaus/impeccable`):** `impeccable` (`critique`, `audit`, `polish`, `harden`, `document`, and detector CLI)
+  - **Motion & UI craft (`emilkowalski/skills`):** `emil-design-eng`, `animation-performance`, `review-animations`
+  - **Design system spec (`google-labs-code/design.md`):** `design-md`
+
+

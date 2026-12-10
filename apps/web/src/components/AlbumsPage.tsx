@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useInRouterContext } from 'react-router-dom';
 import { Disc3, Play } from 'lucide-react';
 import type { Track, PlaybackContext } from '@swmusic/contracts';
-import { CURATED_ALBUMS, albumTracksToPlayable, albumTracksToAllPlayable, getDailyFeaturedAlbums } from '../data/curatedAlbums';
+import { CURATED_ALBUMS, albumTracksToAllPlayable, getDailyFeaturedAlbums } from '../data/curatedAlbums';
+import { getPrimaryArtistHref } from '../player/artistDirectory';
 import type { AlbumDetailData } from './AlbumDetailView';
 import './albums.css';
 
@@ -15,6 +16,7 @@ export interface AlbumsPageProps {
 export type AlbumFilterCategory = 'all' | 'vpop' | 'international' | 'indie' | 'kpop' | 'data';
 
 export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery: externalSearchQuery }) => {
+  const inRouter = useInRouterContext();
   const [albums, setAlbums] = useState<AlbumDetailData[]>(CURATED_ALBUMS);
   const [localSearchQuery, setLocalSearchQuery] = useState('');
   const searchQuery = externalSearchQuery !== undefined ? externalSearchQuery : localSearchQuery;
@@ -61,6 +63,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
             const item = raw as any;
             const albumId = item.release_id || item.release_group_id;
             if (albumId && !existingIds.has(albumId)) {
+              existingIds.add(albumId);
               newAlbums.push({
                 ...item,
                 release_id: albumId,
@@ -70,8 +73,8 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
               });
             }
           }
-          const playableNew = newAlbums.filter((a) => albumTracksToPlayable(a.tracks).length > 0);
-          const otherNew = newAlbums.filter((a) => albumTracksToPlayable(a.tracks).length === 0);
+          const playableNew = newAlbums.filter((a) => albumTracksToAllPlayable(a.tracks).length > 0);
+          const otherNew = newAlbums.filter((a) => albumTracksToAllPlayable(a.tracks).length === 0);
           return [...playableNew, ...prev, ...otherNew];
         });
       } catch {
@@ -116,6 +119,12 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
 
   const albumCatalog = albums;
 
+  // Public listening catalog excludes synthetic_fixture albums (consistent across 'Tất cả (N)' chip and 'Tất cả album' grid)
+  const publicAlbums = useMemo(
+    () => albumCatalog.filter((album) => (album as any).data_origin !== 'synthetic_fixture'),
+    [albumCatalog]
+  );
+
   // Filter across the entire catalog (including not-yet-paginated albums)
   const filteredAlbums = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -125,26 +134,34 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
         return false;
       }
 
-      // Category filter reading album.category with fallback
+      // Category filter: prefer explicit album.category; fall back to artist match only when category is absent
       if (activeCategory === 'vpop') {
-        const isVpop = album.category === 'vpop' || ['Phùng Khánh Linh', 'Wren Evans', 'Hoàng Dũng', 'Sơn Tùng', 'HIEUTHUHAI', 'MONO', 'GREY D'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isVpop = album.category
+          ? album.category === 'vpop'
+          : ['Phùng Khánh Linh', 'Wren Evans', 'Hoàng Dũng', 'Sơn Tùng', 'HIEUTHUHAI', 'MONO', 'GREY D'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isVpop) return false;
       } else if (activeCategory === 'international') {
-        const isIntl = album.category === 'international' || ['The Weeknd', 'Doja Cat', 'Taylor Swift', 'Sabrina Carpenter', 'Billie Eilish', 'Bruno Mars', 'Dua Lipa'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isIntl = album.category
+          ? album.category === 'international'
+          : ['The Weeknd', 'Doja Cat', 'Taylor Swift', 'Sabrina Carpenter', 'Billie Eilish', 'Bruno Mars', 'Dua Lipa'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isIntl) return false;
       } else if (activeCategory === 'indie') {
-        const isIndie = album.category === 'indie' || ['Vũ.', 'Chillies', 'Đen'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isIndie = album.category
+          ? album.category === 'indie'
+          : ['Vũ.', 'Chillies', 'Đen'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isIndie) return false;
       } else if (activeCategory === 'kpop') {
-        const isKpop = album.category === 'kpop' || ['ROSÉ', 'NewJeans', 'BLACKPINK', 'Jung Kook', 'BTS'].some((art) =>
-          album.artist_name.toLowerCase().includes(art.toLowerCase())
-        );
+        const isKpop = album.category
+          ? album.category === 'kpop'
+          : ['ROSÉ', 'NewJeans', 'BLACKPINK', 'Jung Kook', 'BTS'].some((art) =>
+              album.artist_name.toLowerCase().includes(art.toLowerCase())
+            );
         if (!isKpop) return false;
       } else if (activeCategory === 'data') {
         const isData = album.release_id.startsWith('e8b5a') || album.category === 'data';
@@ -202,8 +219,12 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
     const artistName = album.artist_name || (album as any).artist_credit_name || '';
     const year = album.release_date ? album.release_date.slice(0, 4) : '';
     const isPlaying = playingAlbumId === albumId;
-    const canPlay = Boolean(onPlayAlbum && albumTracksToPlayable(album.tracks ?? []).length);
-    const swCount = album.swmusic_tracks_count ?? (album.tracks && album.tracks.length > 0 ? album.tracks.length : album.total_tracks) ?? 0;
+    const canPlay = Boolean(onPlayAlbum && albumTracksToAllPlayable(album.tracks ?? []).length);
+    const swCount = album.tracks && album.tracks.length > 0
+      ? album.tracks.length
+      : (album.swmusic_tracks_count ?? album.total_tracks ?? 0);
+    const isSynthetic = (album as any).data_origin === 'synthetic_fixture';
+    const artistHref = !isSynthetic ? getPrimaryArtistHref(artistName) : null;
 
     return (
       <article
@@ -211,53 +232,62 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
         className={`album-card${canPlay ? ' album-card-with-play' : ''}`}
         data-album-id={albumId}
       >
-        <Link to={`/album/${albumId}`} className="album-card-link">
-          <div className="album-card-artwork">
-            <div className="album-artwork-fallback" aria-hidden="true">
-              <Disc3 size={48} />
+        <div className="album-card-media">
+          <Link to={`/album/${albumId}`} className="album-card-art-link" aria-label={album.release_title}>
+            <div className="album-card-artwork">
+              <div className="album-artwork-fallback" aria-hidden="true">
+                <Disc3 size={48} />
+              </div>
+              {album.cover_url && (
+                <img
+                  src={album.cover_url}
+                  alt={album.release_title}
+                  loading="lazy"
+                  className={`album-cover-img${album.cover_url.includes('i.ytimg.com') ? ' is-yt-crop' : ''}`}
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
             </div>
-            {album.cover_url && (
-              <img
-                src={album.cover_url}
-                alt={album.release_title}
-                loading="lazy"
-                className="album-cover-img"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-              />
-            )}
-          </div>
-
-          <div className="album-card-info">
+          </Link>
+          {canPlay && (
+            <button
+              type="button"
+              className="album-quick-play"
+              disabled={isPlaying}
+              aria-label={`Phát album ${album.release_title}`}
+              onClick={(event) => void handlePlayCard(album, event)}
+            >
+              <Play size={18} fill="currentColor" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        <div className="album-card-info">
+          <Link to={`/album/${albumId}`} className="album-card-link">
             <strong className="album-card-title" title={album.release_title}>
               {album.release_title}
             </strong>
+          </Link>
+          {artistHref && inRouter ? (
+            <Link to={artistHref} className="album-card-artist sw-artist-link" title={artistName}>
+              {artistName}
+            </Link>
+          ) : (
             <span className="album-card-artist" title={artistName}>
               {artistName}
             </span>
+          )}
 
-            <div className="album-card-meta">
-              <span className="album-meta-year">{year || (album.release_type === 'ep' ? 'EP' : album.release_type === 'single' ? 'Single' : 'Album')}</span>
-              <span className="album-meta-dot">·</span>
-              <span className="album-meta-tracks">{swCount} bài có trong SW Music</span>
-            </div>
-            {(album as any).data_origin === 'synthetic_fixture' && (
-              <span className="album-synthetic-badge">Dữ liệu mô phỏng</span>
-            )}
+          <div className="album-card-meta">
+            <span className="album-meta-year">{year || (album.release_type === 'ep' ? 'EP' : album.release_type === 'single' ? 'Single' : 'Album')}</span>
+            <span className="album-meta-dot" aria-hidden="true">·</span>
+            <span className="album-meta-tracks">{swCount} bài</span>
           </div>
-        </Link>
-        {canPlay && (
-          <button
-            type="button"
-            className="album-quick-play"
-            disabled={isPlaying}
-            aria-label={`Phát album ${album.release_title}`}
-            onClick={(event) => void handlePlayCard(album, event)}
-          >
-            <Play size={16} fill="currentColor" aria-hidden="true" /> Phát album
-          </button>
-        )}
+          {isSynthetic && (
+            <span className="album-synthetic-badge">Dữ liệu mô phỏng</span>
+          )}
+        </div>
       </article>
     );
   };
@@ -284,7 +314,7 @@ export const AlbumsPage: React.FC<AlbumsPageProps> = ({ onPlayAlbum, searchQuery
               resetLimit();
             }}
           >
-            Tất cả ({albumCatalog.length})
+            Tất cả ({publicAlbums.length})
           </button>
           <button
             type="button"

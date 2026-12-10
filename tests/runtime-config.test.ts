@@ -2,11 +2,20 @@ import Fastify from 'fastify';
 import {expect, it} from 'vitest';
 import {assertProductionConfig, isAllowedWebOrigin, registerProductionTransport, trustedProxyAddresses} from '../apps/api/src/runtimeConfig';
 
-it('uses exact origins and limits loopback origin aliases to development', () => {
+it('uses exact origins and limits loopback and private LAN origin aliases to matching-port HTTP development', () => {
   expect(isAllowedWebOrigin('http://127.0.0.1:5173', 'http://localhost:5173', false)).toBe(true);
   expect(isAllowedWebOrigin('http://127.0.0.1:5173', 'http://localhost:5173', true)).toBe(false);
   expect(isAllowedWebOrigin('https://music.example.test', 'https://music.example.test', true)).toBe(true);
   expect(isAllowedWebOrigin('https://preview.example.test', 'https://music.example.test', true)).toBe(false);
+  expect(isAllowedWebOrigin('http://192.168.1.25:5173', 'http://localhost:5173', false)).toBe(true);
+  expect(isAllowedWebOrigin('http://10.0.0.12:5173', 'http://localhost:5173', false)).toBe(true);
+  expect(isAllowedWebOrigin('http://172.16.4.8:5173', 'http://localhost:5173', false)).toBe(true);
+  expect(isAllowedWebOrigin('http://172.31.255.20:5173', 'http://localhost:5173', false)).toBe(true);
+  expect(isAllowedWebOrigin('http://192.168.1.25:5173', 'http://localhost:5173', true)).toBe(false);
+  expect(isAllowedWebOrigin('http://192.168.1.25:5180', 'http://localhost:5173', false)).toBe(false);
+  expect(isAllowedWebOrigin('https://192.168.1.25:5173', 'http://localhost:5173', false)).toBe(false);
+  expect(isAllowedWebOrigin('http://172.32.0.1:5173', 'http://localhost:5173', false)).toBe(false);
+  expect(isAllowedWebOrigin('http://8.8.8.8:5173', 'http://localhost:5173', false)).toBe(false);
 });
 
 it('accepts explicit proxy addresses and rejects a global trust setting', () => {

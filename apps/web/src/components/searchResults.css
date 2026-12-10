@@ -1,0 +1,137 @@
+.sr-top {
+  align-items: stretch;
+  grid-template-columns: minmax(280px, 400px) minmax(0, 1fr);
+  gap: 24px;
+}
+
+.sr-top > .sr-sec {
+  grid-template-rows: auto 1fr;
+}
+
+.sr-top-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 224px;
+  padding: 22px 72px 22px 22px;
+  border-radius: 14px;
+  background: #18181f;
+  box-shadow: var(--glass-edge);
+  transition: background-color 180ms var(--ease), box-shadow 180ms var(--ease);
+}
+
+.sr-top-art {
+  width: 96px;
+  height: 96px;
+  border-radius: 10px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.sr-top-art.is-artist {
+  border-radius: 50%;
+}
+
+.sr-top-title {
+  margin: auto 0 0;
+  width: 100%;
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 800;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+}
+
+.sr-top-card .sr-top-sub {
+  display: inline-block;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  width: auto;
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  margin: -8px 0 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #a1a1aa;
+  max-width: 100%;
+}
+
+.sr-play {
+  right: 20px;
+  bottom: 20px;
+  width: 48px;
+  height: 48px;
+}
+
+.sr-song-list {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+
+.cmd-palette-row.sr-song-row {
+  min-height: 54px;
+  padding: 4px 10px;
+  border-radius: 8px;
+}
+
+.sr-song-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sr-song-actions .track-duration-col {
+  min-width: 42px;
+  text-align: right;
+  font-size: 12.5px;
+  color: #9494a0;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sr-top-card:hover {
+    --play-op: 1;
+    --play-tr: translate3d(0, 0, 0);
+    background: #22222d;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 32px rgba(0, 0, 0, 0.36);
+  }
+
+  .sr-song-row :is(.track-action-btn:not(.active), .cp-add) {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms var(--ease), background-color 140ms ease, color 140ms ease;
+  }
+
+  .sr-song-row:is(:hover, :focus-within) :is(.track-action-btn, .cp-add),
+  .sr-song-row .track-action-btn.active {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (hover: none) {
+  .sr-song-row :is(.track-action-btn, .cp-add) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (max-width: 840px) {
+  .sr-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sr-top-card {
+    min-height: 196px;
+  }
+}
+
+@media (max-width: 768px) {
+  .cmd-palette-row.sr-song-row {
+    padding: 4px 6px;
+  }
+}

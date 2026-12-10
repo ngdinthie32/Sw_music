@@ -55,7 +55,7 @@ export const SPOTIFY_VPOP_HITS: CuratedShelfData = {
     ytTrack('vpop_nguoi_binh_thuong', 'X5KvHXWPYm4', 'Người Bình Thường', 'Vũ Cát Tường', 'Người Bình Thường', 218000),
     ytTrack('vpop_vet_mua', 'jAKQSm9PiSQ', 'Vết Mưa', 'Vũ Cát Tường', 'Giải Mã', 219000),
     ytTrack('vpop_ngay_dau_tien', 'AfNbehFKJ7o', 'Ngày Đầu Tiên', 'Đức Phúc', 'Ngày Đầu Tiên', 210000),
-    ytTrack('vpop_hon_ca_yeu', '__kGJZ-kPno', 'Hơn Cả Yêu', 'Đức Phúc', 'Hơn Cả Yêu', 245000),
+    ytTrack('vpop_hon_ca_yeu', 'YeiaMdi4uiw', 'Hơn Cả Yêu', 'Đức Phúc', 'Hơn Cả Yêu', 245000),
     ytTrack('vpop_em_khong_sai_chung_ta_sai', 'iwGuiSnr2Qc', 'Em Không Sai Chúng Ta Sai', 'ERIK', 'Em Không Sai Chúng Ta Sai', 290000),
     ytTrack('vpop_phia_sau_mot_co_gai', 'vCIc1g_4JWM', 'Phía Sau Một Cô Gái', 'Soobin Hoàng Sơn', 'Phía Sau Một Cô Gái', 270000),
     ytTrack('vpop_thang_nam', 'sG9JhIRuTkA', 'Tháng Năm', 'Soobin Hoàng Sơn', 'Tháng Năm', 210000),
@@ -89,7 +89,7 @@ export const VPOP_HOT_TREND_SHELF: CuratedShelfData = {
   category: 'vpop',
   moodTags: ['energy', 'genz', 'trend', 'vietnam'],
   tracks: [
-    ytTrack('pkl_anh_la_thang_toi', 'sxQCA_k_PcM', 'Anh Là Thằng Tồi', 'Phùng Khánh Linh', 'Giữa Một Vạn Người', 214000),
+    ytTrack('vpop_anh_la_thang_toi', 'sxQCA_k_PcM', 'Anh Là Thằng Tồi', 'Phùng Khánh Linh', 'Giữa Một Vạn Người', 214000),
     ytTrack('vpop_neu_luc_do', 'fyMgBQioTLo', 'Nếu Lúc Đó', 'tlinh ft. 2pillz', 'Ái', 260000),
     ytTrack('vpop_chim_sau', 'Yw9Ra2UiVLw', 'Chìm Sâu', 'RPT MCK ft. Trung Trần', '99%', 165000),
     ytTrack('vpop_co_em', 'DcCISK3sCYg', 'Có Em', 'Madihu ft. Low G', 'Có Em', 220000),
@@ -102,7 +102,7 @@ export const VPOP_HOT_TREND_SHELF: CuratedShelfData = {
     ytTrack('vpop_hay_trao_cho_anh', 'knW7-x7Y7RE', 'Hãy Trao Cho Anh', 'Sơn Tùng M-TP ft. Snoop Dogg', 'Hãy Trao Cho Anh', 245000),
     ytTrack('vpop_am_tham_ben_em', '30KI5SuECuc', 'Âm Thầm Bên Em', 'Sơn Tùng M-TP', 'm-tp M-TP', 290000),
     ytTrack('vpop_chay_ngay_di', '32sYGCOYJUM', 'Chạy Ngay Đi', 'Sơn Tùng M-TP', 'Chạy Ngay Đi', 247000),
-    ytTrack('vpop_thich_em_hoi_nhieu', 'faSVTByG0LQ', 'Thích Em Hơi Nhiều', 'Wren Evans', 'LoiChoi: The Cassette', 185000),
+    ytTrack('vpop_thich_em_hoi_nhieu', 'faSVTByG0LQ', 'Thích Em Hơi Nhiều', 'Wren Evans', 'Thích Em Hơi Nhiều', 185000),
     ytTrack('vpop_call_me', 'WRCoRYtiDDQ', 'Call Me', 'Wren Evans', 'LoiChoi: The Cassette', 200000),
     ytTrack('vpop_khong_the_say', 'i0nd3NPJ4MI', 'Không Thể Say', 'HIEUTHUHAI', 'Ai Cũng Phải Bắt Đầu Từ Đâu Đó', 214000),
     ytTrack('vpop_ngu_mot_minh', '1OJQdxT6WHE', 'Ngủ Một Mình', 'HIEUTHUHAI ft. Negav', 'Ngủ Một Mình', 205000),
@@ -112,7 +112,7 @@ export const VPOP_HOT_TREND_SHELF: CuratedShelfData = {
     ytTrack('vpop_cat_doi_noi_sau', 'GpmOn4RyzZI', 'Cắt Đôi Nỗi Sầu', 'Tăng Duy Tân', 'Cắt Đôi Nỗi Sầu', 191000),
     ytTrack('vpop_ben_tren_tang_lau', 'LaxkmhiECfM', 'Bên Trên Tầng Lầu', 'Tăng Duy Tân', 'Bên Trên Tầng Lầu', 185000),
     ytTrack('vpop_vaicaunoicokhiennguoithaydoi', '2iidlwQ-NfU', 'vaicaunoicokhiennguoithaydoi', 'GREY D ft. tlinh', 'Dự Báo Thời Tiết Hôm Nay Mưa', 228000),
-    ytTrack('vpop_dua_em_ve_nhaa', 'wvcSGGdnnII', 'đưa em về nhàa', 'GREY D ft. Chillies', 'Dự Báo Thời Tiết Hôm Nay Mưa', 243000)
+    ytTrack('vpop_dua_em_ve_nhaa', 'wvcSGGdnnII', 'đưa em về nhàa', 'GREY D ft. Chillies', 'đưa em về nhàa', 243000)
   ]
 };
 

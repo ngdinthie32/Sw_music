@@ -1,4 +1,5 @@
 import {useRef, useState, type CSSProperties} from 'react';
+import {playbackProgressStore} from '../player/playbackProgressStore';
 
 const seekKeys = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
 type Edit = {kind: 'pointer' | 'keyboard'; value: number | null};
@@ -11,6 +12,7 @@ export function SeekBar({position, duration, disabled, onSeek}: {
 }) {
   const edit = useRef<Edit | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
+  const [scrubbing, setScrubbing] = useState(false);
   const max = duration || 1;
   const value = Math.min(Math.max(preview ?? position, 0), max);
 
@@ -18,11 +20,15 @@ export function SeekBar({position, duration, disabled, onSeek}: {
     const next = edit.current?.value;
     edit.current = null;
     setPreview(null);
-    if (commit && next != null) onSeek(next);
+    setScrubbing(false);
+    if (commit && next != null) {
+      playbackProgressStore.setProgress({position: next});
+      onSeek(next);
+    }
   }
 
   return (
-    <div className="player-scrubber">
+    <div className="player-scrubber" data-scrubbing={scrubbing ? 'true' : undefined}>
       <span className="time-label">{formatTime(value)}</span>
       <input
         className="scrub-slider"
@@ -33,24 +39,29 @@ export function SeekBar({position, duration, disabled, onSeek}: {
         max={max}
         step="0.1"
         value={value}
+        data-scrubbing={scrubbing ? 'true' : undefined}
         style={{'--range-progress': value / max * 100 + '%'} as CSSProperties}
         disabled={disabled}
         onPointerDown={(event) => {
-          if (!event.isPrimary || event.button !== 0) return;
+          if (disabled || !event.isPrimary || event.button !== 0) return;
           edit.current = {kind: 'pointer', value: null};
-          event.currentTarget.setPointerCapture(event.pointerId);
+          setScrubbing(true);
+          try { event.currentTarget.setPointerCapture(event.pointerId); } catch {}
         }}
         onPointerUp={(event) => { if (event.isPrimary && edit.current?.kind === 'pointer') finish(true); }}
         onPointerCancel={(event) => { if (event.isPrimary && edit.current?.kind === 'pointer') finish(false); }}
         onLostPointerCapture={(event) => { if (event.isPrimary && edit.current?.kind === 'pointer') finish(false); }}
         onKeyDown={(event) => {
+          if (disabled) return;
           if (seekKeys.has(event.key) && !edit.current) edit.current = {kind: 'keyboard', value: null};
         }}
-        onKeyUp={(event) => { if (seekKeys.has(event.key) && edit.current?.kind === 'keyboard') finish(true); }}
+        onKeyUp={(event) => { if (!disabled && seekKeys.has(event.key) && edit.current?.kind === 'keyboard') finish(true); }}
         onBlur={() => { if (edit.current?.kind === 'keyboard') finish(true); }}
         onChange={(event) => {
+          if (disabled) return;
           const next = Number(event.currentTarget.value);
           if (!edit.current) {
+            playbackProgressStore.setProgress({position: next});
             onSeek(next);
             return;
           }

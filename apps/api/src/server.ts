@@ -4,7 +4,14 @@ import type { ListeningEvent } from '@swmusic/contracts';
 import {assertProductionConfig, registerProductionTransport} from './runtimeConfig.js';
 const production = process.env.NODE_ENV === 'production';
 if (production) assertProductionConfig();
-const pool=new pg.Pool({connectionString:process.env.DATABASE_URL??'postgresql://swmusic:swmusic_local_only@127.0.0.1:54329/swmusic',connectionTimeoutMillis:3000,max:5});
+const rawPoolMax = Number.parseInt(process.env.PG_POOL_MAX ?? '', 10);
+const pgPoolMax = Number.isFinite(rawPoolMax) ? Math.min(50, Math.max(5, rawPoolMax)) : 16;
+const pool=new pg.Pool({
+  connectionString:process.env.DATABASE_URL??'postgresql://swmusic:swmusic_local_only@127.0.0.1:54329/swmusic',
+  connectionTimeoutMillis:3000,
+  statement_timeout:10_000,
+  max:pgPoolMax,
+});
 const app=createApp({
   async ping() {
     const {rows: [status]} = await pool.query<{ready: boolean}>(`
@@ -24,12 +31,31 @@ const app=createApp({
   },
   async query(sql: string, params?: any[]) { return pool.query(sql, params); },
   async insert(events: (ListeningEvent | StampedEvent)[]){
-    const client=await pool.connect();let inserted=0;
-    try {await client.query('begin');for(const event of events){
-      const result=await client.query('insert into telemetry.events(event_id,play_id,tab_id,sequence_no,occurred_at,body) values($1,$2,$3,$4,$5,$6::jsonb) on conflict(event_id) do nothing',[event.event_id,event.play_id,event.tab_id,event.sequence_no,event.occurred_at,JSON.stringify(event)]);
-      inserted+=result.rowCount??0;
-    }await client.query('commit');return inserted;
-    }catch(error){await client.query('rollback');throw error;}finally{client.release();}
+    if (!events.length) return 0;
+    const client=await pool.connect();
+    try {
+      await client.query('begin');
+      const result=await client.query(
+        `INSERT INTO telemetry.events (event_id, play_id, tab_id, sequence_no, occurred_at, body)
+         SELECT
+           (item->>'event_id')::uuid,
+           (item->>'play_id')::uuid,
+           (item->>'tab_id')::uuid,
+           (item->>'sequence_no')::integer,
+           (item->>'occurred_at')::timestamptz,
+           item
+         FROM jsonb_array_elements($1::jsonb) AS item
+         ON CONFLICT (event_id) DO NOTHING`,
+        [JSON.stringify(events)]
+      );
+      await client.query('commit');
+      return result.rowCount ?? 0;
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 });
 if (production) registerProductionTransport(app);

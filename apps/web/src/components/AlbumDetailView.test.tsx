@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AlbumDetailView, type AlbumDetailData } from './AlbumDetailView';
+import { getCuratedAlbumById } from '../data/curatedAlbums';
 
 const mockAlbumData: AlbumDetailData = {
   release_id: 'e8b5a001-7b02-4c22-b06f-123456789001',
@@ -85,8 +86,8 @@ afterEach(() => {
 });
 
 describe('AlbumDetailView', () => {
-  it('keeps legacy YouTube tracks as external source links', () => {
-    const onPlayTrack = vi.fn();
+  it('plays YouTube album tracks directly in-app instead of forcing external links', () => {
+    const onPlayQueue = vi.fn();
     const onAddToQueue = vi.fn();
     const externalAlbum = {
       ...mockAlbumData,
@@ -97,16 +98,30 @@ describe('AlbumDetailView', () => {
     };
     act(() => {
       root.render(createElement(MemoryRouter, null, createElement(AlbumDetailView, {
-        initialData: externalAlbum, onPlayTrack, onAddToQueue
+        initialData: externalAlbum, onPlayQueue, onAddToQueue
       })));
     });
-    expect(host.querySelector('.btn-hero-play')).toBeNull();
-    expect(host.querySelector('.track-action-btn')).toBeNull();
-    expect(host.querySelector('a[href="/library"]')).toBeTruthy();
-    expect([...host.querySelectorAll<HTMLAnchorElement>('.album-track-info > a')].map(link => link.href)).toEqual([
-      'https://www.youtube.com/watch?v=zoEtcR5EW08', 'https://www.youtube.com/watch?v=X5KvHXWPYm4'
-    ]);
-    expect(onPlayTrack).not.toHaveBeenCalled();
+    const heroPlay = host.querySelector<HTMLButtonElement>('.btn-hero-play');
+    expect(heroPlay).not.toBeNull();
+    expect(host.querySelectorAll('.track-action-btn')).toHaveLength(2);
+    expect(host.querySelectorAll('.album-track-info > a')).toHaveLength(0);
+    const trackButtons = host.querySelectorAll<HTMLButtonElement>('.album-track-info > button');
+    expect(trackButtons).toHaveLength(2);
+    expect(trackButtons[0].dataset.trackId).toBe('yt-zoEtcR5EW08');
+    expect(trackButtons[1].dataset.trackId).toBe('yt-X5KvHXWPYm4');
+
+    act(() => {
+      heroPlay!.click();
+    });
+    expect(onPlayQueue).toHaveBeenCalledTimes(1);
+    expect(onPlayQueue.mock.calls[0][3]).toBe(true);
+
+    act(() => {
+      trackButtons[1].click();
+    });
+    expect(onPlayQueue).toHaveBeenCalledTimes(2);
+    expect(onPlayQueue.mock.calls[1][0].id).toBe('yt-X5KvHXWPYm4');
+    expect(onPlayQueue.mock.calls[1][3]).toBe(false);
   });
 
   it('renders album and tracks while omitting unverified seeded popularity metrics', () => {
@@ -211,5 +226,59 @@ describe('AlbumDetailView', () => {
     expect(fetchSpy).toHaveBeenCalledWith('/api/albums/archived-audius-album');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Không tìm thấy thông tin Album');
     expect(host.querySelector('.btn-hero-play')).toBeNull();
+  });
+
+  it('renders representative V-Pop and International curated albums with matching Hero counts and official tracklists', async () => {
+    const cases = [
+      {
+        id: 'album_loichoi',
+        title: 'LoiChoi: The Cassette',
+        artist: 'Wren Evans',
+        expectedCount: 11,
+        expectedFirst: 'Phóng Đổ Tim Em',
+        expectedFourth: 'Từng Quen',
+        expectedSeventh: 'Tình Yêu Vĩ Mô',
+      },
+      {
+        id: 'album_rosie',
+        title: 'rosie',
+        artist: 'ROSÉ',
+        expectedCount: 12,
+        expectedFirst: 'number one girl',
+        expectedFourth: 'toxic till the end',
+        expectedSeventh: 'gameboy',
+      },
+      {
+        id: 'album_giua_mot_van_nguoi',
+        title: 'Giữa Một Vạn Người (Mở Rộng)',
+        artist: 'Phùng Khánh Linh',
+        expectedCount: 17,
+        expectedFirst: 'GRIEF IS THE PRICE YOU PAY FOR LOVE',
+        expectedFourth: 'ANH LÀ THẰNG TỒI',
+        expectedSeventh: 'ƯỚC ANH TAN NÁT CON TIM',
+      },
+    ];
+
+    for (const c of cases) {
+      expect(getCuratedAlbumById(c.id)?.tracks.length).toBe(c.expectedCount);
+      await act(async () => {
+        root.render(
+          <MemoryRouter key={c.id} initialEntries={[`/album/${c.id}`]}>
+            <Routes><Route path="/album/:id" element={<AlbumDetailView />} /></Routes>
+          </MemoryRouter>
+        );
+      });
+
+      expect(host.querySelector('h1')?.textContent).toBe(c.title);
+      const summaryText = host.querySelector('.album-summary')?.textContent ?? '';
+      expect(summaryText).toContain(c.artist);
+      expect(summaryText).toContain(`${c.expectedCount} bài hát`);
+
+      const trackTitles = [...host.querySelectorAll('.album-track-info strong')].map((el) => el.textContent);
+      expect(trackTitles).toHaveLength(c.expectedCount);
+      expect(trackTitles[0]).toBe(c.expectedFirst);
+      expect(trackTitles[3]).toBe(c.expectedFourth);
+      expect(trackTitles[6]).toBe(c.expectedSeventh);
+    }
   });
 });

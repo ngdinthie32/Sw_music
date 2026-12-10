@@ -17,7 +17,7 @@ const categories = [
 interface SearchHistoryProps {
   recent: string[];
   onSearch: (query: string) => void;
-  onRemoveRecent: (query: string) => void;
+  onRemoveRecent?: (query: string) => void;
 }
 
 export function SearchHistory({recent, onSearch, onRemoveRecent}: SearchHistoryProps) {
@@ -27,9 +27,11 @@ export function SearchHistory({recent, onSearch, onRemoveRecent}: SearchHistoryP
         <button type="button" className="search-history-query" onClick={() => onSearch(query)} title={query}>
           <Clock3 size={16} aria-hidden="true" /><span>{query}</span>
         </button>
-        <button type="button" className="search-history-remove" aria-label={`Xóa tìm kiếm ${query}`} onClick={() => onRemoveRecent(query)}>
-          <X size={16} aria-hidden="true" />
-        </button>
+        {onRemoveRecent && (
+          <button type="button" className="search-history-remove" aria-label={`Xóa tìm kiếm ${query}`} onClick={() => onRemoveRecent(query)}>
+            <X size={16} aria-hidden="true" />
+          </button>
+        )}
       </li>)}
     </ul>
   );

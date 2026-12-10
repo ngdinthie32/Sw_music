@@ -142,7 +142,7 @@ function useOriginReport<T extends {data_origin: PlaybackDataOrigin}>(
   useEffect(() => {
     if (refresh === 0 && initial?.data_origin === origin) return;
     const controller = new AbortController();
-    void fetch(url, {signal: controller.signal}).then(async (response) => {
+    void fetch(url, {signal: controller.signal, credentials: 'same-origin'}).then(async (response) => {
       if (!response.ok) throw new Error(`Không tải được dữ liệu (HTTP ${response.status}).`);
       const data = await response.json() as T;
       if (data.data_origin !== origin) throw new Error('Nguồn dữ liệu trả về không khớp bộ lọc.');

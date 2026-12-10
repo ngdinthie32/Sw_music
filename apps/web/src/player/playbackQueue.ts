@@ -1,10 +1,11 @@
 import type {PlaybackContext, Track} from '@swmusic/contracts';
+import {safeRandomUuid} from '../utils/randomUuid';
 import type {LocalTrack} from './localLibrary';
 import {isInAppTrack, youtubeTrackLink, OFFICIAL_YOUTUBE_ID_MAP, resolveOfficialYouTubeId} from './trackSources';
 
 export type QueueTrack = Track & Partial<Pick<LocalTrack, 'localFile' | 'lyricLines' | 'analyticsTrackId'>>;
-export type QueueEntry = {id: string; track: QueueTrack; context: PlaybackContext; manual: boolean};
-export type PlaybackQueue = {entries: QueueEntry[]; currentId?: string};
+export type QueueEntry = {id: string; track: QueueTrack; context: PlaybackContext; manual: boolean; fromCollection?: boolean};
+export type PlaybackQueue = {entries: QueueEntry[]; currentId?: string; shuffleOrder?: readonly string[]};
 
 export const LEGACY_YOUTUBE_ID_MAP = OFFICIAL_YOUTUBE_ID_MAP;
 
@@ -42,13 +43,26 @@ export function selectQueue(queue: PlaybackQueue, track: QueueTrack, context: Pl
     tracks.unshift(cleanTrack);
   }
   const entries = tracks.map((candidate, rank): QueueEntry => ({
-    id: crypto.randomUUID(),
+    id: safeRandomUuid(),
     track: rank === index ? cleanTrack : candidate,
     context: rank === index ? context : {...context, rank: Math.min(rank + 1, 1000)},
     manual: false
   }));
   const currentId = entries[index].id;
   entries.splice(index + 1, 0, ...upcomingEntries(queue).filter((entry) => entry.manual));
+  if (queue.shuffleOrder !== undefined) {
+    const automatic = entries.slice(index + 1).filter((entry) => !entry.manual);
+    const shuffleOrder = automatic.map(({id}) => id);
+    for (let i = automatic.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [automatic[i], automatic[j]] = [automatic[j], automatic[i]];
+    }
+    let autoIdx = 0;
+    for (let i = index + 1; i < entries.length; i++) {
+      if (!entries[i].manual) entries[i] = automatic[autoIdx++];
+    }
+    return {entries, currentId, shuffleOrder};
+  }
   return {entries, currentId};
 }
 
@@ -56,19 +70,19 @@ export function appendQueue(queue: PlaybackQueue, track: QueueTrack, context: Pl
   const entries = [...queue.entries];
   let index = currentIndex(queue) + 1;
   while (entries[index]?.manual) index++;
-  entries.splice(index, 0, {id: crypto.randomUUID(), track, context, manual: true});
+  entries.splice(index, 0, {id: safeRandomUuid(), track, context, manual: true});
   return {...queue, entries};
 }
 
 export function insertNextQueue(queue: PlaybackQueue, track: QueueTrack, context: PlaybackContext): PlaybackQueue {
   const entries = [...queue.entries];
   const insertIndex = Math.max(0, currentIndex(queue) + 1);
-  entries.splice(insertIndex, 0, {id: crypto.randomUUID(), track, context, manual: true});
+  entries.splice(insertIndex, 0, {id: safeRandomUuid(), track, context, manual: true});
   return {...queue, entries};
 }
 
-export function appendToEndQueue(queue: PlaybackQueue, track: QueueTrack, context: PlaybackContext): PlaybackQueue {
-  const entries = [...queue.entries, {id: crypto.randomUUID(), track, context, manual: true}];
+export function appendToEndQueue(queue: PlaybackQueue, track: QueueTrack, context: PlaybackContext, manual = true): PlaybackQueue {
+  const entries = [...queue.entries, {id: safeRandomUuid(), track, context, manual}];
   return {...queue, entries};
 }
 
@@ -90,5 +104,10 @@ export function deleteFromQueue(queue: PlaybackQueue, trackId: string): Playback
   const current = queue.entries[currentIndex(queue)];
   const entries = (current?.track.id === trackId ? upcomingEntries(queue) : queue.entries)
     .filter((entry) => entry.track.id !== trackId);
-  return {entries, currentId: current?.track.id === trackId ? undefined : queue.currentId};
+  const currentId = current?.track.id === trackId ? undefined : queue.currentId;
+  if (queue.shuffleOrder !== undefined) {
+    const remainingIds = new Set(entries.map((entry) => entry.id));
+    return {entries, currentId, shuffleOrder: queue.shuffleOrder.filter((id) => remainingIds.has(id))};
+  }
+  return {entries, currentId};
 }

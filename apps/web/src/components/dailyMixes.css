@@ -1,173 +1,268 @@
 .daily-mixes-section {
-  max-width: 78rem;
+  max-width: 100%;
 }
 
 .daily-mixes-header {
   display: flex;
   justify-content: space-between;
-  align-items: end;
+  align-items: flex-end;
   flex-wrap: wrap;
-  gap: 10px 16px;
-  margin-bottom: 16px;
+  gap: 8px 16px;
+  margin-bottom: 14px;
 }
 
-.daily-mixes-header .discovery-section-title { margin: 0 0 5px; }
-.daily-mixes-header p { margin: 0; color: var(--text-muted); font-size: 13px; }
+.daily-mixes-header .discovery-section-title {
+  margin: 0;
+  font-size: clamp(19px, 2.2vw, 24px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.daily-mixes-header p {
+  font-size: 13px;
+  margin: 3px 0 0;
+  color: #a1a1aa;
+}
 
 .daily-mixes-refresh {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding-inline: 14px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 680;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 13px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #a1a1aa;
   white-space: nowrap;
+  background: var(--tint-06);
+  box-shadow: var(--glass-edge);
+  transition: background-color var(--tr), box-shadow var(--tr), color var(--tr);
 }
-
-.daily-mixes-refresh:hover { background: var(--panel-hover); }
-.daily-mixes-refresh > svg { color: var(--accent-hover); }
 
 .daily-mixes-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: clamp(12px, 1.8vw, 20px);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.daily-mixes-grid > li {
+  min-width: 0;
 }
 
 .daily-mix-card {
-  display: grid;
-  width: 100%;
+  justify-content: flex-start;
+  align-items: stretch;
   min-width: 0;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text);
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  border-radius: 12px;
   text-align: start;
 }
 
+.daily-mix-card.is-active {
+  background: #1d1d26;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px color-mix(in oklab, var(--mix-accent, #38bdf8) 50%, var(--tint-14));
+}
+
 .daily-mix-artwork {
-  position: relative;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 16 / 9;
+  flex-shrink: 0;
+  width: 100%;
+  aspect-ratio: 1 / 1;
   overflow: hidden;
-  border-radius: var(--radius-md);
-  color: #e9f5f9;
-  box-shadow: var(--shadow-sm);
-  margin-bottom: 5px;
+  border-radius: 8px;
+  background: var(--surface-card);
 }
 
 .daily-mix-artwork img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transform: scale(1.35);
-  transform-origin: center;
-}
-
-.daily-mix-artwork img[hidden] { display: none; }
-
-.daily-mix-artwork::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(140deg, #ffffff12, transparent 30%, #0e172680);
-  pointer-events: none;
-}
-
-.daily-mix-play {
-  position: absolute;
-  inset-inline-end: 9px;
-  inset-block-end: 9px;
   z-index: 1;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  padding-inline-start: 2px;
-  border-radius: 50%;
-  background: var(--accent);
-  color: var(--accent-foreground);
-  box-shadow: var(--shadow-sm);
 }
 
-.daily-mix-card:hover .daily-mix-play { background: var(--accent-hover); }
-.daily-mix-title { font-size: clamp(14px, 1.35vw, 17px); font-weight: 730; }
-.daily-mix-theme { color: var(--text); font-size: 13px; }
-.daily-mix-preview { color: var(--text-muted); font-size: 12px; }
-.daily-mix-card :is(.daily-mix-title, .daily-mix-theme, .daily-mix-reason, .daily-mix-preview) {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.daily-mix-reason {
-  color: var(--accent);
-  font-size: 11.5px;
-  line-height: 1.25;
-}
-
-.daily-mix-mood-bar {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  margin-bottom: 14px;
-  scrollbar-width: none;
-}
-
-.daily-mix-mood-bar::-webkit-scrollbar {
+.daily-mix-artwork img[hidden] {
   display: none;
 }
 
-.daily-mix-mood-pill {
-  padding: 4px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(31, 215, 242, 0.15);
-  background: rgba(23, 55, 81, 0.4);
-  color: var(--text-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-}
-
-.daily-mix-mood-pill:hover {
-  background: var(--surface-2);
-  color: var(--text);
-  border-color: var(--line-strong);
-}
-
-.daily-mix-mood-pill.active {
-  background: var(--accent);
-  color: var(--accent-foreground);
-  border-color: var(--accent);
-  font-weight: 750;
-  box-shadow: var(--shadow-sm);
-}
-
-.daily-mixes-status {
+:is(.daily-mix-scrim, .daily-mix-badge, .daily-mix-poster-label, .daily-mix-accent-bar) {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.daily-mix-scrim {
+  inset: 0;
+  z-index: 2;
+  background: linear-gradient(180deg, rgba(9, 9, 11, 0) 38%, rgba(9, 9, 11, 0.88) 100%);
+}
+
+.daily-mix-badge {
+  top: 10px;
+  left: 10px;
+  z-index: 3;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: rgba(12, 12, 16, 0.72);
+  border: 1px solid var(--tint-12);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.daily-mix-poster-label {
+  left: 12px;
+  bottom: 14px;
+  right: 62px;
+  z-index: 3;
+  gap: 7px;
+  min-width: 0;
+}
+
+.daily-mix-poster-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
   white-space: nowrap;
 }
 
-@media (max-width: 900px) {
-  .daily-mixes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.daily-mix-poster-num {
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--mix-accent, #38bdf8);
+  color: #09090b;
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-mix-accent-bar {
+  inset: auto 0 0 0;
+  height: 4px;
+  z-index: 3;
+  background: var(--mix-accent, #38bdf8);
+}
+
+.daily-mix-play {
+  right: 10px;
+  bottom: 12px;
+  width: 44px;
+  height: 44px;
+  z-index: 4;
+}
+
+.daily-mix-play > .daily-mix-pause-icon {
+  transform: none;
+}
+
+.daily-mix-card.is-playing .daily-mix-play {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.daily-mix-footer {
+  flex-shrink: 0;
+  min-width: 0;
+  gap: 4px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.daily-mix-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.daily-mix-title {
+  min-width: 0;
+  color: #f4f4f5;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
+.daily-mix-count {
+  flex: none;
+  color: #9494a0;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-mix-theme {
+  flex-shrink: 0;
+  width: 100%;
+  min-height: calc(2 * 1.45em);
+  color: #9494a0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .daily-mixes-refresh:hover {
+    background: var(--tint-12);
+    box-shadow: var(--glass-edge-hover);
+    color: #f4f4f5;
+  }
+}
+
+@media (max-width: 1024px) {
+  .daily-mixes-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 520px) {
+  .daily-mix-card {
+    padding: 10px;
+  }
+
+  .daily-mix-badge {
+    top: 8px;
+    left: 8px;
+    font-size: 9.5px;
+    padding: 2px 6px;
+  }
+
+  .daily-mix-poster-label {
+    left: 10px;
+    bottom: 12px;
+    right: 52px;
+    gap: 5px;
+  }
+
+  .daily-mix-poster-name {
+    font-size: 12.5px;
+  }
+
+  .daily-mix-play {
+    right: 8px;
+    bottom: 10px;
+    width: 38px;
+    height: 38px;
+  }
+
+  .daily-mix-footer {
+    margin-top: 10px;
+  }
+
+  .daily-mix-title {
+    font-size: 14px;
+  }
+
+  .daily-mix-theme {
+    font-size: 12.5px;
+  }
 }

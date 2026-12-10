@@ -1,24 +1,23 @@
+import './utils/randomUuid';
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BrowserRouter} from 'react-router-dom';
-import {Theme} from '@astryxdesign/core';
-import {neutralTheme} from '@astryxdesign/theme-neutral/built';
-import App from './App';
-
-import '@astryxdesign/core/astryx.css';
-import '@astryxdesign/theme-neutral/theme.css';
 import './tokens.css';
 import './styles.css';
-import './visual.css';
 import './queue.css';
 import './search.css';
+import App from './App';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <BrowserRouter>
-      <Theme theme={neutralTheme} mode="dark">
+if (typeof window !== 'undefined' && window.location.hostname === '127.0.0.1') {
+  const nextUrl = new URL(window.location.href);
+  nextUrl.hostname = 'localhost';
+  window.location.replace(nextUrl.href);
+} else {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <BrowserRouter>
         <App />
-      </Theme>
-    </BrowserRouter>
-  </StrictMode>
-);
+      </BrowserRouter>
+    </StrictMode>
+  );
+}

@@ -56,6 +56,15 @@ it('reuses a singleton audio element across tracks to prevent mobile autoplay bl
     expect(starts[0][1]).not.toBe(starts[1][1]);
 });
 
+it('preserves volume set before first load when new Audio element is created', async () => {
+    const engine = new PlayerEngine();
+    engine.volume(0.2);
+    await engine.load(track('vol-test'));
+    expect(FakeAudio.instances).toHaveLength(1);
+    expect(FakeAudio.instances[0].volume).toBe(0.2);
+    engine.clear();
+});
+
 it('auto-advances to next track on natural_end when transport handler is registered', async () => {
     const engine = new PlayerEngine();
     let nextCalled = false;

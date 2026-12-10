@@ -31,6 +31,7 @@ it('routes play actions to native audio and links to the personal library', () =
       <DiscoveryView tracks={[licensedTrack]} onPlayAudio={onPlayAudio} onPlayRadio={onPlayRadio} />
     </MemoryRouter>));
 
+    expect(host.querySelector('.discovery-greeting-subtitle')?.textContent).toBe('Tuyển chọn theo nhịp nghe hôm nay');
     expect(host.querySelector('a[href="/library"]')?.textContent).toContain('Nhập tệp nhạc');
     expect(host.querySelector('iframe, a[href*="youtube.com"]')).toBeNull();
 
@@ -61,6 +62,30 @@ it('renders filter pills and shows teaser banner for guest accounts', () => {
     act(() => root.render(<MemoryRouter>
       <DiscoveryView onPlayYouTube={onPlayYouTube} />
     </MemoryRouter>));
+
+    // Single filter bar only (no redundant Daily Mix mood bar)
+    expect(host.querySelectorAll('.daily-mix-mood-bar')).toHaveLength(0);
+    expect(host.querySelectorAll('.discovery-filter-bar')).toHaveLength(1);
+
+    // Daily Mix Editorial Poster cards: 4 cards with 01-04 numbers, counts, and dynamic artist copy
+    expect(host.querySelectorAll('.daily-mix-reason')).toHaveLength(0);
+    expect(host.querySelectorAll('.daily-mix-preview')).toHaveLength(0);
+    const mixCards = host.querySelectorAll('.daily-mix-card');
+    expect(mixCards.length).toBe(4);
+    expect([...host.querySelectorAll('.daily-mix-poster-num')].map((el) => el.textContent)).toEqual([
+      '01',
+      '02',
+      '03',
+      '04',
+    ]);
+    expect(host.querySelectorAll('.daily-mix-count')).toHaveLength(4);
+    const mixThemes = [...host.querySelectorAll('.daily-mix-theme')];
+    expect(mixThemes).toHaveLength(4);
+    for (const themeEl of mixThemes) {
+      expect((themeEl.textContent ?? '').trim().length).toBeGreaterThan(0);
+    }
+    const firstMixDesc = mixThemes[0]?.textContent ?? '';
+    expect(firstMixDesc).toContain(',');
 
     // Filter pills rendered
     const pills = host.querySelectorAll('.discovery-filter-pill');
@@ -113,6 +138,242 @@ it('renders personalized recommendations when user is logged in', () => {
     // Personalized shelf "Dành riêng cho Huy" is displayed
     expect(host.textContent).toContain('Dành riêng cho Huy');
     expect(host.querySelector('.discovery-personalized-badge')?.textContent).toContain('Cá nhân hóa');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized reroll, hides reroll on recently played, and persists Daily Mix', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.localStorage.clear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const testUser = { id: 'usr_reroll', email: 'reroll@example.com', displayName: 'Khánh' };
+  const onPlayYouTube = vi.fn();
+  const recentA: Track = SPOTIFY_VPOP_HITS.tracks[0];
+  const recentB: Track = {
+    id: 'kpop_recent',
+    youtube_id: 'Y8JFxS1HlDo',
+    title: 'LOVE DIVE',
+    artist: 'IVE',
+    duration_ms: 177000,
+    provider: 'youtube',
+    source_url: 'https://www.youtube.com/watch?v=Y8JFxS1HlDo',
+    streamable: false,
+    artwork_url: null,
+  };
+
+  try {
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={testUser}
+        favorites={[recentA]}
+        recentPlayed={[recentA]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+
+    // Switch to 'Quốc tế' pill or inspect doja_cat_hits if present on 'all'
+    const getTitlesAndArtists = (carouselId: string) => {
+      const el = host.querySelector(carouselId);
+      const titles = [...(el?.querySelectorAll('.discovery-track-info strong') ?? [])].map((n) => n.textContent?.trim() ?? '');
+      const artists = [...(el?.querySelectorAll('.discovery-track-info small') ?? [])].map((n) => n.textContent?.trim() ?? '');
+      return { titles, artists };
+    };
+
+    // Assert artist shelf isolation across 5 rerolls on doja_cat_hits
+    const allDojaRerollBtn = host.querySelector('#shelf-doja_cat_hits')?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn');
+    if (allDojaRerollBtn) {
+      for (let i = 0; i < 5; i++) {
+        act(() => allDojaRerollBtn.click());
+        const { artists } = getTitlesAndArtists('#carousel-doja_cat_hits');
+        expect(artists.length).toBeGreaterThan(0);
+        for (const artist of artists) {
+          expect(artist.toLowerCase()).toContain('doja cat');
+        }
+      }
+    }
+
+    // Check anti A<->B loop on user_personalized_mix across 3 consecutive rerolls
+    const personalizedReroll = host.querySelector('#shelf-user_personalized_mix')?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn')!;
+    expect(personalizedReroll).not.toBeNull();
+    const b0 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    act(() => personalizedReroll.click());
+    const b1 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    act(() => personalizedReroll.click());
+    const b2 = getTitlesAndArtists('#carousel-user_personalized_mix').titles;
+    expect(b1).not.toEqual(b0);
+    expect(b2).not.toEqual(b1);
+    expect(b2).not.toEqual(b0);
+
+    // Daily Mix reroll changes mix tracks & persists variant cleanly in swmusic.daily-mix.v3 across reload
+    const readMix1Queue = () => {
+      const card = host.querySelector<HTMLButtonElement>('.daily-mix-card')!;
+      onPlayYouTube.mockClear();
+      act(() => card.click());
+      return (onPlayYouTube.mock.calls[0]?.[0]?.queue ?? []).map((v: { id: string }) => v.id);
+    };
+    const mixBefore = readMix1Queue();
+    const mixReroll = host.querySelector<HTMLButtonElement>('.daily-mixes-refresh')!;
+    act(() => mixReroll.click());
+    const mixAfter = readMix1Queue();
+    expect(mixAfter).not.toEqual(mixBefore);
+    const storedMix = JSON.parse(window.localStorage.getItem('swmusic.daily-mix.v3') ?? '{}');
+    expect(storedMix.variant).toBe(1);
+
+    // Switch to 'Dành cho bạn' tab -> recently_played_shelf must NOT show "Đổi gợi ý"
+    const forYouTab = [...host.querySelectorAll<HTMLButtonElement>('.discovery-filter-pill')].find((b) =>
+      b.textContent?.includes('Dành cho bạn'),
+    )!;
+    act(() => forYouTab.click());
+    const recentShelfSection = host.querySelector('#shelf-recently_played_shelf')?.closest('section');
+    expect(recentShelfSection).not.toBeNull();
+    expect(recentShelfSection?.querySelector('.discovery-shelf-btn')).toBeNull();
+
+    // Switch account -> profileSnapshot updates cleanly for new user
+    const user2 = { id: 'usr_other', email: 'other@example.com', displayName: 'Ngọc' };
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+    expect(host.querySelector('header h1')?.textContent).toContain('Ngọc');
+    const remountMix = readMix1Queue();
+    expect(remountMix).toEqual(mixAfter);
+
+    // Active Mix playing state shows Pause icon and toggles playback on click
+    const onTogglePlayback = vi.fn();
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+        activeQueueName="Daily Mix 1"
+        activeTrackId={mixAfter[0]}
+        activePlaying={true}
+        onTogglePlayback={onTogglePlayback}
+      />
+    </MemoryRouter>));
+    const playingCard = host.querySelector<HTMLButtonElement>('.daily-mix-card.is-playing')!;
+    expect(playingCard).not.toBeNull();
+    expect(playingCard.dataset.playing).toBe('true');
+    expect(playingCard.querySelector('.daily-mix-pause-icon')).not.toBeNull();
+    onPlayYouTube.mockClear();
+    act(() => playingCard.click());
+    expect(onTogglePlayback).toHaveBeenCalledOnce();
+    expect(onPlayYouTube).not.toHaveBeenCalled();
+
+    // Spotify Quick-Pick 8-card grid with Bài hát yêu thích, hover wash update, and synchronized Equalizer
+    const quickPickCards = host.querySelectorAll('.quick-pick-card');
+    expect(quickPickCards).toHaveLength(8);
+    expect(quickPickCards[0].textContent).toContain('Bài hát yêu thích');
+    const activeQuickPickEq = host.querySelector('.quick-pick-card.is-active .sw-eq-bars');
+    expect(activeQuickPickEq?.getAttribute('data-playing')).toBe('true');
+
+    const washEl = host.querySelector<HTMLElement>('.discovery-top-wash')!;
+    expect(washEl).not.toBeNull();
+    act(() => {
+      quickPickCards[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    expect(washEl.style.getPropertyValue('--home-wash-rgb')).toBe('79, 70, 229');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('renders artist_release_radar + artistSpotlightShelf for users with history, merges online artist-radar tracks, and rotates on reroll without calling network for guests', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  window.localStorage.clear();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onPlayYouTube = vi.fn();
+
+  const fetchMock = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/api/recommendations/artist-radar')) {
+      const isVariant1 = url.includes('variant=1');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          items: [
+            {
+              id: isVariant1 ? 'yt-radarVar111' : 'yt-radarVar000',
+              provider: 'youtube',
+              youtube_id: isVariant1 ? 'radarVar111' : 'radarVar000',
+              title: isVariant1 ? 'Bài Mới Vòng 2' : 'Bài Mới Phát Hành',
+              artist: 'Hoàng Dũng',
+              album: 'Mới phát hành',
+              duration_ms: 215000,
+              source_url: 'https://www.youtube.com/watch?v=radarVar000',
+              artwork_url: 'https://i.ytimg.com/vi/radarVar000/hqdefault.jpg',
+              streamable: false,
+              analytics_allowed: false,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ ok: false }), { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+
+  try {
+    // 1. Guest with no history: no artist_release_radar shelf and ZERO fetch calls
+    await act(async () => root.render(<MemoryRouter>
+      <DiscoveryView onPlayYouTube={onPlayYouTube} />
+    </MemoryRouter>));
+    expect(host.querySelector('#shelf-artist_release_radar')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // 2. User with Hoàng Dũng listening history: shows Release Radar + Tâm điểm: Hoàng Dũng and merges online tracks
+    const testUser = { id: 'usr_radar', email: 'radar@example.com', displayName: 'Linh' };
+    const favTrack = SPOTIFY_VPOP_HITS.tracks[0]; // Hoàng Dũng
+
+    await act(async () => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={testUser}
+        favorites={[favTrack]}
+        recentPlayed={[favTrack]}
+        onPlayYouTube={onPlayYouTube}
+      />
+    </MemoryRouter>));
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const radarHeading = host.querySelector('#shelf-artist_release_radar');
+    expect(radarHeading?.textContent).toBe('Mới phát hành từ nghệ sĩ bạn nghe');
+    expect(host.textContent).toContain(`Tâm điểm: ${favTrack.artist}`);
+    expect(fetchMock).toHaveBeenCalled();
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/api/recommendations/artist-radar?');
+    expect(String(fetchMock.mock.calls[0][0])).toContain('variant=0');
+
+    const radarCarousel = host.querySelector('#carousel-artist_release_radar');
+    expect(radarCarousel?.textContent).toContain('Bài Mới Phát Hành');
+
+    // 3. Clicking "Đổi gợi ý" on artist_release_radar increments variant to 1 and rotates tracks
+    const radarRerollBtn = radarHeading?.closest('section')?.querySelector<HTMLButtonElement>('.discovery-shelf-btn');
+    expect(radarRerollBtn).not.toBeNull();
+    await act(async () => {
+      radarRerollBtn?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const variant1Call = fetchMock.mock.calls.find((call) => String(call[0]).includes('variant=1'));
+    expect(variant1Call).toBeDefined();
+    expect(host.querySelector('#carousel-artist_release_radar')?.textContent).toContain('Bài Mới Vòng 2');
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

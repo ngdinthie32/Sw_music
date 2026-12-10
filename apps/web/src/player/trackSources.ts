@@ -7,12 +7,46 @@ import {
   type Track,
 } from '@swmusic/contracts';
 export { OFFICIAL_YOUTUBE_ID_MAP, resolveOfficialYouTubeId };
-export type YouTubeVideo = {id: string; title: string; artist?: string; customTitle?: boolean; artwork_url?: string | null; duration_ms?: number};
+export type YouTubeVideo = {
+  id: string;
+  title: string;
+  artist?: string;
+  customTitle?: boolean;
+  artwork_url?: string | null;
+  duration_ms?: number;
+  manual?: boolean;
+  fromCollection?: boolean;
+};
 export type YouTubeSelection = YouTubeVideo & {
   playlist?: {id: string; watchUrl: string; startIndex?: number};
   queue?: YouTubeVideo[];
   queueName?: string;
+  replaceQueue?: boolean;
+  playRequestId?: number;
+  deferAutoplay?: boolean;
+  collectionIds?: string[];
+  startPaused?: boolean;
 };
+
+export function toYouTubeTrack(video: YouTubeVideo, durationSeconds?: number): Track {
+  const cleanId = resolveOfficialYouTubeId(video.id);
+  const resolvedDurationMs =
+    typeof durationSeconds === 'number' && durationSeconds > 0
+      ? Math.round(durationSeconds * 1000)
+      : (typeof video.duration_ms === 'number' && video.duration_ms > 0 ? Math.round(video.duration_ms) : 0);
+  return {
+    id: cleanId,
+    title: video.title,
+    artist: video.artist || 'YouTube',
+    artwork_url: video.artwork_url || `https://i.ytimg.com/vi/${cleanId}/hqdefault.jpg`,
+    provider: 'youtube',
+    youtube_id: cleanId,
+    source_url: `https://www.youtube.com/watch?v=${cleanId}`,
+    streamable: true,
+    analytics_allowed: false,
+    duration_ms: resolvedDurationMs,
+  };
+}
 
 export function extractYouTubeId(value: string): string | null {
   const url = parseYouTubeUrl(value);

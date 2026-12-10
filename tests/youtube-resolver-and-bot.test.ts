@@ -26,7 +26,7 @@ describe('External YouTube metadata API', () => {
       return {ok: false} as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
 
     // Standard watch URL
     const res1 = await app.inject({
@@ -77,7 +77,7 @@ describe('External YouTube metadata API', () => {
 
   it('handles invalid or non-existent YouTube URLs gracefully', async () => {
     const mockFetcher = async () => ({ok: false} as unknown as Response);
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
 
     // Missing param
     const resEmpty = await app.inject({
@@ -156,7 +156,7 @@ describe('External YouTube metadata API', () => {
       return { ok: false } as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
     try {
       const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=Sơn%20Tùng' });
       expect(res.statusCode).toBe(200);
@@ -253,7 +253,7 @@ describe('External YouTube metadata API', () => {
       } as unknown as Response;
     };
 
-    const app = createApp(dummyStore, mockFetcher as typeof fetch);
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
     try {
       const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=c%E1%BB%9D%20ng%C6%B0%E1%BB%9Di&fallback=true' });
       expect(res.statusCode).toBe(200);
@@ -398,5 +398,257 @@ describe('External YouTube tracks', () => {
     const queued = appendQueue(initialQueue, validTrack, context);
     expect(queued.entries).toHaveLength(1);
     expect(queued.entries[0].track.id).toBe(validTrack.id);
+  });
+
+  it('extracts up to 24 songs and music albums from playlistRenderer and lockupViewModel without double-encoded sp', async () => {
+    const originalKey = process.env.YOUTUBE_DATA_API_KEY;
+    delete process.env.YOUTUBE_DATA_API_KEY;
+    const requestedUrls: string[] = [];
+
+    const mockVideos = Array.from({ length: 26 }, (_, idx) => ({
+      videoRenderer: {
+        videoId: `Vid${String(idx).padStart(8, '0')}`,
+        title: { runs: [{ text: `Đã Đời Track ${idx + 1}` }] },
+        ownerText: { runs: [{ text: 'Artist Test Official' }] },
+        lengthText: { simpleText: '3:30' }
+      }
+    }));
+
+    const mockInitialData = {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      ...mockVideos,
+                      {
+                        playlistRenderer: {
+                          playlistId: 'OLAK5uy_DADOI123456',
+                          title: { simpleText: 'DADOI' },
+                          shortBylineText: { runs: [{ text: 'Artist Test - Topic' }] },
+                          videoCount: '10',
+                          thumbnails: [{ thumbnails: [{ url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg' }] }]
+                        }
+                      },
+                      {
+                        lockupViewModel: {
+                          contentId: 'PL_MusicAlbumLockup99',
+                          contentType: 'LOCKUP_CONTENT_TYPE_ALBUM',
+                          metadata: {
+                            lockupMetadataViewModel: {
+                              title: { content: 'YÊN EP' },
+                              metadata: {
+                                contentMetadataViewModel: {
+                                  metadataRows: [
+                                    { metadataParts: [{ text: { content: 'Album' } }, { text: { content: 'Hoàng Dũng' } }, { text: { content: '4 videos' } }] }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          contentImage: {
+                            collectionThumbnailViewModel: {
+                              primaryThumbnail: {
+                                thumbnailViewModel: {
+                                  image: { sources: [{ url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg' }] }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    };
+
+    const mockFetcher = async (url: string | URL | Request) => {
+      requestedUrls.push(url.toString());
+      return {
+        ok: true,
+        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`
+      } as unknown as Response;
+    };
+
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
+    try {
+      const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi&fallback=true' });
+      expect(res.statusCode).toBe(200);
+      expect(requestedUrls[0]).toContain('search_query=dadoi');
+      expect(requestedUrls[0]).not.toContain('EgIQAQ%253D%253D');
+
+      const data = res.json();
+      expect(data.ok).toBe(true);
+      expect(data.items.length).toBe(24);
+      expect(data.albums).toEqual([
+        {
+          id: 'OLAK5uy_DADOI123456',
+          title: 'DADOI',
+          artist: 'Artist Test',
+          artwork_url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg',
+          track_count: 10,
+          source_url: 'https://www.youtube.com/playlist?list=OLAK5uy_DADOI123456'
+        },
+        {
+          id: 'PL_MusicAlbumLockup99',
+          title: 'YÊN EP',
+          artist: 'Hoàng Dũng',
+          artwork_url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg',
+          track_count: 4,
+          source_url: 'https://www.youtube.com/playlist?list=PL_MusicAlbumLockup99'
+        }
+      ]);
+    } finally {
+      if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      else delete process.env.YOUTUBE_DATA_API_KEY;
+      await app.close();
+    }
+  });
+
+  it('proxies SponsorBlock via 4-hex SHA-256 prefix, filters matching videoId, caches LRU, and fail-silents on network error', async () => {
+    const requestedUrls: string[] = [];
+    const targetVideoId = 'sxQCA_k_PcM';
+    // SHA-256('sxQCA_k_PcM') starts with '288b' (verified dynamically via node:crypto)
+    const { createHash } = await import('node:crypto');
+    const expectedPrefix = createHash('sha256').update(targetVideoId).digest('hex').slice(0, 4);
+
+    let shouldThrow = false;
+    const mockFetcher = async (url: string | URL | Request) => {
+      requestedUrls.push(url.toString());
+      if (shouldThrow) {
+        throw new Error('SponsorBlock upstream timeout');
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => [
+          {
+            videoID: 'otherVid123',
+            segments: [{ segment: [0, 25], category: 'music_offtopic' }],
+          },
+          {
+            videoID: targetVideoId,
+            segments: [
+              { segment: [0.4, 14.2], category: 'music_offtopic' },
+              { segment: [50, 50.8], category: 'music_offtopic' }, // too short (< 1.5s), ignored
+              { segment: [201.5, 224.0], category: 'music_offtopic' },
+            ],
+          },
+        ],
+      } as unknown as Response;
+    };
+
+    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
+    try {
+      const badRes = await app.inject({ method: 'GET', url: '/api/youtube/skip-segments?videoId=bad' });
+      expect(badRes.statusCode).toBe(400);
+
+      const okRes = await app.inject({
+        method: 'GET',
+        url: `/api/youtube/skip-segments?videoId=${targetVideoId}`,
+      });
+      expect(okRes.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(1);
+      expect(requestedUrls[0]).toContain(`https://sponsor.ajay.app/api/skipSegments/${expectedPrefix}`);
+      expect(requestedUrls[0]).toContain(encodeURIComponent('["music_offtopic"]'));
+      expect(okRes.json()).toEqual({
+        ok: true,
+        segments: [
+          [0.4, 14.2],
+          [201.5, 224],
+        ],
+      });
+
+      // Second call hits in-memory LRU cache without calling upstream fetcher
+      const cachedRes = await app.inject({
+        method: 'GET',
+        url: `/api/youtube/skip-segments?videoId=${targetVideoId}`,
+      });
+      expect(cachedRes.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(1);
+
+      // Network failure on uncached videoId returns HTTP 200 { ok: true, segments: [] }
+      shouldThrow = true;
+      const failSilentRes = await app.inject({
+        method: 'GET',
+        url: '/api/youtube/skip-segments?videoId=zepHPnUDROE',
+      });
+      expect(failSilentRes.statusCode).toBe(200);
+      expect(failSilentRes.json()).toEqual({ ok: true, segments: [] });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('ranks Official Audio / - Topic studio tracks ahead of long MVs while keeping MVs as fallback', async () => {
+    const originalKey = process.env.YOUTUBE_DATA_API_KEY;
+    delete process.env.YOUTUBE_DATA_API_KEY;
+
+    const mockInitialData = {
+      contents: {
+        twoColumnSearchResultsRenderer: {
+          primaryContents: {
+            sectionListRenderer: {
+              contents: [
+                {
+                  itemSectionRenderer: {
+                    contents: [
+                      {
+                        videoRenderer: {
+                          videoId: 'mvLong00001',
+                          title: { runs: [{ text: 'Phùng Khánh Linh - Ước Anh Tan Nát Con Tim (Official Music Video)' }] },
+                          ownerText: { runs: [{ text: 'Phùng Khánh Linh Official' }] },
+                          lengthText: { simpleText: '6:12' },
+                        },
+                      },
+                      {
+                        videoRenderer: {
+                          videoId: 'topicClean1',
+                          title: { runs: [{ text: 'Ước Anh Tan Nát Con Tim' }] },
+                          ownerText: { runs: [{ text: 'Phùng Khánh Linh - Topic' }] },
+                          lengthText: { simpleText: '4:05' },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const app = createApp(
+      { ping: async () => {}, insert: async () => 0 },
+      (async () => ({
+        ok: true,
+        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`,
+      })) as unknown as typeof fetch,
+    );
+
+    try {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/youtube/search?q=%C6%B0%E1%BB%9Bc%20anh%20tan%20n%C3%A1t&fallback=true',
+      });
+      expect(res.statusCode).toBe(200);
+      const data = res.json();
+      expect(data.items).toHaveLength(2);
+      expect(data.items[0].youtube_id).toBe('topicClean1');
+      expect(data.items[0].artist).toBe('Phùng Khánh Linh');
+      expect(data.items[1].youtube_id).toBe('mvLong00001');
+    } finally {
+      if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      await app.close();
+    }
   });
 });

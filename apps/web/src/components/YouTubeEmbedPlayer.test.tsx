@@ -81,9 +81,11 @@ it('keeps the queue order, custom labels and position for repeated videos', asyn
   const first = {id: queue[0], title: 'Từng Quen', artist: 'Wren Evans'};
   const second = {id: queue[1], title: 'Nghe lại Đôi Mươi', customTitle: true};
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({track: {title: 'ĐÔI MƯƠI', artist: 'Hoàng Dũng'}})));
+  const controlsRef = { current: null as any };
   await act(async () => root.render(<YouTubeEmbedPlayer selection={{...first, queue: [first, second, first], queueName: 'Playlist cá nhân'}}
-    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={{current: null}} />));
+    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={controlsRef} />));
   await act(async () => ready?.({target: player}));
+  act(() => controlsRef.current?.playAt(2, { skipPlaybackCall: true }));
   act(() => visible?.());
 
   const rows = [...container.querySelectorAll<HTMLButtonElement>('.youtube-queue-list button')];
@@ -126,17 +128,18 @@ async function mountBlockedPlaylist(continuous = false) {
       return player;
     }
   }});
+  const controlsRef = { current: null as any };
   const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
   const pool = [{id: 'hjYOanJelUs', title: 'Vạn Sự Như Ý', artist: 'Trúc Nhân'}, ...videos];
   await act(async () => root.render(<YouTubeEmbedPlayer selection={{...videos[0], queue: videos}}
-    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={{current: null}}
+    onClose={vi.fn()} queueOpen onPlayback={vi.fn()} controls={controlsRef}
     autoplayPool={continuous ? pool : undefined} />));
   act(() => events.onReady({target: player}));
   act(() => showFrame?.());
   return {
     calls: player.playVideoAt,
     loads: player.loadPlaylist,
-    at: (index: number) => {slot = index;},
+    at: (index: number) => { slot = index; controlsRef.current?.playAt?.(index, { skipPlaybackCall: true }); },
     playing: () => act(() => {state = 1; events.onStateChange({target: player, data: state});}),
     ended: () => act(() => {state = 0; events.onStateChange({target: player, data: state});}),
     block: (code: number) => act(() => {state = -1; events.onError({target: player, data: code});}),
@@ -144,7 +147,7 @@ async function mountBlockedPlaylist(continuous = false) {
   };
 }
 
-it('continues at the last song in the same visible player and honors the toggle', async () => {
+it('continues at the last song in the same visible player without loadPlaylist and honors the toggle', async () => {
   const playlist = await mountBlockedPlaylist(true);
   const frame = container.querySelector('iframe');
   playlist.playing();
@@ -153,13 +156,10 @@ it('continues at the last song in the same visible player and honors the toggle'
   playlist.at(3);
   playlist.playing();
   playlist.ended();
-  playlist.ended();
-  expect(playlist.loads).toHaveBeenCalledExactlyOnceWith(
-    ['hjYOanJelUs', 'zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'], 0, 0,
-  );
-  playlist.playing();
+  expect(playlist.loads).not.toHaveBeenCalled();
   expect(container.querySelector('iframe')).toBe(frame);
-  expect(container.querySelector('.youtube-queue-list strong')?.textContent).toBe('Vạn Sự Như Ý');
+  const itemsText = [...container.querySelectorAll('.youtube-queue-list strong')].map((el) => el.textContent);
+  expect(itemsText).toContain('Vạn Sự Như Ý');
 
   const toggle = container.querySelector<HTMLButtonElement>('.youtube-queue-continuous')!;
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
@@ -167,18 +167,19 @@ it('continues at the last song in the same visible player and honors the toggle'
   playlist.at(3);
   playlist.playing();
   playlist.ended();
-  expect(playlist.loads).toHaveBeenCalledTimes(1);
+  expect(playlist.loads).not.toHaveBeenCalled();
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
 });
 
-it('refills when the final song is blocked and excludes that ID from the new batch', async () => {
+it('refills proactively when the final song is blocked and excludes that ID when skipping', async () => {
   const playlist = await mountBlockedPlaylist(true);
   playlist.at(3);
   playlist.block(150);
   playlist.advanceTime(1250);
-  expect(playlist.loads).toHaveBeenCalledExactlyOnceWith(
-    ['hjYOanJelUs', 'zepHPnUDROE', 'WgYQhO5D9uk'], 0, 0,
-  );
+  expect(playlist.loads).not.toHaveBeenCalled();
+  expect(playlist.calls).toHaveBeenCalledWith(4);
+  const listTitles = [...container.querySelectorAll('.youtube-queue-list strong')].map((el) => el.textContent);
+  expect(listTitles).toContain('Vạn Sự Như Ý');
 });
 
 it('deduplicates embed errors by queue position and stops after two consecutive automatic skips', async () => {
@@ -232,13 +233,23 @@ it('respects a request to stay and avoids skipping if YouTube has already change
   expect(container.querySelector('.youtube-embed-fallback button')).toBeNull();
 });
 
-it('prevents rapid multiple next clicks via transition lock and emits queue updates', async () => {
-  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8'];
+it('advances sequentially on rapid multiple next clicks without transition lock and calls loadVideoById', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk', 'I-Y4kN5LXy8', 'J-123456789'];
   let slot = 0;
   const player = {
-    playVideo: vi.fn(), playVideoAt: vi.fn((idx: number) => { slot = idx; }), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
-    getPlaylist: () => queue, getPlaylistIndex: () => slot, getPlayerState: () => 1,
-    getDuration: () => 180, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+    playVideo: vi.fn(),
+    playVideoAt: vi.fn((idx: number) => { slot = idx; }),
+    loadVideoById: vi.fn((_id: string) => {}),
+    cuePlaylist: vi.fn(),
+    pauseVideo: vi.fn(),
+    destroy: vi.fn(),
+    getPlaylist: () => queue,
+    getPlaylistIndex: () => slot,
+    getPlayerState: () => 1,
+    getDuration: () => 180,
+    getCurrentTime: () => 10,
+    getVolume: () => 100,
+    isMuted: () => false
   };
   let ready: ((event: {target: typeof player}) => void) | undefined;
   vi.stubGlobal('YT', {Player: class {
@@ -262,21 +273,23 @@ it('prevents rapid multiple next clicks via transition lock and emits queue upda
 
   await act(async () => ready?.({ target: player }));
 
-  // Controls should be assigned
   expect(controlsRef.current).toBeDefined();
 
-  // Call next once
-  act(() => controlsRef.current.next());
-  expect(player.playVideoAt).toHaveBeenCalledWith(1);
+  // Bấm controls.next() 3 lần liên tiếp trong < 100ms
+  act(() => {
+    controlsRef.current.next();
+    controlsRef.current.next();
+    controlsRef.current.next();
+  });
 
-  // Rapid duplicate next click should be ignored because transition is locked
-  act(() => controlsRef.current.next());
-  expect(player.playVideoAt).toHaveBeenCalledTimes(1);
+  // Nhảy đúng tới bài thứ 3 (index 3 trong mảng 0..3)
+  expect(player.loadVideoById).toHaveBeenCalledTimes(3);
+  expect(player.loadVideoById).toHaveBeenLastCalledWith('J-123456789');
 
   // Check that onPlayback was called with live queue
   const queueUpdate = playbackUpdates.find((u) => Array.isArray(u.queue));
   expect(queueUpdate).toBeDefined();
-  expect(queueUpdate.queue.length).toBe(3);
+  expect(queueUpdate.queue.length).toBe(4);
 });
 
 it('exposes playback errors with proper codes and video URLs to onPlayback callback', async () => {
@@ -393,4 +406,111 @@ it('preserves React-managed queue and does not let iframe poll overwrite synced 
   expect(lastQueue).toBeDefined();
   expect(lastQueue.length).toBe(3);
   expect(lastQueue[2].id).toBe('I-Y4kN5LXy8');
+});
+
+it('guards previous() at index 0 and does not pass negative index or call playVideoAt(-1)', async () => {
+  const queue = ['zepHPnUDROE', 'WgYQhO5D9uk'];
+  const player = {
+    playVideo: vi.fn(), playVideoAt: vi.fn(), cuePlaylist: vi.fn(), pauseVideo: vi.fn(), destroy: vi.fn(),
+    getPlaylist: () => queue, getPlaylistIndex: () => 0, getPlayerState: () => 1,
+    getDuration: () => 120, getCurrentTime: () => 10, getVolume: () => 100, isMuted: () => false
+  };
+  let ready: ((event: {target: typeof player}) => void) | undefined;
+  vi.stubGlobal('YT', {Player: class {
+    constructor(_frame: HTMLIFrameElement, options: {events: {onReady: typeof ready}}) {
+      ready = options.events.onReady;
+      return player;
+    }
+  }});
+  const controlsRef = { current: null as any };
+  const videos = queue.map((id, index) => ({id, title: `Bài ${index + 1}`, artist: 'Nghệ sĩ'}));
+
+  await act(async () => root.render(<YouTubeEmbedPlayer
+    selection={{ ...videos[0], queue: videos }}
+    onClose={vi.fn()}
+    queueOpen={true}
+    onPlayback={vi.fn()}
+    controls={controlsRef}
+    audioOnly={true}
+  />));
+
+  await act(async () => ready?.({ target: player }));
+
+  act(() => {
+    controlsRef.current?.previous();
+  });
+
+  // Must not call playVideoAt with -1
+  expect(player.playVideoAt).not.toHaveBeenCalledWith(-1);
+});
+
+it('polls progress at 120ms only when playing and position changes >= 0.04s without spamming static clocks', async () => {
+  vi.useFakeTimers();
+  let currentTime = 5.0;
+  let duration = 200;
+  let state = 1;
+  const player = {
+    playVideo: vi.fn(),
+    playVideoAt: vi.fn(),
+    cuePlaylist: vi.fn(),
+    pauseVideo: vi.fn(),
+    destroy: vi.fn(),
+    seekTo: vi.fn(),
+    getPlaylist: () => ['zepHPnUDROE'],
+    getPlaylistIndex: () => 0,
+    getPlayerState: () => state,
+    getDuration: () => duration,
+    getCurrentTime: () => currentTime,
+    getVolume: () => 100,
+    isMuted: () => false,
+  };
+  let ready: ((event: { target: typeof player }) => void) | undefined;
+  vi.stubGlobal('YT', {
+    Player: class {
+      constructor(_frame: HTMLIFrameElement, options: { events: { onReady: typeof ready } }) {
+        ready = options.events.onReady;
+        return player;
+      }
+    },
+  });
+
+  const patches: Array<Record<string, unknown>> = [];
+  const controlsRef = { current: null as any };
+  await act(async () =>
+    root.render(
+      <YouTubeEmbedPlayer
+        selection={{ id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans' }}
+        onClose={vi.fn()}
+        queueOpen={false}
+        onPlayback={(patch) => patches.push(patch)}
+        controls={controlsRef}
+        audioOnly={true}
+      />,
+    ),
+  );
+
+  act(() => ready?.({ target: player }));
+  patches.length = 0;
+
+  // Static clock (delta < 0.04s): 120ms fast poll emits 0 updates before 750ms sync
+  act(() => {
+    vi.advanceTimersByTime(360);
+  });
+  expect(patches).toHaveLength(0);
+
+  // Moving clock (delta >= 0.04s): 120ms fast poll emits lightweight { position, duration } only
+  currentTime = 5.14;
+  act(() => {
+    vi.advanceTimersByTime(120);
+  });
+  expect(patches).toEqual([{ position: 5.14, duration: 200 }]);
+
+  // Paused player (state = 2): fast poll stays silent even if currentTime changed
+  patches.length = 0;
+  state = 2;
+  currentTime = 6.0;
+  act(() => {
+    vi.advanceTimersByTime(240);
+  });
+  expect(patches).toHaveLength(0);
 });

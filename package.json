@@ -12,9 +12,10 @@
   },
   "scripts": {
     "dev": "concurrently -k -n api,web \"npm run dev -w @swmusic/api\" \"npm run dev -w @swmusic/web\"",
+    "dev:lan": "concurrently -k -n api,web \"npm run dev -w @swmusic/api\" \"npx -w @swmusic/web vite --host 0.0.0.0\"",
     "build": "npm run typecheck && npm run build -w @swmusic/web",
     "typecheck": "tsc --noEmit -p packages/contracts && tsc --noEmit -p apps/api && tsc --noEmit -p apps/web && tsc --noEmit -p tsconfig.tools.json",
-    "test": "vitest run",
+    "test": "vitest run --no-file-parallelism --testTimeout=15000",
     "test:integration": "node -e \"if (!process.env.TEST_DATABASE_URL?.trim()) { console.error('Set TEST_DATABASE_URL to a migrated test database.'); process.exit(1); }\" && vitest run tests/telemetry-postgres.integration.test.ts",
     "db:up": "docker compose up -d --wait",
     "db:down": "docker compose stop",

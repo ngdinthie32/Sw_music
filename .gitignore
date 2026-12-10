@@ -15,4 +15,5 @@ __pycache__/
 .venv/
 .DS_Store
 supabase/.temp/
+.agents/
 
