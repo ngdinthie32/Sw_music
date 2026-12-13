@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AnalyticsStudioView,
   type AnalyticsKpiResponse,
+  type CatalogFunnelResponse,
   type LbCohortResponse,
   type RecommenderBenchmarkResponse
 } from './AnalyticsStudioView';
@@ -175,6 +176,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const emptyFunnelPayload: CatalogFunnelResponse = { funnel: null, catalog_health: null };
+
 describe('AnalyticsStudioView', () => {
   it('renders 4 audited KPI cards with explicit denominators (N) and reconciliation stats', () => {
     act(() => {
@@ -182,7 +185,8 @@ describe('AnalyticsStudioView', () => {
         createElement(AnalyticsStudioView, {
           initialData: mockKpiPayload,
           initialCohortData: mockCohortPayload,
-          initialBenchmarkData: mockBenchmarkPayload
+          initialBenchmarkData: mockBenchmarkPayload,
+          initialFunnelData: emptyFunnelPayload,
         })
       );
     });
@@ -230,7 +234,8 @@ describe('AnalyticsStudioView', () => {
         createElement(AnalyticsStudioView, {
           initialData: warnPayload,
           initialCohortData: mockCohortPayload,
-          initialBenchmarkData: mockBenchmarkPayload
+          initialBenchmarkData: mockBenchmarkPayload,
+          initialFunnelData: emptyFunnelPayload,
         })
       );
     });
@@ -247,6 +252,7 @@ describe('AnalyticsStudioView', () => {
         initialData: {...mockKpiPayload, data_quality: {...mockKpiPayload.data_quality, raw_play_count: 0}},
         initialCohortData: mockCohortPayload,
         initialBenchmarkData: mockBenchmarkPayload,
+        initialFunnelData: emptyFunnelPayload,
       }));
     });
     const badge = host.querySelector('[data-testid="dq-status-badge"]');
@@ -294,7 +300,8 @@ describe('AnalyticsStudioView', () => {
         createElement(AnalyticsStudioView, {
           initialData: emptyPayload,
           initialCohortData: mockCohortPayload,
-          initialBenchmarkData: mockBenchmarkPayload
+          initialBenchmarkData: mockBenchmarkPayload,
+          initialFunnelData: emptyFunnelPayload,
         })
       );
     });
@@ -311,7 +318,8 @@ describe('AnalyticsStudioView', () => {
         createElement(AnalyticsStudioView, {
           initialData: mockKpiPayload,
           initialCohortData: mockCohortPayload,
-          initialBenchmarkData: mockBenchmarkPayload
+          initialBenchmarkData: mockBenchmarkPayload,
+          initialFunnelData: emptyFunnelPayload,
         })
       );
     });
@@ -340,7 +348,8 @@ describe('AnalyticsStudioView', () => {
         createElement(AnalyticsStudioView, {
           initialData: mockKpiPayload,
           initialCohortData: mockCohortPayload,
-          initialBenchmarkData: mockBenchmarkPayload
+          initialBenchmarkData: mockBenchmarkPayload,
+          initialFunnelData: emptyFunnelPayload,
         })
       );
     });
@@ -370,6 +379,9 @@ describe('AnalyticsStudioView', () => {
       if (u.includes('/api/analytics/recommender-benchmark')) {
         return { ok: true, json: async () => ({data_origin: 'public_dataset', run_info: null, metrics: []}) } as Response;
       }
+      if (u.includes('/api/analytics/catalog-funnel')) {
+        return { ok: true, json: async () => ({funnel: null, catalog_health: null}) } as Response;
+      }
       return { ok: false, status: 404 } as Response;
     });
 
@@ -382,9 +394,118 @@ describe('AnalyticsStudioView', () => {
     );
     expect(fetchSpy).toHaveBeenCalledWith('http://localhost:3000/api/analytics/cohort-segments?data_origin=public_dataset', expect.any(Object));
     expect(fetchSpy).toHaveBeenCalledWith('http://localhost:3000/api/analytics/recommender-benchmark?data_origin=public_dataset', expect.any(Object));
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'http://localhost:3000/api/analytics/catalog-funnel',
+      expect.objectContaining({credentials: 'same-origin', signal: expect.any(AbortSignal)}),
+    );
     expect(host.textContent).toContain('Chưa có dataset cho nguồn đã chọn.');
+    expect(host.textContent).toContain('Chưa có báo cáo phễu tìm kiếm và sức khỏe danh mục.');
     expect(host.textContent).toContain('SW Music — Playback Quality & Behavioral Telemetry');
     expect(host.textContent).toContain('W1 Observed-Return Cohort & Behavioral Segmentation');
     expect(host.textContent).toContain('Offline Recommender Evaluation (Time-Split NDCG@10 & Coverage)');
+  });
+
+  it('renders live Catalog Funnel metrics without hardcoded numbers and shows withheld label for small cohorts', () => {
+    const customFunnelPayload: CatalogFunnelResponse = {
+      funnel: {
+        generated_at: '2026-12-01T10:00:00.000Z',
+        total_test_cases: 40,
+        baseline: {
+          total_queries: 40,
+          queries_with_results: 34,
+          catalog_gap_count: 6,
+          query_match_rate_pct: 85,
+          track_selected_count: 34,
+          track_selection_rate_pct: 100,
+          in_app_audio_selected: 4,
+          in_app_audio_started: 3,
+          audio_start_success_rate_pct: 8.82,
+          external_link_selected: 30,
+          external_link_valid_dispatches: 27,
+          external_link_dispatch_rate_pct: 90,
+          true_recording_accuracy_pct: 82.35,
+          embed_block_errors: 3,
+          non_music_video_matches: 2,
+          funnel_completion_rate_pct: 75,
+        },
+        optimized: {
+          total_queries: 40,
+          queries_with_results: 36,
+          catalog_gap_count: 4,
+          query_match_rate_pct: 90,
+          track_selected_count: 36,
+          track_selection_rate_pct: 100,
+          in_app_audio_selected: 4,
+          in_app_audio_started: 4,
+          audio_start_success_rate_pct: 11.11,
+          external_link_selected: 32,
+          external_link_valid_dispatches: 32,
+          external_link_dispatch_rate_pct: 100,
+          true_recording_accuracy_pct: 97.22,
+          embed_block_errors: 0,
+          non_music_video_matches: 0,
+          funnel_completion_rate_pct: 90,
+        },
+        delta: {
+          query_match_rate_pct: 5,
+          true_recording_accuracy_pct: 14.87,
+          funnel_completion_rate_pct: 15,
+          embed_block_errors_prevented: 3,
+          non_music_videos_eliminated: 2,
+        },
+      },
+      catalog_health: {
+        checked_at: '2026-12-02T08:00:00.000Z',
+        total_tracks_scanned: 205,
+        unique_tracks: 204,
+        in_app_streamable_count: 80,
+        external_youtube_count: 124,
+        healthy_tracks_count: 203,
+        issues_count: 15,
+        issues_by_type: {
+          missing_artwork: 14,
+        },
+      },
+    };
+
+    const withheldCohortPayload: LbCohortResponse = {
+      ...mockCohortPayload,
+      data_origin: 'public_dataset',
+      cohorts: [
+        {
+          cohort_week: '2026-10-05',
+          total_cohort_users: 18,
+          n_eligible_14d_users: 18,
+          n_right_censored_excluded: 0,
+          n_returned_w1_users: 7,
+          w1_return_rate_pct: null,
+          publication_status: 'withheld',
+        },
+      ],
+    };
+
+    act(() => {
+      root.render(
+        createElement(AnalyticsStudioView, {
+          initialData: mockKpiPayload,
+          initialCohortData: withheldCohortPayload,
+          initialBenchmarkData: {...mockBenchmarkPayload, data_origin: 'public_dataset'},
+          initialFunnelData: customFunnelPayload,
+        }),
+      );
+    });
+
+    const text = host.textContent ?? '';
+    expect(text).toContain('97.22%');
+    expect(text).toContain('+14.87%');
+    expect(text).toContain('203 / 204');
+    expect(text).toContain('80 in-app audio');
+    expect(text).toContain('124 YouTube');
+    expect(text).toContain('14 cảnh báo thiếu ảnh');
+    expect(text).not.toContain('191 / 191');
+    expect(text).not.toContain('95.45%');
+
+    const cohortTable = host.querySelector('[data-testid="lb-cohort-table"]');
+    expect(cohortTable?.textContent).toContain('Ẩn do mẫu nhỏ (< 30)');
   });
 });

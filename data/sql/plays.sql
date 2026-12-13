@@ -1,6 +1,10 @@
 -- Initial diagnostic view; only schema-validated events enter the collector.
 -- This is a RAW candidate, not the validated business metric. Use the reducer
 -- for monotonic checks/outcomes; MAX alone can accept impossible counters.
+BEGIN;
+
+DROP VIEW IF EXISTS analytics.play_candidates;
+
 create or replace view analytics.play_candidates as
 select play_id,
   min(occurred_at) as first_event_at,
@@ -14,3 +18,7 @@ select play_id,
     ELSE 'unknown'
   END AS data_origin
 from telemetry.events group by play_id;
+
+REVOKE ALL ON analytics.play_candidates FROM PUBLIC;
+
+COMMIT;

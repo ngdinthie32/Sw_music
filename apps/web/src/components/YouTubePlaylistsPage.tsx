@@ -56,6 +56,7 @@ import {
   savePersonalPlaylists,
   subscribePersonalPlaylists,
   updatePersonalPlaylistDetails,
+  PERSONAL_PLAYLISTS_SYNC_ERROR_EVENT,
   type PlaylistVideoItem,
   type UserPlaylist,
 } from '../player/personalPlaylists';
@@ -309,6 +310,18 @@ export function YouTubePlaylistsPage({
       });
     }
   }, [onNotify]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const onSyncError = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string; message?: string } | undefined>).detail;
+      if (detail?.userId === userId && detail.message) {
+        notify(detail.message);
+      }
+    };
+    window.addEventListener(PERSONAL_PLAYLISTS_SYNC_ERROR_EVENT, onSyncError);
+    return () => window.removeEventListener(PERSONAL_PLAYLISTS_SYNC_ERROR_EVENT, onSyncError);
+  }, [userId, notify]);
 
   const closeMenu = useCallback((restoreFocus = false) => {
     const triggerEl = activeMenu?.triggerEl;

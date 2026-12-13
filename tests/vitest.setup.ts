@@ -31,4 +31,60 @@ if (typeof document !== 'undefined') {
       Reflect.set(browserPage, 'console', dynamicConsole);
     }
   }
+
+  // Lightweight fallback for unmocked relative `/api/...` calls in happy-dom component unit tests
+  // so happy-dom never opens real TCP connections to 127.0.0.1:3000 (ECONNREFUSED).
+  // Node-env API/integration tests (typeof document === 'undefined') and tests stubbing globalThis.fetch
+  // are completely unaffected.
+  const originalFetch = globalThis.fetch.bind(globalThis);
+  const resolveRelativeApiPath = (input: RequestInfo | URL): string | null => {
+    if (typeof input === 'string') {
+      if (input.startsWith('/api/')) return input;
+      return null;
+    }
+    if (input instanceof URL) {
+      if (typeof window !== 'undefined' && input.origin === window.location.origin && input.pathname.startsWith('/api/')) {
+        return `${input.pathname}${input.search}`;
+      }
+      return null;
+    }
+    if (typeof Request !== 'undefined' && input instanceof Request) {
+      if (typeof window !== 'undefined' && input.url.startsWith(`${window.location.origin}/api/`)) {
+        return input.url.slice(window.location.origin.length);
+      }
+    }
+    return null;
+  };
+
+  const happyDomApiFallbackFetch: typeof fetch = async (input, init) => {
+    const apiPath = resolveRelativeApiPath(input);
+    if (!apiPath) {
+      return originalFetch(input, init);
+    }
+    if (init?.signal?.aborted) {
+      throw init.signal.reason ?? new DOMException('The operation was aborted.', 'AbortError');
+    }
+    const cleanPath = apiPath.split('?')[0];
+    if (cleanPath === '/api/auth/session') {
+      return Response.json({ user: null });
+    }
+    if (cleanPath === '/api/tracks/curated') {
+      return Response.json({ shelves: [] });
+    }
+    if (cleanPath === '/api/albums') {
+      return Response.json({ data_origin: 'synthetic_fixture', albums: [] });
+    }
+    if (cleanPath === '/api/tracks/daily-mixes') {
+      return Response.json({ status: 'active', cadence: 'daily_midnight_vietnam' });
+    }
+    if (cleanPath === '/api/analytics/catalog-funnel') {
+      return Response.json({ funnel: null, catalog_health: null });
+    }
+    return Response.json({ error: 'unit_test_unmocked_api' }, { status: 503 });
+  };
+
+  globalThis.fetch = happyDomApiFallbackFetch;
+  if (typeof window !== 'undefined') {
+    window.fetch = happyDomApiFallbackFetch;
+  }
 }
