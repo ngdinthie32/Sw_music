@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {bundledIncompetechStream, type ListeningEvent} from '@swmusic/contracts';
+import {pruneExpiredSessions} from '../apps/api/src/accounts';
 import {createApp} from '../apps/api/src/app';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
@@ -265,5 +266,112 @@ describe.skipIf(!testDatabaseUrl)('telemetry consent with PostgreSQL', () => {
       SELECT last_received_at = now() - INTERVAL '2 minutes' AS unchanged
       FROM dw.etl_watermarks WHERE job_name = 'reduce_fact_playback'`);
     expect(watermark.rows).toEqual([{unchanged: true}]);
+  });
+
+  it('persists account playlists on PostgreSQL with IDOR isolation, DB hard caps, batch session pruning, and concurrent ListenBrainz MV refresh', async () => {
+    const ownerA = await register();
+    const ownerB = await register();
+
+    // 1. Account Playlists CRUD + YouTube compliance lock + IDOR isolation
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/account/playlists',
+      headers: ownerA,
+      payload: {
+        id: 'pl_pg_1',
+        name: 'Postgres Playlist A',
+        description: 'Kiểm định trực tiếp trên PostgreSQL',
+        videos: [
+          {
+            id: 'zepHPnUDROE',
+            provider: 'youtube',
+            youtube_id: 'zepHPnUDROE',
+            title: 'Từng Quen',
+            artist: 'Wren Evans',
+            duration_ms: 176_000,
+            streamable: true,
+            analytics_allowed: true,
+          },
+        ],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().playlist.videos[0]).toMatchObject({
+      id: 'zepHPnUDROE',
+      provider: 'youtube',
+      streamable: false,
+      analytics_allowed: false,
+    });
+
+    // Account B cannot read, PATCH, or DELETE Account A's playlist
+    expect((await app.inject({url: '/api/account/playlists', headers: ownerB})).json().playlists).toEqual([]);
+    expect(
+      (
+        await app.inject({
+          method: 'PATCH',
+          url: '/api/account/playlists/pl_pg_1',
+          headers: ownerB,
+          payload: {name: 'IDOR Attempt'},
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (await app.inject({method: 'DELETE', url: '/api/account/playlists/pl_pg_1', headers: ownerB})).statusCode,
+    ).toBe(404);
+
+    // DB-level CHECK rejects > 16 KB item metadata & trigger rejects > 100 playlists even on direct SQL INSERT
+    await client.query('SAVEPOINT sp_oversize');
+    await expect(
+      client.query(
+        `INSERT INTO app.account_playlist_items (account_id, playlist_id, position, item_id, track_json)
+         VALUES ($1, 'pl_pg_1', 1, 'zepHPnUDROE', jsonb_build_object('id', 'zepHPnUDROE', 'provider', 'youtube', 'streamable', false, 'analytics_allowed', false, 'pad', repeat('x', 16400)))`,
+        [ownerA['x-swmusic-account']],
+      ),
+    ).rejects.toThrow();
+    await client.query('ROLLBACK TO SAVEPOINT sp_oversize');
+
+    for (let idx = 2; idx <= 100; idx++) {
+      await client.query(
+        `INSERT INTO app.account_playlists (account_id, playlist_id, name, sort_order) VALUES ($1, $2, $3, $4)`,
+        [ownerA['x-swmusic-account'], `pl_pg_${idx}`, `PL ${idx}`, idx],
+      );
+    }
+    const over100Api = await app.inject({
+      method: 'POST',
+      url: '/api/account/playlists',
+      headers: ownerA,
+      payload: {id: 'pl_pg_101', name: 'PL 101'},
+    });
+    expect(over100Api.statusCode).toBe(409);
+
+    await client.query('SAVEPOINT sp_over100');
+    await expect(
+      client.query(
+        `INSERT INTO app.account_playlists (account_id, playlist_id, name, sort_order) VALUES ($1, 'pl_pg_raw_101', 'Raw 101', 101)`,
+        [ownerA['x-swmusic-account']],
+      ),
+    ).rejects.toThrow(/account_playlists_limit_exceeded/);
+    await client.query('ROLLBACK TO SAVEPOINT sp_over100');
+
+    // 2. Bounded PK session pruning on real app.account_sessions
+    const userId = ownerA['x-swmusic-account'];
+    for (let idx = 0; idx < 3; idx++) {
+      const tokenHash = `${idx}`.repeat(64).slice(0, 64);
+      await client.query(
+        `INSERT INTO app.account_sessions (token_hash, user_id, credential_version, created_at, expires_at)
+         VALUES ($1, $2, 1, now() - INTERVAL '2 days', now() - INTERVAL '1 hour')`,
+        [tokenHash, userId],
+      );
+    }
+    const prunedFirst = await pruneExpiredSessions((sql, params) => client.query(sql, params), 2);
+    expect(prunedFirst).toBe(2);
+    const prunedSecond = await pruneExpiredSessions((sql, params) => client.query(sql, params), 2);
+    expect(prunedSecond).toBe(1);
+    // Active session for ownerA is still valid
+    expect((await app.inject({url: '/api/auth/session', headers: {cookie: ownerA.cookie}})).json().user.id).toBe(userId);
+
+    // 3. REFRESH MATERIALIZED VIEW CONCURRENTLY works cleanly on separate connection
+    await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY dw.mv_lb_w1_cohort_retention');
+    await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY dw.mv_lb_user_behavioral_segments');
   });
 });

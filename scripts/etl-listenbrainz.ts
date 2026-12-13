@@ -48,6 +48,20 @@ function hashPseudonymousUser(userName: string): string {
   return 'lb_' + crypto.createHash('sha256').update(userName.trim().toLowerCase()).digest('hex').slice(0, 16);
 }
 
+async function refreshListenBrainzMaterializedView(pool: pg.Pool, mvName: string): Promise<void> {
+  try {
+    await pool.query(`REFRESH MATERIALIZED VIEW CONCURRENTLY ${mvName}`);
+  } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+    // 55000: CONCURRENTLY cannot be used when the materialized view is not populated
+    if (code === '55000') {
+      await pool.query(`REFRESH MATERIALIZED VIEW ${mvName}`);
+    } else {
+      throw error;
+    }
+  }
+}
+
 async function run() {
   const fixturePath = path.resolve('data/fixtures/listenbrainz_sample.listens');
   const fixtureId = 'lb_oct_2026_subset';
@@ -242,6 +256,10 @@ async function run() {
     }
     console.log(`Imported Dataset [${datasetId}]: ${validCount} valid listens.`);
 
+    await refreshListenBrainzMaterializedView(pool, 'dw.mv_lb_w1_cohort_retention');
+    await refreshListenBrainzMaterializedView(pool, 'dw.mv_lb_user_behavioral_segments');
+    console.log('Refreshed ListenBrainz materialized views (CONCURRENTLY).');
+
     // CHẠY 3 BỘ KIỂM ĐỊNH CHẤT LƯỢNG DỮ LIỆU LISTENBRAINZ (LB-DQ 1, 2, 3)
     console.log('\n--- EXECUTING 3 LISTENBRAINZ SQL DATA QUALITY CHECKS ---');
 
@@ -265,27 +283,60 @@ async function run() {
       `[LB-DQ 1] Manifest & Storage Reconciliation Gap: ${dq1Gap} (Raw: ${dq1.total_raw_lines}, Stored: ${dq1.stored_listens}) -> ${dq1Gap === 0 ? 'PASSED ✅' : 'FAILED ❌'}`
     );
 
-    // LB-DQ 2: Kiểm tra rò rỉ Right-Censoring (Không có user nào < 14 ngày quan sát lọt vào n_eligible_14d_users)
+    // LB-DQ 2: Đối soát trực tiếp tổng n_eligible_14d_users trong dw.v_lb_w1_cohort_retention
+    // với phép đếm độc lập từ dw.lb_listens (washout 336h cho public_dataset & cửa sổ quan sát >= 336h)
     const dq2Res = await pool.query(
-      `WITH user_window AS (
+      `WITH raw_first_seen AS (
         SELECT
           l.pseudonymous_user_key,
           MIN(l.listened_at) AS first_at,
-          m.observation_end_at
+          m.observation_start_at,
+          m.observation_end_at,
+          m.public_sample,
+          l.data_origin
         FROM dw.lb_listens l
-        JOIN dw.lb_dataset_manifests m ON m.dataset_id = l.dataset_id
-        WHERE l.dataset_id = $1
-        GROUP BY l.pseudonymous_user_key, m.observation_end_at
+        JOIN dw.lb_dataset_manifests m
+          ON m.dataset_id = l.dataset_id AND m.data_origin = l.data_origin
+        WHERE l.dataset_id = $1 AND l.data_origin = $2
+        GROUP BY l.pseudonymous_user_key, m.observation_start_at, m.observation_end_at, m.public_sample, l.data_origin
+      ),
+      post_washout_users AS (
+        SELECT
+          pseudonymous_user_key,
+          EXTRACT(EPOCH FROM (observation_end_at - first_at)) AS observed_seconds
+        FROM raw_first_seen
+        WHERE data_origin <> 'public_dataset'
+           OR (public_sample IS NOT NULL AND EXTRACT(EPOCH FROM (first_at - observation_start_at)) >= 336 * 3600)
+      ),
+      independent_counts AS (
+        SELECT
+          COUNT(*)::int AS expected_total_users,
+          COUNT(*) FILTER (WHERE observed_seconds >= 336 * 3600)::int AS expected_eligible_users,
+          COUNT(*) FILTER (WHERE observed_seconds < 336 * 3600)::int AS expected_censored_users
+        FROM post_washout_users
+      ),
+      view_counts AS (
+        SELECT
+          COALESCE(SUM(total_cohort_users), 0)::int AS view_total_users,
+          COALESCE(SUM(n_eligible_14d_users), 0)::int AS view_eligible_users,
+          COALESCE(SUM(n_right_censored_excluded), 0)::int AS view_censored_users
+        FROM dw.v_lb_w1_cohort_retention
+        WHERE dataset_id = $1 AND data_origin = $2
       )
-      SELECT COUNT(*)::int AS premature_eligible_count
-      FROM user_window
-      WHERE first_at + INTERVAL '14 days' <= observation_end_at
-        AND EXTRACT(EPOCH FROM (observation_end_at - first_at)) < 14 * 86400`,
-      [datasetId]
+      SELECT
+        v.view_eligible_users,
+        i.expected_eligible_users,
+        ABS(v.view_eligible_users - i.expected_eligible_users)::int AS eligible_gap,
+        ABS(v.view_total_users - i.expected_total_users)::int AS total_gap,
+        ABS(v.view_censored_users - i.expected_censored_users)::int AS censored_gap
+      FROM independent_counts i
+      CROSS JOIN view_counts v`,
+      [datasetId, dataOrigin]
     );
-    const prematureCount = dq2Res.rows[0].premature_eligible_count;
+    const dq2 = dq2Res.rows[0];
+    const prematureCount = dq2.eligible_gap + dq2.total_gap + dq2.censored_gap;
     console.log(
-      `[LB-DQ 2] Right-Censoring Leakage Count (<14d in denominator): ${prematureCount} (Expected: 0) -> ${prematureCount === 0 ? 'PASSED ✅' : 'FAILED ❌'}`
+      `[LB-DQ 2] Right-Censoring & 336h Eligibility Reconciliation Gap: ${prematureCount} (View Eligible: ${dq2.view_eligible_users}, Independent: ${dq2.expected_eligible_users}) -> ${prematureCount === 0 ? 'PASSED ✅' : 'FAILED ❌'}`
     );
 
     // LB-DQ 3: Kiểm tra miền giá trị Diversity & Repeat Ratio trong [0, 1]

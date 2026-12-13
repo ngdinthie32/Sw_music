@@ -159,7 +159,26 @@ export function createLoginLimit(maxEntries = 10_000) {
   };
 }
 
-const expiredSessions = 'DELETE FROM app.account_sessions WHERE expires_at <= now()';
+export async function pruneExpiredSessions(query: AccountQuery, batchLimit = 500): Promise<number> {
+  const safeLimit = Number.isFinite(batchLimit) ? Math.max(1, Math.min(10_000, Math.trunc(batchLimit))) : 500;
+  const result = await query(
+    `WITH expired_batch AS (
+       SELECT token_hash
+       FROM app.account_sessions
+       WHERE expires_at <= now()
+       ORDER BY expires_at ASC
+       LIMIT $1
+       FOR UPDATE SKIP LOCKED
+     )
+     DELETE FROM app.account_sessions AS s
+     USING expired_batch AS b
+     WHERE s.token_hash = b.token_hash
+     RETURNING s.token_hash`,
+    [safeLimit],
+  );
+  return result.rows.length;
+}
+
 const invalidCredentials = 'Email hoặc mật khẩu chưa đúng.';
 
 export function registerAccountRoutes(app: FastifyInstance, query: AccountQuery | undefined, allowedOrigin: string) {
@@ -201,7 +220,7 @@ export function registerAccountRoutes(app: FastifyInstance, query: AccountQuery 
       INSERT INTO app.account_sessions(token_hash, user_id, credential_version, expires_at)
       SELECT $4, id, credential_version, now() + make_interval(secs => $5::integer) FROM new_user RETURNING user_id
     ), retired_sessions AS (
-      ${expiredSessions} OR (token_hash = $6 AND EXISTS (SELECT 1 FROM new_user))
+      DELETE FROM app.account_sessions WHERE $6::text IS NOT NULL AND token_hash = $6 AND EXISTS (SELECT 1 FROM new_user)
     ) SELECT id, email, "displayName" FROM new_user JOIN added_session ON id = user_id`,
     [email, displayName, passwordHash, hash, sessionLifetime, tokenHashFrom(request)]);
     const user = result.rows[0] as AccountUser | undefined;
@@ -235,7 +254,7 @@ export function registerAccountRoutes(app: FastifyInstance, query: AccountQuery 
       INSERT INTO app.account_sessions(token_hash, user_id, credential_version, expires_at)
       SELECT $3, id, credential_version, now() + make_interval(secs => $4::integer) FROM current_user_row RETURNING user_id
     ), retired_sessions AS (
-      ${expiredSessions} OR (token_hash = $5 AND EXISTS (SELECT 1 FROM added_session))
+      DELETE FROM app.account_sessions WHERE $5::text IS NOT NULL AND token_hash = $5 AND EXISTS (SELECT 1 FROM added_session)
     ) SELECT user_id FROM added_session`, [user.id, user.credentialVersion, hash, sessionLifetime, tokenHashFrom(request)]);
     if (!result.rows.length) return fail(reply, 401, 'invalid_credentials', invalidCredentials);
     limit.clear?.();

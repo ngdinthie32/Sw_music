@@ -1,4 +1,7 @@
 import {createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import Fastify, {type FastifyReply, type FastifyRequest} from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
@@ -23,6 +26,7 @@ import {
 import {getJamendoTrack, searchItunes, searchJamendo} from './musicCatalog';
 import {getCuratedShelves, getReviewedProviders, getReviewedTrack, parseProviderTrackId, reviewOnlineTracks, searchBundledCatalog, toReviewedTrack} from './reviewedCatalog';
 import {registerFavoriteRoutes} from './accountFavorites';
+import {registerAccountPlaylistRoutes} from './accountPlaylists';
 import {registerArtworkProxyRoutes} from './artworkProxy';
 import {registerJamRoutes} from './jamRooms';
 import {analyticsAdminIds, isAllowedWebOrigin, isLocalPeer, trustedProxyAddresses} from './runtimeConfig';
@@ -81,6 +85,10 @@ const STRICT_YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const YT_SEARCH_CACHE_MAX = 200;
 const YT_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const LICENSE_POLICY_CACHE_TTL_MS = 60_000;
+const CATALOG_FUNNEL_CACHE_TTL_MS = 60_000;
+const DEFAULT_REPORTS_DIR = import.meta.url.startsWith('file:')
+  ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../reports')
+  : path.resolve('reports');
 
 const ARTIST_RADAR_CACHE_MAX = 200;
 const ARTIST_RADAR_CACHE_TTL_MS = 20 * 60 * 1000;
@@ -305,11 +313,13 @@ function normalizeSponsorBlockSegments(payload: unknown, targetVideoId: string):
   return merged;
 }
 
-export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
+export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?: {reportsDir?: string}) {
   const sponsorBlockCache = new Map<string, { segments: [number, number][]; expiresAt: number }>();
   const artistRadarCache = new Map<string, { items: Track[]; expiresAt: number }>();
   const youtubeSearchCache = new Map<string, { items: Track[]; albums: OnlineAlbumResult[]; expiresAt: number }>();
   let licensePolicyCache: { policies: Awaited<ReturnType<typeof getLicensePolicies>>; expiresAt: number } | null = null;
+  let catalogFunnelCache: { payload: { funnel: unknown; catalog_health: unknown }; expiresAt: number } | null = null;
+  const reportsDir = options?.reportsDir ?? process.env.SWMUSIC_REPORTS_DIR ?? DEFAULT_REPORTS_DIR;
   const production = process.env.NODE_ENV === 'production';
   const app=Fastify({logger:false,bodyLimit:256*1024,trustProxy:trustedProxyAddresses()});
   const allowedOrigin = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
@@ -342,6 +352,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
   app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin));
   app.get('/api/health',async()=>({status:'ok',service:'swmusic-api'}));
   app.register(async (favorites) => registerFavoriteRoutes(favorites, store.query, allowedOrigin));
+  app.register(async (playlists) => registerAccountPlaylistRoutes(playlists, store.query, allowedOrigin));
   app.register(async (proxy) => registerArtworkProxyRoutes(proxy, fetcher, allowedOrigin, production));
   registerJamRoutes(app, allowedOrigin, production, store.query);
 
@@ -1727,6 +1738,38 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch) {
       return reply.code(500).send({ error: 'Failed to query recommender benchmark data' });
     }
   });
+
+    limited.get('/api/analytics/catalog-funnel', {onRequest: requireAnalyticsAccess, config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (_request, reply) => {
+      const now = Date.now();
+      if (catalogFunnelCache && catalogFunnelCache.expiresAt > now) {
+        return reply.send(catalogFunnelCache.payload);
+      }
+
+      const readJsonReport = async (filename: string): Promise<unknown> => {
+        try {
+          const raw = await readFile(path.join(reportsDir, filename), 'utf8');
+          const parsed: unknown = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch {
+          return null;
+        }
+      };
+
+      const [funnel, catalogHealth] = await Promise.all([
+        readJsonReport('search_funnel_benchmark.json'),
+        readJsonReport('catalog_health_report.json'),
+      ]);
+
+      const payload = {
+        funnel,
+        catalog_health: catalogHealth,
+      };
+      catalogFunnelCache = {
+        payload,
+        expiresAt: now + CATALOG_FUNNEL_CACHE_TTL_MS,
+      };
+      return reply.send(payload);
+    });
 
     limited.get('/api/albums', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (_request, reply) => {
       if (!store.query) {

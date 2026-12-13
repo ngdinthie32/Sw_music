@@ -556,3 +556,67 @@ it('attaches @fastify/rate-limit headers to /api/ready, /api/licenses/policy (wi
     await app.close();
   }
 });
+
+it('serves audited report JSONs via /api/analytics/catalog-funnel, gracefully handles missing reports, and enforces requireAnalyticsAccess', async () => {
+  const app = createApp({
+    async ping() {},
+    async insert() { return 0; },
+  });
+
+  const missingReportsApp = createApp(
+    {
+      async ping() {},
+      async insert() { return 0; },
+    },
+    fetch,
+    { reportsDir: 'reports/__non_existent_test_dir__' },
+  );
+
+  try {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/analytics/catalog-funnel',
+      remoteAddress: '127.0.0.1',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['x-ratelimit-limit']).toBe('30');
+    expect(res.headers['cache-control']).toBe('no-store');
+    const body = res.json();
+    expect(body.funnel).not.toBeNull();
+    expect(body.funnel.total_test_cases).toBeGreaterThan(0);
+    expect(typeof body.funnel.optimized.true_recording_accuracy_pct).toBe('number');
+    expect(body.catalog_health).not.toBeNull();
+    expect(body.catalog_health.unique_tracks).toBeGreaterThan(0);
+
+    // Missing report files return 200 { funnel: null, catalog_health: null } instead of 500
+    const emptyRes = await missingReportsApp.inject({
+      method: 'GET',
+      url: '/api/analytics/catalog-funnel',
+      remoteAddress: '127.0.0.1',
+    });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(emptyRes.json()).toEqual({ funnel: null, catalog_health: null });
+
+    // Unauthorized access in production returns 403
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('WEB_ORIGIN', 'https://music.example.test');
+    const prodApp = createApp({
+      async ping() {},
+      async insert() { return 0; },
+    });
+    try {
+      const forbidden = await prodApp.inject({
+        method: 'GET',
+        url: '/api/analytics/catalog-funnel',
+        remoteAddress: '203.0.113.10',
+      });
+      expect(forbidden.statusCode).toBe(403);
+    } finally {
+      await prodApp.close();
+      vi.unstubAllEnvs();
+    }
+  } finally {
+    await app.close();
+    await missingReportsApp.close();
+  }
+});

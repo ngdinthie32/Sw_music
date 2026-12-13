@@ -1,8 +1,11 @@
 -- data/sql/listenbrainz_cohort_views.sql
+-- Idempotent Materialized View + Thin Compatibility View definitions for ListenBrainz analytics.
+-- PostgreSQL does not support ENABLE ROW LEVEL SECURITY on Materialized Views;
+-- access is restricted via REVOKE ALL ... FROM PUBLIC.
 BEGIN;
 
--- VIEW 1: W1 OBSERVED-RETURN COHORT (CỬA SỔ QUAN SÁT ĐỦ 14 NGÀY, QUAY LẠI NGÀY 7-13)
-CREATE OR REPLACE VIEW dw.v_lb_w1_cohort_retention AS
+-- MATERIALIZED VIEW 1: W1 OBSERVED-RETURN COHORT (CỬA SỔ QUAN SÁT ĐỦ 14 NGÀY / 336 GIỜ, QUAY LẠI NGÀY 7-13)
+CREATE MATERIALIZED VIEW IF NOT EXISTS dw.mv_lb_w1_cohort_retention AS
 WITH user_first_seen AS (
     SELECT
         l.dataset_id,
@@ -35,8 +38,11 @@ user_w1_eval AS (
         ) AS returned_in_w1
     FROM user_first_seen u
     INNER JOIN dw.lb_dataset_manifests m ON m.dataset_id = u.dataset_id AND m.data_origin = u.data_origin
-    WHERE u.data_origin <> 'public_dataset'
-       OR (m.public_sample IS NOT NULL AND u.first_listen_at >= m.observation_start_at + INTERVAL '336 hours')
+    WHERE u.cohort_week IS NOT NULL
+      AND (
+          u.data_origin <> 'public_dataset'
+          OR (m.public_sample IS NOT NULL AND u.first_listen_at >= m.observation_start_at + INTERVAL '336 hours')
+      )
 )
 SELECT
     dataset_id,
@@ -52,10 +58,14 @@ SELECT
     )::float AS w1_return_rate_pct,
     data_origin
 FROM user_w1_eval
+WHERE cohort_week IS NOT NULL
 GROUP BY dataset_id, cohort_week, data_origin;
 
--- VIEW 2: PHÂN KHÚC HÀNH VI NGƯỜI NGHE (RECENCY, FREQUENCY, ARTIST DIVERSITY, REPEAT)
-CREATE OR REPLACE VIEW dw.v_lb_user_behavioral_segments AS
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_lb_w1_cohort_retention_unique
+    ON dw.mv_lb_w1_cohort_retention (dataset_id, data_origin, cohort_week);
+
+-- MATERIALIZED VIEW 2: PHÂN KHÚC HÀNH VI NGƯỜI NGHE (RECENCY, FREQUENCY, ARTIST DIVERSITY, REPEAT)
+CREATE MATERIALIZED VIEW IF NOT EXISTS dw.mv_lb_user_behavioral_segments AS
 WITH user_metrics AS (
     SELECT
         l.dataset_id,
@@ -85,6 +95,7 @@ WITH user_metrics AS (
         l.data_origin
     FROM dw.lb_listens l
     INNER JOIN dw.lb_dataset_manifests m ON m.dataset_id = l.dataset_id AND m.data_origin = l.data_origin
+    WHERE l.pseudonymous_user_key IS NOT NULL
     GROUP BY l.dataset_id, l.pseudonymous_user_key, m.observation_end_at, l.data_origin
 )
 SELECT
@@ -107,5 +118,20 @@ SELECT
     END AS behavioral_segment,
     um.data_origin
 FROM user_metrics um;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_lb_user_behavioral_segments_unique
+    ON dw.mv_lb_user_behavioral_segments (dataset_id, data_origin, pseudonymous_user_key);
+
+-- THIN COMPATIBILITY VIEWS
+DROP VIEW IF EXISTS dw.v_lb_w1_cohort_retention;
+CREATE VIEW dw.v_lb_w1_cohort_retention AS
+SELECT * FROM dw.mv_lb_w1_cohort_retention;
+
+DROP VIEW IF EXISTS dw.v_lb_user_behavioral_segments;
+CREATE VIEW dw.v_lb_user_behavioral_segments AS
+SELECT * FROM dw.mv_lb_user_behavioral_segments;
+
+REVOKE ALL ON dw.mv_lb_w1_cohort_retention, dw.mv_lb_user_behavioral_segments FROM PUBLIC;
+REVOKE ALL ON dw.v_lb_w1_cohort_retention, dw.v_lb_user_behavioral_segments FROM PUBLIC;
 
 COMMIT;

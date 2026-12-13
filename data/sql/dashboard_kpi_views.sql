@@ -1,4 +1,8 @@
 -- data/sql/dashboard_kpi_views.sql
+BEGIN;
+
+DROP VIEW IF EXISTS dw.v_playback_kpi_by_context;
+
 CREATE OR REPLACE VIEW dw.v_playback_kpi_by_context AS
 SELECT
     provider,
@@ -51,3 +55,7 @@ SELECT
     COUNT(*) FILTER (WHERE outcome_status = 'playback_error') AS n_playback_errors_after_start
 FROM dw.fact_playback
 GROUP BY provider, context_type, data_origin;
+
+REVOKE ALL ON dw.v_playback_kpi_by_context FROM PUBLIC;
+
+COMMIT;

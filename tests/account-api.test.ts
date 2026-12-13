@@ -426,3 +426,105 @@ it('evicts the least-recently-used key in createLoginLimit at capacity without l
   // Evicted user-b starts fresh with 0 attempts instead of being locked
   expect(limit('user-b').retryAfter).toBeUndefined();
 });
+
+it('removes inline expired-session DELETE from /register and /login and prunes expired sessions in bounded PK batches', async () => {
+  const {pruneExpiredSessions} = await import('../apps/api/src/accounts');
+  const observedQueries: string[] = [];
+  const base = openTestApp();
+  const originalQuery = (base.app as unknown as Record<string, unknown>);
+  void originalQuery;
+
+  // Verify SQL executed by /api/auth/register and /api/auth/login has zero `expires_at <= now()` inline DELETE
+  const users = new Map<string, StoredUser>();
+  const sessions = new Map<string, Session>();
+  const app = createApp({
+    async ping() {},
+    async insert() { return 0; },
+    async query(sql, args = []) {
+      observedQueries.push(sql);
+      if (sql.startsWith('WITH new_user AS')) {
+        const [email, name, hash, digest, expiry] = args;
+        const user: StoredUser = {
+          id: randomUUID(),
+          email: String(email),
+          displayName: String(name),
+          passwordHash: String(hash),
+          credentialVersion: 1,
+          accountClass: 'unclassified',
+        };
+        users.set(user.id, user);
+        sessions.set(String(digest), {userId: user.id, version: 1, expiresAt: Date.now() + Number(expiry) * 1000});
+        return {rows: [user]};
+      }
+      if (sql.includes('FROM app.account_users WHERE email = $1')) {
+        const user = [...users.values()].find((u) => u.email === args[0]);
+        return {rows: user ? [user] : []};
+      }
+      if (sql.startsWith('WITH current_user_row AS')) {
+        const [id, version, digest, expiry] = args;
+        const user = users.get(String(id));
+        if (!user || user.credentialVersion !== version) return {rows: []};
+        sessions.set(String(digest), {userId: user.id, version: user.credentialVersion, expiresAt: Date.now() + Number(expiry) * 1000});
+        return {rows: [{user_id: id}]};
+      }
+      return {rows: []};
+    },
+  });
+
+  try {
+    await base.app.close();
+    const reg = await app.inject({method: 'POST', url: '/api/auth/register', headers: {origin}, payload: credentials});
+    expect(reg.statusCode).toBe(201);
+    const log = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: {origin},
+      payload: {email: credentials.email, password: credentials.password},
+    });
+    expect(log.statusCode).toBe(200);
+
+    for (const sql of observedQueries) {
+      expect(sql).not.toMatch(/DELETE\s+FROM\s+app\.account_sessions\s+WHERE\s+expires_at\s*<=\s*now\(\)/i);
+      expect(sql).not.toContain('expires_at <= now()');
+    }
+
+    // Verify pruneExpiredSessions deletes only expired sessions by PK token_hash up to batchLimit
+    const now = Date.now();
+    const sessionRows = new Map<string, {expiresAt: number}>([
+      ['a'.repeat(64), {expiresAt: now - 30_000}],
+      ['b'.repeat(64), {expiresAt: now - 20_000}],
+      ['c'.repeat(64), {expiresAt: now - 10_000}],
+      ['d'.repeat(64), {expiresAt: now + 60_000}], // active session
+    ]);
+
+    const pruneQuery: AccountQuery = async (sql, params = []) => {
+      expect(sql).toContain('SELECT token_hash');
+      expect(sql).toContain('FROM app.account_sessions');
+      expect(sql).toContain('WHERE expires_at <= now()');
+      expect(sql).toContain('LIMIT $1');
+      expect(sql).toContain('WHERE s.token_hash = b.token_hash');
+      const limit = Number(params[0]);
+      const expiredKeys = [...sessionRows.entries()]
+        .filter(([, row]) => row.expiresAt <= now)
+        .sort((x, y) => x[1].expiresAt - y[1].expiresAt)
+        .slice(0, limit)
+        .map(([tokenHash]) => tokenHash);
+      for (const key of expiredKeys) sessionRows.delete(key);
+      return {rows: expiredKeys.map((token_hash) => ({token_hash}))};
+    };
+
+    expect(await pruneExpiredSessions(pruneQuery, 2)).toBe(2);
+    expect(sessionRows.size).toBe(2);
+    expect(sessionRows.has('c'.repeat(64))).toBe(true);
+    expect(sessionRows.has('d'.repeat(64))).toBe(true);
+
+    expect(await pruneExpiredSessions(pruneQuery, 2)).toBe(1);
+    expect(sessionRows.size).toBe(1);
+    expect(sessionRows.has('d'.repeat(64))).toBe(true); // active session untouched
+
+    expect(await pruneExpiredSessions(pruneQuery, 2)).toBe(0);
+    expect(sessionRows.has('d'.repeat(64))).toBe(true);
+  } finally {
+    await app.close();
+  }
+});

@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { createApp, type StampedEvent } from './app.js';
+import { pruneExpiredSessions } from './accounts.js';
 import type { ListeningEvent } from '@swmusic/contracts';
 import {assertProductionConfig, registerProductionTransport} from './runtimeConfig.js';
 const production = process.env.NODE_ENV === 'production';
@@ -16,6 +17,8 @@ const app=createApp({
   async ping() {
     const {rows: [status]} = await pool.query<{ready: boolean}>(`
       SELECT to_regclass('app.account_users') IS NOT NULL
+        AND to_regclass('app.account_playlists') IS NOT NULL
+        AND to_regclass('app.account_playlist_items') IS NOT NULL
         AND to_regclass('app.account_telemetry_consent') IS NOT NULL
         AND to_regclass('app.playable_tracks') IS NOT NULL
         AND to_regclass('telemetry.events') IS NOT NULL
@@ -59,7 +62,15 @@ const app=createApp({
   }
 });
 if (production) registerProductionTransport(app);
-app.addHook('onClose',async()=>{await pool.end();});
+const SESSION_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+const sessionPruneTimer = setInterval(() => {
+  void pruneExpiredSessions((sql, params) => pool.query(sql, params)).catch(() => {});
+}, SESSION_PRUNE_INTERVAL_MS);
+sessionPruneTimer.unref();
+app.addHook('onClose',async()=>{
+  clearInterval(sessionPruneTimer);
+  await pool.end();
+});
 const shutdown=()=>{void app.close();};
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
 await app.listen({host:process.env.API_HOST??'127.0.0.1',port:Number(process.env.API_PORT??3001)});
