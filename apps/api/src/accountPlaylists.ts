@@ -439,7 +439,11 @@ export function registerAccountPlaylistRoutes(
     accountQuery: AccountQuery,
   ) => Promise<unknown>;
 
-  const authorized = (handler: Handler) => async (request: FastifyRequest, reply: FastifyReply) => {
+  const verifiedAccounts = new WeakMap<FastifyRequest, string>();
+
+  // Run CSRF, session, and account-scope checks in preParsing (immediately AFTER @fastify/rate-limit's
+  // route-level onRequest hook, and BEFORE Fastify buffers/parses up to 2 MB of JSON body).
+  app.addHook('preParsing', async (request, reply, payload) => {
     reply.header('Cache-Control', 'no-store');
     if (request.method !== 'GET' && !isAccountMutationAllowed(request, allowedOrigin)) {
       return reply.code(403).send({
@@ -452,7 +456,22 @@ export function registerAccountPlaylistRoutes(
       if (!user) return signInRequired(reply);
       if (!requireAccountScope(request, reply, user.id)) return;
       if (!query) throw new Error('Playlists storage unavailable');
-      return await handler(request, reply, user.id, query);
+      verifiedAccounts.set(request, user.id);
+      return payload;
+    } catch {
+      return reply.code(503).send({
+        error: 'playlists_unavailable',
+        message: 'Chưa thể truy cập danh sách phát cá nhân. Vui lòng thử lại.',
+      });
+    }
+  });
+
+  const authorized = (handler: Handler) => async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const accountId = verifiedAccounts.get(request);
+      if (!accountId) return signInRequired(reply);
+      if (!query) throw new Error('Playlists storage unavailable');
+      return await handler(request, reply, accountId, query);
     } catch {
       return reply.code(503).send({
         error: 'playlists_unavailable',

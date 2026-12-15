@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {existsSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -86,9 +87,18 @@ const YT_SEARCH_CACHE_MAX = 200;
 const YT_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
 const LICENSE_POLICY_CACHE_TTL_MS = 60_000;
 const CATALOG_FUNNEL_CACHE_TTL_MS = 60_000;
-const DEFAULT_REPORTS_DIR = import.meta.url.startsWith('file:')
-  ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../reports')
-  : path.resolve('reports');
+function resolveDefaultReportsDir(): string {
+  if (import.meta.url.startsWith('file:')) {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const fromSrc = path.resolve(here, '../../../reports');
+    if (existsSync(fromSrc)) return fromSrc;
+    const fromDist = path.resolve(here, '../../../../reports');
+    if (existsSync(fromDist)) return fromDist;
+    return fromSrc;
+  }
+  return path.resolve('reports');
+}
+const DEFAULT_REPORTS_DIR = resolveDefaultReportsDir();
 
 const ARTIST_RADAR_CACHE_MAX = 200;
 const ARTIST_RADAR_CACHE_TTL_MS = 20 * 60 * 1000;
@@ -351,13 +361,13 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
   app.register(rateLimit,{max:60,timeWindow:'1 minute'});
   app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin));
   app.get('/api/health',async()=>({status:'ok',service:'swmusic-api'}));
-  app.register(async (favorites) => registerFavoriteRoutes(favorites, store.query, allowedOrigin));
-  app.register(async (playlists) => registerAccountPlaylistRoutes(playlists, store.query, allowedOrigin));
   app.register(async (proxy) => registerArtworkProxyRoutes(proxy, fetcher, allowedOrigin, production));
   registerJamRoutes(app, allowedOrigin, production, store.query);
 
   // Register these routes after the rate-limit plugin has attached its onRoute hook.
   app.register(async (limited) => {
+    await limited.register(async (favorites) => registerFavoriteRoutes(favorites, store.query, allowedOrigin));
+    await limited.register(async (playlists) => registerAccountPlaylistRoutes(playlists, store.query, allowedOrigin));
     limited.get('/api/ready', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (_req, reply) => {
       try {
         if (await store.ping() === 'schema_incomplete') {

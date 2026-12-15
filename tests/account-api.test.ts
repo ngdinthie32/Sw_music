@@ -430,9 +430,6 @@ it('evicts the least-recently-used key in createLoginLimit at capacity without l
 it('removes inline expired-session DELETE from /register and /login and prunes expired sessions in bounded PK batches', async () => {
   const {pruneExpiredSessions} = await import('../apps/api/src/accounts');
   const observedQueries: string[] = [];
-  const base = openTestApp();
-  const originalQuery = (base.app as unknown as Record<string, unknown>);
-  void originalQuery;
 
   // Verify SQL executed by /api/auth/register and /api/auth/login has zero `expires_at <= now()` inline DELETE
   const users = new Map<string, StoredUser>();
@@ -472,7 +469,6 @@ it('removes inline expired-session DELETE from /register and /login and prunes e
   });
 
   try {
-    await base.app.close();
     const reg = await app.inject({method: 'POST', url: '/api/auth/register', headers: {origin}, payload: credentials});
     expect(reg.statusCode).toBe(201);
     const log = await app.inject({

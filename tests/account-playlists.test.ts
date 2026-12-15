@@ -9,6 +9,7 @@ import {
   type StoredAccountPlaylist,
   type StoredPlaylistItem,
 } from '../apps/api/src/accountPlaylists';
+import {createApp} from '../apps/api/src/app';
 import {
   addTrackToPersonalPlaylist,
   createPersonalPlaylist,
@@ -16,7 +17,9 @@ import {
   flushPersonalPlaylistSync,
   getPersonalPlaylistsMigratedKey,
   getPersonalPlaylistsStorageKey,
+  PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS,
   PERSONAL_PLAYLISTS_SYNC_ERROR_EVENT,
+  playlistItemToTrack,
   readPersonalPlaylists,
   renamePersonalPlaylist,
   reorderPersonalPlaylistTracks,
@@ -586,6 +589,145 @@ describe('Account Playlists API & Multi-Device Frontend Sync', () => {
       window.removeEventListener(PERSONAL_PLAYLISTS_SYNC_ERROR_EVENT, onErr);
       unsub();
       expect(updates.length).toBeGreaterThan(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('enforces @fastify/rate-limit (60/min) on /api/account/playlists via createApp and blocks unauthenticated bodies pre-parse', async () => {
+    const app = createApp({
+      async ping() {},
+      async insert() {
+        return 0;
+      },
+      async query() {
+        return {rows: []};
+      },
+    });
+
+    try {
+      let lastStatus = 0;
+      for (let i = 0; i < 61; i++) {
+        const res = await app.inject({
+          method: 'POST',
+          url: ACCOUNT_PLAYLISTS_PATH,
+          remoteAddress: '127.0.0.77',
+          headers: {origin, 'content-type': 'application/json'},
+          payload: '{not_parsed_when_unauthenticated',
+        });
+        expect(res.headers['x-ratelimit-limit']).toBe('60');
+        lastStatus = res.statusCode;
+        if (i < 60) {
+          expect(res.statusCode).toBe(401);
+        }
+      }
+      expect(lastStatus).toBe(429);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('keeps streamable:false for YouTube in playlistItemToTrack, reconciles overlapping failed mutations, and throttles window.focus syncs', async () => {
+    // 1. YouTube playlistItemToTrack keeps streamable: false and analytics_allowed: false
+    const convertedYt = playlistItemToTrack(
+      {id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans', provider: 'youtube'},
+      'V-Pop',
+    );
+    expect(convertedYt.provider).toBe('youtube');
+    expect(convertedYt.streamable).toBe(false);
+    expect(convertedYt.analytics_allowed).toBe(false);
+
+    const convertedCatalog = playlistItemToTrack(
+      {
+        id: 'incompetech:USUAN2500001',
+        title: 'Bossa Antigua',
+        artist: 'Kevin MacLeod',
+        provider: 'incompetech',
+        stream_url: '/music/incompetech/USUAN2500001.mp3',
+      },
+      'Open Music',
+    );
+    expect(convertedCatalog.streamable).toBe(true);
+
+    // 2. Overlapping mutations: rev 1 rejected by server (409) AFTER rev 2 was already queued -> reconciles local cache from server
+    const {app, byAccount} = createTestPlaylistServer();
+    const userId = users[1].id;
+    const headers = sessionHeaders(1);
+
+    let getCount = 0;
+    let failFirstPost = true;
+    const fetchBridge = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.pathname : input.url;
+      if (!url.startsWith(ACCOUNT_PLAYLISTS_PATH)) return Response.json({});
+      const method = (init?.method ?? 'GET') as 'GET' | 'POST' | 'PATCH' | 'DELETE';
+      if (method === 'GET') getCount += 1;
+      if (method === 'POST' && failFirstPost) {
+        failFirstPost = false;
+        return new Response(JSON.stringify({error: 'playlists_limit', message: 'Quota hit'}), {
+          status: 409,
+          headers: {'content-type': 'application/json'},
+        });
+      }
+      const reqHeaders = new Headers(init?.headers);
+      const injected = await app.inject({
+        method,
+        url,
+        headers: {
+          origin: headers.origin,
+          cookie: headers.cookie,
+          ...(reqHeaders.get('X-SWMusic-Account')
+            ? {'x-swmusic-account': reqHeaders.get('X-SWMusic-Account')!}
+            : {}),
+          ...(reqHeaders.get('Content-Type') ? {'content-type': reqHeaders.get('Content-Type')!} : {}),
+        },
+        payload: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      return new Response(injected.statusCode === 204 ? null : injected.body, {
+        status: injected.statusCode,
+        headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchBridge);
+
+    try {
+      byAccount.set(userId, [{id: 'pl_existing', name: 'Server Authoritative', videos: []}]);
+      await syncPersonalPlaylistsFromServer(userId);
+      expect(readPersonalPlaylists(userId).map((p) => p.id)).toEqual(['pl_existing']);
+
+      // Enqueue two mutations back-to-back before the first network response settles:
+      // pl1 (rev 1) will fail with 409; pl2 (rev 2) will succeed on the server.
+      const pl1 = createPersonalPlaylist(userId, 'Bị từ chối 409')!;
+      const pl2 = createPersonalPlaylist(userId, 'Thành công hợp lệ')!;
+      expect(readPersonalPlaylists(userId).map((p) => p.id)).toEqual(['pl_existing', pl1.id, pl2.id]);
+
+      await flushPersonalPlaylistSync(userId);
+
+      // Reconciled with server: pl1 is removed while pl_existing & pl2 remain intact!
+      expect(readPersonalPlaylists(userId).map((p) => p.id)).toEqual(['pl_existing', pl2.id]);
+
+      // 3. window.focus cooldown (25s) prevents spamming GET /api/account/playlists
+      let fakeNow = 1_000_000;
+      vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+      const unsub = subscribePersonalPlaylists(userId, () => {});
+      await flushPersonalPlaylistSync(userId);
+      const countAfterMount = getCount;
+
+      // Rapid tab switches within 25s fire 0 extra GET calls
+      fakeNow += 5_000;
+      window.dispatchEvent(new Event('focus'));
+      fakeNow += 10_000;
+      window.dispatchEvent(new Event('focus'));
+      await flushPersonalPlaylistSync(userId);
+      expect(getCount).toBe(countAfterMount);
+
+      // After cooldown window passes (>= 25_000 ms), focus refreshes once
+      fakeNow += PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS;
+      window.dispatchEvent(new Event('focus'));
+      await flushPersonalPlaylistSync(userId);
+      expect(getCount).toBe(countAfterMount + 1);
+
+      unsub();
     } finally {
       await app.close();
     }

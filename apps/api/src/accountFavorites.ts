@@ -119,26 +119,28 @@ export function registerFavoriteRoutes(app: FastifyInstance, query: AccountQuery
     error: 'invalid_favorite', message: 'Bài hát hoặc nguồn nhạc chưa hợp lệ để lưu vào tài khoản.'
   });
 
-  app.get(favoritesPath, authorized(async (_request, _reply, accountId, accountQuery) => {
+  const rateConfig = {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}};
+
+  app.get(favoritesPath, rateConfig, authorized(async (_request, _reply, accountId, accountQuery) => {
     const {rows} = await accountQuery(`SELECT track FROM app.account_favorites
       WHERE account_id = $1 ORDER BY added_order`, [accountId]);
     return {tracks: (rows as Array<{track: Track}>).map(({track}) => track)};
   }));
 
-  app.put(favoritesPath, authorized(async (request, reply, accountId, accountQuery) => {
+  app.put(favoritesPath, rateConfig, authorized(async (request, reply, accountId, accountQuery) => {
     const track = normalizeFavorite(field(request.body, 'track'));
     if (!track) return invalidTrack(reply);
     return addFavorites(reply, accountQuery, accountId, [track]);
   }));
 
-  app.delete(favoritesPath, authorized(async (request, reply, accountId, accountQuery) => {
+  app.delete(favoritesPath, rateConfig, authorized(async (request, reply, accountId, accountQuery) => {
     const trackId = field(request.query, 'trackId');
     if (typeof trackId !== 'string' || !trackIdPattern.test(trackId)) return invalidTrack(reply);
     await accountQuery('DELETE FROM app.account_favorites WHERE account_id = $1 AND track_id = $2', [accountId, trackId]);
     return reply.code(204).send();
   }));
 
-  app.post(`${favoritesPath}/import`, authorized(async (request, reply, accountId, accountQuery) => {
+  app.post(`${favoritesPath}/import`, rateConfig, authorized(async (request, reply, accountId, accountQuery) => {
     const items = field(request.body, 'tracks');
     if (!Array.isArray(items) || !items.length || items.length > importLimit) return invalidTrack(reply);
     const tracks: Track[] = [];
