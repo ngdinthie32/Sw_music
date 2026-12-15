@@ -103,6 +103,7 @@ interface JamRoomInternal {
   code: string;
   hostToken: string;
   hostParticipantId: string;
+  hostAccountUserId: string | null;
   track: Track | null;
   playing: boolean;
   basePositionSec: number;
@@ -606,10 +607,27 @@ export function registerJamRoutes(
   };
 
   app.register(async (jam) => {
+    const cachedSessionUsers = new WeakMap<FastifyRequest, AccountUser | null>();
+    const resolveJamSessionUser = async (request: FastifyRequest): Promise<AccountUser | null> => {
+      if (cachedSessionUsers.has(request)) {
+        return cachedSessionUsers.get(request) ?? null;
+      }
+      const user = await readOptionalJamUser(request, accountQuery);
+      cachedSessionUsers.set(request, user);
+      return user;
+    };
+
     jam.addHook('onRequest', async (request, reply) => {
       if (request.method === 'POST' && !isAccountMutationAllowed(request, allowedOrigin)) {
         reply.header('Cache-Control', 'no-store');
         return reply.code(403).send({ error: 'invalid_origin' });
+      }
+      if (process.env.REQUIRE_AUTH_FOR_MEDIA === 'true') {
+        reply.header('Cache-Control', 'no-store');
+        const sessionUser = await resolveJamSessionUser(request);
+        if (!sessionUser) {
+          return reply.code(401).send({ error: 'authentication_required' });
+        }
       }
     });
 
@@ -623,7 +641,20 @@ export function registerJamRoutes(
 
     jam.post('/api/jam', JAM_CREATE_RATE_LIMIT, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
+      const allowGuestHost = process.env.JAM_ALLOW_GUEST_HOST === 'true';
+      const sessionUser = await resolveJamSessionUser(request);
+      if (!allowGuestHost && !sessionUser) {
+        return reply.code(401).send({ error: 'authentication_required' });
+      }
+
       sweepExpiredRooms();
+      if (sessionUser?.id) {
+        for (const existingRoom of rooms.values()) {
+          if (existingRoom.hostAccountUserId === sessionUser.id) {
+            return reply.code(409).send({ error: 'host_room_limit_reached' });
+          }
+        }
+      }
       if (rooms.size >= MAX_JAM_ROOMS) {
         return reply.code(503).send({ error: 'room_capacity_reached' });
       }
@@ -656,7 +687,6 @@ export function registerJamRoutes(
         return reply.code(503).send({ error: 'room_capacity_reached' });
       }
 
-      const sessionUser = await readOptionalJamUser(request, accountQuery);
       const now = Date.now();
       const hostToken = randomBytes(24).toString('base64url');
       const participantToken = randomBytes(24).toString('base64url');
@@ -682,6 +712,7 @@ export function registerJamRoutes(
         code,
         hostToken,
         hostParticipantId: participantId,
+        hostAccountUserId: sessionUser?.id ?? null,
         track: initialTrack,
         playing: Boolean(body.playing),
         basePositionSec: clampPositionSec(body.basePositionSec),
@@ -730,7 +761,7 @@ export function registerJamRoutes(
 
       const body = (request.body && typeof request.body === 'object' ? request.body : {}) as Record<string, unknown>;
       const existingId = typeof body.participantId === 'string' ? body.participantId.trim() : '';
-      const sessionUser = await readOptionalJamUser(request, accountQuery);
+      const sessionUser = await resolveJamSessionUser(request);
 
       if (
         (existingId && room.bannedIds.has(existingId))
@@ -1233,7 +1264,7 @@ export function registerJamRoutes(
           : typeof rawParticipantToken === 'string' && rawParticipantToken.trim()
             ? rawParticipantToken.trim()
             : undefined;
-      const sessionUser = await readOptionalJamUser(request, accountQuery);
+      const sessionUser = await resolveJamSessionUser(request);
       const clientIp = resolveClientIp(request);
 
       if (requestedParticipantId && room.bannedIds.has(requestedParticipantId)) {

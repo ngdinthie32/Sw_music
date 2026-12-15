@@ -1,5 +1,6 @@
 import {useState, type FormEvent, type ReactNode} from 'react';
-import {LogOut, Trash2} from 'lucide-react';
+import {Check, Copy, KeyRound, LogOut, Trash2} from 'lucide-react';
+import {accountClient} from '../account/client';
 import {displayNameMaxLength, passwordMaxLength, passwordMinLength} from './accountFields';
 import './account.css';
 
@@ -9,16 +10,27 @@ type AccountPageProps = {
   user: AccountUser;
   onUpdateProfile: (fields: {displayName: string}) => Promise<void>;
   onChangePassword: (fields: {currentPassword: string; newPassword: string}) => Promise<void>;
+  onRegenerateRecoveryCodes?: (currentPassword: string) => Promise<string[]>;
   onDeleteTelemetry: () => Promise<void>;
   onLogout: () => Promise<void>;
   children?: ReactNode;
 };
 
-type AccountAction = 'profile' | 'password' | 'logout' | 'telemetry';
+type AccountAction = 'profile' | 'password' | 'recovery' | 'logout' | 'telemetry';
 
-export function AccountPage({user, onUpdateProfile, onChangePassword, onDeleteTelemetry, onLogout, children}: AccountPageProps) {
+export function AccountPage({
+  user,
+  onUpdateProfile,
+  onChangePassword,
+  onRegenerateRecoveryCodes,
+  onDeleteTelemetry,
+  onLogout,
+  children,
+}: AccountPageProps) {
   const [pending, setPending] = useState<AccountAction | null>(null);
   const [feedback, setFeedback] = useState<{action: AccountAction; text: string; error: boolean} | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [copiedCodes, setCopiedCodes] = useState(false);
   const busy = pending !== null;
 
   async function perform(action: AccountAction, run: () => Promise<void>, success: string) {
@@ -66,6 +78,35 @@ export function AccountPage({user, onUpdateProfile, onChangePassword, onDeleteTe
     }, 'Đã đổi mật khẩu.');
   }
 
+  function submitRecoveryCodes(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const currentPassword = String(new FormData(form).get('recoveryCurrentPassword') ?? '');
+    if (!currentPassword) {
+      setFeedback({action: 'recovery', text: 'Hãy nhập mật khẩu hiện tại để tạo mã khôi phục.', error: true});
+      return;
+    }
+    void perform('recovery', async () => {
+      const codes = onRegenerateRecoveryCodes
+        ? await onRegenerateRecoveryCodes(currentPassword)
+        : (await accountClient.regenerateRecoveryCodes(user.id, {currentPassword})).recoveryCodes;
+      setRecoveryCodes(codes);
+      setCopiedCodes(false);
+      form.reset();
+    }, 'Đã tạo bộ 8 mã khôi phục mới.');
+  }
+
+  async function copyRecoveryCodes() {
+    if (!recoveryCodes?.length) return;
+    try {
+      await navigator.clipboard?.writeText(recoveryCodes.join('\n'));
+      setCopiedCodes(true);
+      setFeedback({action: 'recovery', text: 'Đã sao chép 8 mã khôi phục vào bộ nhớ tạm.', error: false});
+    } catch {
+      setFeedback({action: 'recovery', text: 'Không thể tự động sao chép. Hãy bôi đen và sao chép thủ công.', error: true});
+    }
+  }
+
   const message = (action: AccountAction) => feedback?.action === action && (
     <p className={`account-feedback${feedback.error ? ' error' : ''}`} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>
   );
@@ -109,11 +150,63 @@ export function AccountPage({user, onUpdateProfile, onChangePassword, onDeleteTe
           <button type="submit" className="account-primary" disabled={busy}>{pending === 'password' ? 'Đang đổi…' : 'Đổi mật khẩu'}</button>
         </form>
       </section>
+      <section className="account-section" aria-labelledby="account-recovery-heading">
+        <h2 id="account-recovery-heading">Mã khôi phục tài khoản</h2>
+        <div className="account-form">
+          <p className="account-section-note">
+            Tạo bộ 8 mã khôi phục 1 lần để đặt lại mật khẩu khi quên. Tạo bộ mã mới sẽ xóa hiệu lực của toàn bộ mã khôi phục trước đó.
+          </p>
+          <form className="account-form" onSubmit={submitRecoveryCodes} aria-busy={pending === 'recovery'}>
+            <input name="email" type="email" autoComplete="username" value={user.email} readOnly hidden />
+            <label className="account-field">
+              <span>Mật khẩu hiện tại</span>
+              <input
+                name="recoveryCurrentPassword"
+                type="password"
+                autoComplete="current-password"
+                maxLength={passwordMaxLength}
+                required
+                readOnly={busy}
+              />
+            </label>
+            {message('recovery')}
+            <button type="submit" className="account-primary" disabled={busy}>
+              <KeyRound size={16} aria-hidden="true" />{' '}
+              {pending === 'recovery' ? 'Đang tạo mã…' : recoveryCodes ? 'Tạo lại bộ 8 mã khôi phục' : 'Tạo bộ 8 mã khôi phục'}
+            </button>
+          </form>
+
+          {recoveryCodes && recoveryCodes.length > 0 && (
+            <div className="account-recovery-box" data-testid="account-recovery-codes-box">
+              <p className="account-recovery-warning" role="status">
+                Lưu ngay bộ 8 mã dưới đây ở nơi an toàn. Vì lý do bảo mật, bộ mã rõ chỉ hiển thị duy nhất 1 lần này và mỗi mã chỉ dùng được 1 lần.
+              </p>
+              <div className="account-recovery-grid">
+                {recoveryCodes.map((code) => (
+                  <code key={code} className="account-recovery-code" data-testid="recovery-code-item">
+                    {code}
+                  </code>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="account-secondary"
+                data-testid="copy-recovery-codes-btn"
+                onClick={() => { void copyRecoveryCodes(); }}
+                disabled={busy}
+              >
+                {copiedCodes ? <Check size={16} aria-hidden="true" /> : <Copy size={16} aria-hidden="true" />}{' '}
+                {copiedCodes ? 'Đã sao chép bộ mã' : 'Sao chép bộ mã'}
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
       {children}
       <section className="account-section" aria-labelledby="account-privacy-heading">
         <h2 id="account-privacy-heading">Dữ liệu đo lường</h2>
         <div className="account-form">
-          <p style={{fontSize: '13px', color: 'var(--text-muted)', lineHeight: 1.5, margin: '0 0 12px'}}>
+          <p className="account-section-note">
             Xóa sự kiện phát và dữ liệu phân tích liên kết với tài khoản. Thao tác này cũng tắt tùy chọn đo lường.
           </p>
           <button

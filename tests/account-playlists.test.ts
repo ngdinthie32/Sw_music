@@ -630,12 +630,19 @@ describe('Account Playlists API & Multi-Device Frontend Sync', () => {
   it('keeps streamable:false for YouTube in playlistItemToTrack, reconciles overlapping failed mutations, and throttles window.focus syncs', async () => {
     // 1. YouTube playlistItemToTrack keeps streamable: false and analytics_allowed: false
     const convertedYt = playlistItemToTrack(
-      {id: 'zepHPnUDROE', title: 'Từng Quen', artist: 'Wren Evans', provider: 'youtube'},
+      {
+        id: 'zepHPnUDROE',
+        title: 'Từng Quen',
+        artist: 'Wren Evans',
+        provider: 'youtube',
+        stream_url: 'https://example.test/should-not-make-youtube-streamable.mp3',
+      },
       'V-Pop',
     );
     expect(convertedYt.provider).toBe('youtube');
     expect(convertedYt.streamable).toBe(false);
     expect(convertedYt.analytics_allowed).toBe(false);
+    expect(PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS).toBe(20_000);
 
     const convertedCatalog = playlistItemToTrack(
       {
@@ -705,7 +712,7 @@ describe('Account Playlists API & Multi-Device Frontend Sync', () => {
       // Reconciled with server: pl1 is removed while pl_existing & pl2 remain intact!
       expect(readPersonalPlaylists(userId).map((p) => p.id)).toEqual(['pl_existing', pl2.id]);
 
-      // 3. window.focus cooldown (25s) prevents spamming GET /api/account/playlists
+      // 3. window.focus cooldown (20s) prevents spamming GET /api/account/playlists while { force: true } bypasses cooldown
       let fakeNow = 1_000_000;
       vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
 
@@ -713,7 +720,7 @@ describe('Account Playlists API & Multi-Device Frontend Sync', () => {
       await flushPersonalPlaylistSync(userId);
       const countAfterMount = getCount;
 
-      // Rapid tab switches within 25s fire 0 extra GET calls
+      // Rapid tab switches within 20s fire 0 extra GET calls
       fakeNow += 5_000;
       window.dispatchEvent(new Event('focus'));
       fakeNow += 10_000;
@@ -721,11 +728,21 @@ describe('Account Playlists API & Multi-Device Frontend Sync', () => {
       await flushPersonalPlaylistSync(userId);
       expect(getCount).toBe(countAfterMount);
 
-      // After cooldown window passes (>= 25_000 ms), focus refreshes once
-      fakeNow += PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS;
+      // Direct { force: true } sync still bypasses the window.focus cooldown immediately
+      await syncPersonalPlaylistsFromServer(userId, {force: true});
+      expect(getCount).toBe(countAfterMount + 1);
+
+      // Focus right after force sync is still throttled for another 20s
+      fakeNow += 10_000;
       window.dispatchEvent(new Event('focus'));
       await flushPersonalPlaylistSync(userId);
       expect(getCount).toBe(countAfterMount + 1);
+
+      // After cooldown window passes (>= 20_000 ms), focus refreshes once
+      fakeNow += PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS;
+      window.dispatchEvent(new Event('focus'));
+      await flushPersonalPlaylistSync(userId);
+      expect(getCount).toBe(countAfterMount + 2);
 
       unsub();
     } finally {

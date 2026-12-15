@@ -1,12 +1,12 @@
 import pg from 'pg';
 import { createApp, type StampedEvent } from './app.js';
-import { pruneExpiredSessions } from './accounts.js';
+import { pruneExpiredPasswordResets, pruneExpiredSessions } from './accounts.js';
 import type { ListeningEvent } from '@swmusic/contracts';
 import {assertProductionConfig, registerProductionTransport} from './runtimeConfig.js';
 const production = process.env.NODE_ENV === 'production';
 if (production) assertProductionConfig();
 const rawPoolMax = Number.parseInt(process.env.PG_POOL_MAX ?? '', 10);
-const pgPoolMax = Number.isFinite(rawPoolMax) ? Math.min(50, Math.max(5, rawPoolMax)) : 16;
+const pgPoolMax = Number.isFinite(rawPoolMax) ? Math.min(50, Math.max(5, rawPoolMax)) : 10;
 const pool=new pg.Pool({
   connectionString:process.env.DATABASE_URL??'postgresql://swmusic:swmusic_local_only@127.0.0.1:54329/swmusic',
   connectionTimeoutMillis:3000,
@@ -17,6 +17,8 @@ const app=createApp({
   async ping() {
     const {rows: [status]} = await pool.query<{ready: boolean}>(`
       SELECT to_regclass('app.account_users') IS NOT NULL
+        AND to_regclass('app.account_recovery_codes') IS NOT NULL
+        AND to_regclass('app.account_password_resets') IS NOT NULL
         AND to_regclass('app.account_playlists') IS NOT NULL
         AND to_regclass('app.account_playlist_items') IS NOT NULL
         AND to_regclass('app.account_telemetry_consent') IS NOT NULL
@@ -24,6 +26,11 @@ const app=createApp({
         AND to_regclass('telemetry.events') IS NOT NULL
         AND to_regclass('dw.fact_playback') IS NOT NULL
         AND to_regclass('dw.v_lb_w1_cohort_retention') IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM pg_catalog.pg_attribute
+          WHERE attrelid = to_regclass('app.account_users') AND attname = 'email_verified_at'
+            AND attnum > 0 AND NOT attisdropped
+        )
         AND EXISTS (
           SELECT 1 FROM pg_catalog.pg_attribute
           WHERE attrelid = to_regclass('app.track_sources') AND attname = 'catalog_genre'
@@ -64,7 +71,9 @@ const app=createApp({
 if (production) registerProductionTransport(app);
 const SESSION_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
 const sessionPruneTimer = setInterval(() => {
-  void pruneExpiredSessions((sql, params) => pool.query(sql, params)).catch(() => {});
+  const runQuery = (sql: string, params?: unknown[]) => pool.query(sql, params as any[]);
+  void pruneExpiredSessions(runQuery).catch(() => {});
+  void pruneExpiredPasswordResets(runQuery).catch(() => {});
 }, SESSION_PRUNE_INTERVAL_MS);
 sessionPruneTimer.unref();
 app.addHook('onClose',async()=>{

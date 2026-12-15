@@ -83,7 +83,7 @@
   color: #f4f4f5;
 }
 
-:is(.auth-back-btn, .auth-pw-toggle, .auth-switch-link):focus-visible {
+:is(.auth-back-btn, .auth-pw-toggle, .auth-switch-link, .auth-forgot-link, .auth-secondary-btn):focus-visible {
   outline: 2px solid rgba(255, 255, 255, 0.36);
   outline-offset: 2px;
 }
@@ -180,6 +180,50 @@
   font-weight: 700;
   text-decoration: underline rgba(255, 255, 255, 0.35);
   text-underline-offset: 3px;
+}
+
+.auth-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auth-forgot-link {
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: transparent;
+  border: 0;
+  color: #a1a1aa;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-decoration: underline rgba(255, 255, 255, 0.28);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.auth-forgot-link:hover:not(:disabled) {
+  color: #fff;
+  text-decoration-color: #fff;
+}
+
+.auth-secondary-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #1c1c24;
+  color: #f4f4f5;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--tr), border-color var(--tr);
+}
+
+.auth-secondary-btn:hover:not(:disabled) {
+  background: #22222c;
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 .auth-switch-link:hover {
@@ -280,6 +324,51 @@
 
 .account-email dd {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.account-section-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted, #a1a1aa);
+}
+
+.account-recovery-box {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #18181f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.account-recovery-warning {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #f4f4f5;
+}
+
+.account-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 8px;
+}
+
+.account-recovery-code {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #121216;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  text-align: center;
+  user-select: all;
   overflow-wrap: anywhere;
 }
 

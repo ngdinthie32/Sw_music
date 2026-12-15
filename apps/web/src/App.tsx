@@ -2861,6 +2861,15 @@ export default function App() {
           }),
         });
         if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as { error?: string } | null;
+          if (res.status === 401 || errBody?.error === 'authentication_required') {
+            setJamError('Vui lòng đăng nhập để mở phòng Nghe chung.');
+            return;
+          }
+          if (res.status === 409 && errBody?.error === 'host_room_limit_reached') {
+            setJamError('Mỗi tài khoản chỉ mở tối đa 1 phòng Nghe chung cùng lúc.');
+            return;
+          }
           setJamError('Không thể tạo phòng Nghe chung lúc này.');
           return;
         }
@@ -4684,6 +4693,7 @@ export default function App() {
                   <AuthPage
                     mode="register"
                     user={user}
+                    registrationInviteRequired={account.registrationInviteRequired}
                     onLogin={async (fields) => { await account.login(fields); showToast('Đã đăng nhập.'); }}
                     onRegister={async (fields) => { await account.register(fields); showToast('Đã tạo tài khoản.'); }}
                   />

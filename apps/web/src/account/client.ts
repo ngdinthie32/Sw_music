@@ -1,10 +1,21 @@
 import type {Track} from '@swmusic/contracts';
 
 export type AccountUser = {id: string; email: string; displayName: string};
+export type SessionResponse = {user: AccountUser | null; registrationInviteRequired?: boolean};
 export type LoginFields = {email: string; password: string};
-export type RegisterFields = LoginFields & {displayName: string};
+export type RegisterFields = LoginFields & {displayName: string; inviteCode?: string};
 export type ProfileFields = Pick<AccountUser, 'displayName'>;
 export type PasswordFields = {currentPassword: string; newPassword: string};
+export type RecoveryCodesResponse = {recoveryCodes: string[]; count: number};
+export type PasswordResetRequestResponse = {
+  ok: boolean;
+  delivery: 'email' | 'recovery_code';
+  allowRecoveryCodeReset: boolean;
+  message: string;
+};
+export type PasswordResetConfirmFields =
+  | {email: string; recoveryCode: string; newPassword: string}
+  | {token: string; newPassword: string};
 
 export class AccountRequestError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {super(message);}
@@ -46,12 +57,18 @@ function scopedRequest<T>(accountId: string, path: string, init: AccountRequestI
 }
 
 export const accountClient = {
-  session: (signal?: AbortSignal) => request<{user: AccountUser | null}>('session', {signal}),
+  session: (signal?: AbortSignal) => request<SessionResponse>('session', {signal}),
   login: (body: LoginFields) => request<{user: AccountUser}>('login', {method: 'POST', body}),
   register: (body: RegisterFields) => request<{user: AccountUser}>('register', {method: 'POST', body}),
   logout: (accountId: string) => scopedRequest<void>(accountId, 'logout', {method: 'POST'}),
   updateProfile: (accountId: string, body: ProfileFields) => scopedRequest<{user: AccountUser}>(accountId, 'profile', {method: 'PATCH', body}),
   changePassword: (accountId: string, body: PasswordFields) => scopedRequest<void>(accountId, 'password', {method: 'POST', body}),
+  regenerateRecoveryCodes: (accountId: string, body: {currentPassword: string}) =>
+    scopedRequest<RecoveryCodesResponse>(accountId, 'recovery-codes/regenerate', {method: 'POST', body}),
+  requestPasswordReset: (body: {email: string}) =>
+    request<PasswordResetRequestResponse>('password-reset/request', {method: 'POST', body}),
+  confirmPasswordReset: (body: PasswordResetConfirmFields) =>
+    request<{ok: boolean; message: string}>('password-reset/confirm', {method: 'POST', body}),
   favorites: (accountId: string, signal?: AbortSignal) => scopedRequest<{tracks: Track[]}>(accountId, 'favorites', {signal}),
   saveFavorite: (accountId: string, track: Track) => scopedRequest<void>(accountId, 'favorites', {method: 'PUT', body: {track}}),
   removeFavorite: (accountId: string, trackId: string) =>

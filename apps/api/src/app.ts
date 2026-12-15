@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 import Fastify, {type FastifyReply, type FastifyRequest} from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
-import {registerAccountRoutes, readAccountSession, isAccountMutationAllowed} from './accounts';
+import {registerAccountRoutes, readAccountSession, isAccountMutationAllowed, type PasswordResetMailer} from './accounts';
 import {expectedTelemetryAccount, isLocalTelemetryRequest, prepareAccountTelemetry, readTelemetryKey, telemetryDevEnabled, telemetryPolicyVersion} from './telemetryPrivacy';
 import {getLicensePolicies} from './licensePolicy';
 import {
@@ -323,7 +323,11 @@ function normalizeSponsorBlockSegments(payload: unknown, targetVideoId: string):
   return merged;
 }
 
-export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?: {reportsDir?: string}) {
+export function createApp(
+  store:EventStore,
+  fetcher:typeof fetch=fetch,
+  options?: {reportsDir?: string; sendResetMail?: PasswordResetMailer},
+) {
   const sponsorBlockCache = new Map<string, { segments: [number, number][]; expiresAt: number }>();
   const artistRadarCache = new Map<string, { items: Track[]; expiresAt: number }>();
   const youtubeSearchCache = new Map<string, { items: Track[]; albums: OnlineAlbumResult[]; expiresAt: number }>();
@@ -350,6 +354,23 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
     return reply.code(403).send({error: 'Analytics access restricted'});
   };
 
+  const requireMediaAccess = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (process.env.REQUIRE_AUTH_FOR_MEDIA !== 'true') return;
+    reply.header('Cache-Control', 'no-store');
+    if (!store.query) {
+      return reply.code(401).send({error: 'authentication_required'});
+    }
+    let user = null;
+    try {
+      user = await readAccountSession(request, store.query);
+    } catch {
+      return reply.code(503).send({error: 'account_storage_unavailable'});
+    }
+    if (!user) {
+      return reply.code(401).send({error: 'authentication_required'});
+    }
+  };
+
   app.addHook('onRequest', async (_request, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('X-Frame-Options', 'SAMEORIGIN');
@@ -359,7 +380,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
     origin: (origin, cb) => cb(null, isAllowedWebOrigin(origin, allowedOrigin, production))
   });
   app.register(rateLimit,{max:60,timeWindow:'1 minute'});
-  app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin));
+  app.register(async (auth) => registerAccountRoutes(auth, store.query, allowedOrigin, options?.sendResetMail));
   app.get('/api/health',async()=>({status:'ok',service:'swmusic-api'}));
   app.register(async (proxy) => registerArtworkProxyRoutes(proxy, fetcher, allowedOrigin, production));
   registerJamRoutes(app, allowedOrigin, production, store.query);
@@ -434,7 +455,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
       }
     });
     // Resolve metadata for an external YouTube link.
-    limited.get('/api/youtube/resolve', {config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
+    limited.get('/api/youtube/resolve', {onRequest: requireMediaAccess, config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       const {url, q} = request.query as {url?: unknown; q?: unknown};
       const candidate = url ?? q;
@@ -511,7 +532,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
     });
 
     // Privacy-preserving SponsorBlock k-anonymity proxy (SHA-256 4-hex prefix)
-    limited.get('/api/youtube/skip-segments', {config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (request, reply) => {
+    limited.get('/api/youtube/skip-segments', {onRequest: requireMediaAccess, config: {rateLimit: {max: 60, timeWindow: '1 minute'}}}, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       const {videoId: rawVideoId} = request.query as {videoId?: unknown};
       if (typeof rawVideoId !== 'string' || !STRICT_YT_ID_RE.test(rawVideoId.trim())) {
@@ -563,7 +584,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
     });
 
     // Search YouTube Music API for official tracks
-    limited.get('/api/youtube/search', {config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
+    limited.get('/api/youtube/search', {onRequest: requireMediaAccess, config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       const {q, fallback} = request.query as {q?: unknown; fallback?: unknown};
       if (typeof q !== 'string' || !q.trim()) {
@@ -1048,7 +1069,7 @@ export function createApp(store:EventStore, fetcher:typeof fetch=fetch, options?
       }
     });
 
-    limited.get('/api/recommendations/artist-radar', {config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
+    limited.get('/api/recommendations/artist-radar', {onRequest: requireMediaAccess, config: {rateLimit: {max: 30, timeWindow: '1 minute'}}}, async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       const {artists: rawArtists, variant: rawVariant} = request.query as {artists?: unknown; variant?: unknown};
       if (typeof rawArtists !== 'string' || !rawArtists.trim()) {
