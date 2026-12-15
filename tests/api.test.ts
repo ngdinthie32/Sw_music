@@ -552,6 +552,23 @@ it('attaches @fastify/rate-limit headers to /api/ready, /api/licenses/policy (wi
     });
     expect(kpiRes.statusCode).toBe(200);
     expect(kpiRes.headers['x-ratelimit-limit']).toBe('30');
+
+    const playlistsGetRes = await app.inject({ method: 'GET', url: '/api/account/playlists' });
+    expect(playlistsGetRes.statusCode).toBe(401);
+    expect(playlistsGetRes.headers['x-ratelimit-limit']).toBe('60');
+
+    const playlistsPostRes = await app.inject({
+      method: 'POST',
+      url: '/api/account/playlists',
+      headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+      payload: '{malformed_json_rejected_before_body_parse',
+    });
+    expect(playlistsPostRes.statusCode).toBe(401);
+    expect(playlistsPostRes.headers['x-ratelimit-limit']).toBe('60');
+
+    const favoritesGetRes = await app.inject({ method: 'GET', url: '/api/auth/favorites' });
+    expect(favoritesGetRes.statusCode).toBe(401);
+    expect(favoritesGetRes.headers['x-ratelimit-limit']).toBe('60');
   } finally {
     await app.close();
   }

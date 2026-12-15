@@ -36,6 +36,7 @@ export const MAX_PERSONAL_PLAYLISTS = 100;
 export const MAX_PERSONAL_PLAYLIST_ITEMS = 500;
 export const MAX_PERSONAL_PLAYLIST_NAME_LENGTH = 120;
 export const MAX_PERSONAL_PLAYLIST_DESC_LENGTH = 500;
+export const PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS = 25_000;
 
 const ACCOUNT_PLAYLISTS_API_PATH = '/api/account/playlists';
 const SUPPORTED_CATALOG_PROVIDERS = new Set(['incompetech', 'audius', 'jamendo']);
@@ -57,6 +58,7 @@ const ALLOWED_ARTWORK_EXACT_HOSTS = new Set([
 const mutationRevisions = new Map<string, number>();
 const syncQueues = new Map<string, Promise<void>>();
 const inflightServerReads = new Map<string, Promise<UserPlaylist[] | null>>();
+const lastFocusSyncAt = new Map<string, number>();
 
 function bumpMutationRevision(userId: string): number {
   const next = (mutationRevisions.get(userId) ?? 0) + 1;
@@ -226,7 +228,7 @@ export function playlistItemToTrack(video: PlaylistVideoItem, playlistName: stri
     provider: 'youtube',
     youtube_id: video.id,
     source_url: `https://www.youtube.com/watch?v=${video.id}`,
-    streamable: true,
+    streamable: false,
     analytics_allowed: false,
     duration_ms: video.duration_ms || 210000,
   };
@@ -462,6 +464,10 @@ function enqueuePlaylistMutation(
 
       if (getMutationRevision(userId) === expectedRevision) {
         writePersonalPlaylistsCache(userId, rollbackSnapshot);
+      } else {
+        // Overlapping subsequent mutation occurred before this one failed:
+        // reconcile local cache with authoritative PostgreSQL state once queued writes settle.
+        void syncPersonalPlaylistsFromServer(userId, { force: true });
       }
       emitPlaylistSyncError(userId, response.status, errCode, errMsg);
     })
@@ -473,18 +479,24 @@ function enqueuePlaylistMutation(
 export async function flushPersonalPlaylistSync(userId: string | null | undefined): Promise<void> {
   const normalized = normalizeUserId(userId);
   if (!normalized) return;
-  const pending = syncQueues.get(normalized);
-  if (pending) {
-    await pending.catch(() => {});
-  }
-  const inflightRead = inflightServerReads.get(normalized);
-  if (inflightRead) {
-    await inflightRead.catch(() => {});
+  for (let pass = 0; pass < 3; pass++) {
+    const pending = syncQueues.get(normalized);
+    if (pending) {
+      await pending.catch(() => {});
+    }
+    const inflightRead = inflightServerReads.get(normalized);
+    if (inflightRead) {
+      await inflightRead.catch(() => {});
+    }
+    if (syncQueues.get(normalized) === pending && !inflightServerReads.has(normalized)) {
+      break;
+    }
   }
 }
 
 export async function syncPersonalPlaylistsFromServer(
   userId: string | null | undefined,
+  options?: { force?: boolean },
 ): Promise<UserPlaylist[] | null> {
   const normalizedUserId = normalizeUserId(userId);
   if (!normalizedUserId || typeof window === 'undefined' || typeof fetch !== 'function') {
@@ -492,10 +504,14 @@ export async function syncPersonalPlaylistsFromServer(
   }
 
   const existingRead = inflightServerReads.get(normalizedUserId);
-  if (existingRead) return existingRead;
+  if (existingRead && !options?.force) return existingRead;
 
-  const task = (async (): Promise<UserPlaylist[] | null> => {
+  let currentTask: Promise<UserPlaylist[] | null> | undefined;
+  const task: Promise<UserPlaylist[] | null> = (async (): Promise<UserPlaylist[] | null> => {
     try {
+      if (existingRead && options?.force) {
+        await existingRead.catch(() => {});
+      }
       const pendingWrites = syncQueues.get(normalizedUserId);
       if (pendingWrites) {
         await pendingWrites.catch(() => {});
@@ -561,6 +577,7 @@ export async function syncPersonalPlaylistsFromServer(
         return localPlaylists;
       }
 
+      lastFocusSyncAt.set(normalizedUserId, Date.now());
       setPersonalPlaylistsMigrated(normalizedUserId, true);
       if (getMutationRevision(normalizedUserId) === startRevision) {
         writePersonalPlaylistsCache(normalizedUserId, serverPlaylists, true);
@@ -570,10 +587,13 @@ export async function syncPersonalPlaylistsFromServer(
       // Fail-soft when offline or in unit tests without backend
       return null;
     } finally {
-      inflightServerReads.delete(normalizedUserId);
+      if (inflightServerReads.get(normalizedUserId) === currentTask) {
+        inflightServerReads.delete(normalizedUserId);
+      }
     }
   })();
 
+  currentTask = task;
   inflightServerReads.set(normalizedUserId, task);
   return task;
 }
@@ -1040,6 +1060,10 @@ export function subscribePersonalPlaylists(
     }
   };
   const onFocus = () => {
+    const now = Date.now();
+    const lastAt = lastFocusSyncAt.get(normalizedUserId) ?? 0;
+    if (now - lastAt < PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS) return;
+    lastFocusSyncAt.set(normalizedUserId, now);
     void syncPersonalPlaylistsFromServer(normalizedUserId);
   };
 
@@ -1047,6 +1071,7 @@ export function subscribePersonalPlaylists(
   window.addEventListener(PERSONAL_PLAYLISTS_EVENT, onLocalUpdate);
   window.addEventListener('focus', onFocus);
 
+  lastFocusSyncAt.set(normalizedUserId, Date.now());
   void syncPersonalPlaylistsFromServer(normalizedUserId);
 
   return () => {
