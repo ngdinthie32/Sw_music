@@ -66,7 +66,7 @@ if (typeof document !== 'undefined') {
     }
     const cleanPath = apiPath.split('?')[0];
     if (cleanPath === '/api/auth/session') {
-      return Response.json({ user: null });
+      return Response.json({ user: null, registrationInviteRequired: false });
     }
     if (cleanPath === '/api/tracks/curated') {
       return Response.json({ shelves: [] });

@@ -11,11 +11,25 @@ import {
 } from '../apps/api/src/jamRooms';
 
 const JAM_ORIGIN_HEADERS = { origin: 'http://localhost:5173' } as const;
+const DEFAULT_HOST_SESSION_TOKEN = 'H'.repeat(43);
+const DEFAULT_HOST_SESSION_HASH = createHash('sha256').update(DEFAULT_HOST_SESSION_TOKEN).digest('hex');
+const JAM_HOST_HEADERS = {
+  ...JAM_ORIGIN_HEADERS,
+  cookie: `swmusic_session=${DEFAULT_HOST_SESSION_TOKEN}`,
+} as const;
 
 const dummyStore = {
   async ping() {},
   async insert() {
     return 0;
+  },
+  async query(_sql: string, params?: unknown[]) {
+    if (params?.[0] === DEFAULT_HOST_SESSION_HASH) {
+      return {
+        rows: [{ id: 'default-host-account', email: 'host@swmusic.local', displayName: 'Chủ phòng SW' }],
+      };
+    }
+    return { rows: [] };
   },
 };
 
@@ -273,11 +287,11 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
     };
 
     try {
-      // 1. Create room (rate-limit: 12/min, memberTag #XXXX, avatarHue 0..359)
+      // 1. Create room (authenticated Host by default; rate-limit: 12/min, memberTag #XXXX, avatarHue 0..359)
       const createRes = await app.inject({
         method: 'POST',
         url: '/api/jam',
-        headers: JAM_ORIGIN_HEADERS,
+        headers: JAM_HOST_HEADERS,
         payload: { displayName: 'Minh Host' },
       });
       expect(createRes.statusCode).toBe(200);
@@ -667,12 +681,20 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
     const validSessionToken = 'A'.repeat(43);
     const expectedTokenHash = createHash('sha256').update(validSessionToken).digest('hex');
 
+    const hostSessionToken = 'C'.repeat(43);
+    const expectedHostHash = createHash('sha256').update(hostSessionToken).digest('hex');
+
     const authStore = {
       async ping() {},
       async insert() {
         return 0;
       },
       async query(_sql: string, params?: unknown[]) {
+        if (params?.[0] === expectedHostHash) {
+          return {
+            rows: [{ id: 'host-cafe-1', email: 'cafe@example.com', displayName: 'Cafe Host' }],
+          };
+        }
         if (params?.[0] === expectedTokenHash) {
           return {
             rows: [{ id: 'user-logged-1', email: 'lan@example.com', displayName: 'Lan Account' }],
@@ -688,7 +710,7 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
         method: 'POST',
         url: '/api/jam',
         remoteAddress: '10.0.0.10',
-        headers: JAM_ORIGIN_HEADERS,
+        headers: { ...JAM_ORIGIN_HEADERS, cookie: `swmusic_session=${hostSessionToken}` },
         payload: { displayName: 'Cafe Host' },
       });
       expect(createRes.statusCode).toBe(200);
@@ -1020,11 +1042,11 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
       expect(evilOriginCreate.statusCode).toBe(403);
       expect(evilOriginCreate.json()).toEqual({ error: 'invalid_origin' });
 
-      // 3. Create valid room & join valid member
+      // 3. Create valid room (signed-in Host) & join valid member (Guest allowed when REQUIRE_AUTH_FOR_MEDIA=false)
       const createRes = await app.inject({
         method: 'POST',
         url: '/api/jam',
-        headers: JAM_ORIGIN_HEADERS,
+        headers: JAM_HOST_HEADERS,
         payload: { displayName: 'Secure Host' },
       });
       expect(createRes.statusCode).toBe(200);
@@ -1171,6 +1193,133 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
         nowSpy.mockRestore();
       }
     } finally {
+      await app.close();
+    }
+  });
+
+  it('Batch 8A-2 Jam & Media Guards: requires auth on POST /api/jam (401 Guest), caps 1 active room/account (409), preserves Guest /join when REQUIRE_AUTH_FOR_MEDIA=false, honors JAM_ALLOW_GUEST_HOST=true, and locks /api/jam/* under REQUIRE_AUTH_FOR_MEDIA=true while keeping /api/artwork-proxy open', async () => {
+    const hostTokenA = '1'.repeat(43);
+    const hostTokenB = '2'.repeat(43);
+    const hashA = createHash('sha256').update(hostTokenA).digest('hex');
+    const hashB = createHash('sha256').update(hostTokenB).digest('hex');
+
+    const fetcher: typeof fetch = async () =>
+      new Response(samplePngBytes, { status: 200, headers: { 'content-type': 'image/png' } });
+
+    const multiUserStore = {
+      async ping() {},
+      async insert() { return 0; },
+      async query(_sql: string, params?: unknown[]) {
+        if (params?.[0] === hashA) {
+          return { rows: [{ id: 'acc-host-a', email: 'a@swmusic.local', displayName: 'Host A' }] };
+        }
+        if (params?.[0] === hashB) {
+          return { rows: [{ id: 'acc-host-b', email: 'b@swmusic.local', displayName: 'Host B' }] };
+        }
+        return { rows: [] };
+      },
+    };
+
+    const app = createApp(multiUserStore, fetcher);
+    try {
+      // 1. Default (JAM_ALLOW_GUEST_HOST unset): Guest cannot create room (401 authentication_required)
+      const guestCreate = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: JAM_ORIGIN_HEADERS,
+        payload: { displayName: 'Guest Try Host' },
+      });
+      expect(guestCreate.statusCode).toBe(401);
+      expect(guestCreate.json()).toEqual({ error: 'authentication_required' });
+
+      // 2. Host A creates 1st room -> 200; Host A trying to open a 2nd room simultaneously -> 409 host_room_limit_reached
+      const hostACreate1 = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: { ...JAM_ORIGIN_HEADERS, cookie: `swmusic_session=${hostTokenA}` },
+        payload: { displayName: 'Host A' },
+      });
+      expect(hostACreate1.statusCode).toBe(200);
+      const room1 = hostACreate1.json() as { room: { code: string }; hostToken: string; participantId: string };
+
+      const hostACreate2 = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: { ...JAM_ORIGIN_HEADERS, cookie: `swmusic_session=${hostTokenA}` },
+        payload: { displayName: 'Host A Second Room' },
+      });
+      expect(hostACreate2.statusCode).toBe(409);
+      expect(hostACreate2.json()).toEqual({ error: 'host_room_limit_reached' });
+
+      // Different account (Host B) can open their own room simultaneously
+      const hostBCreate = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: { ...JAM_ORIGIN_HEADERS, cookie: `swmusic_session=${hostTokenB}` },
+        payload: { displayName: 'Host B' },
+      });
+      expect(hostBCreate.statusCode).toBe(200);
+
+      // 3. Guest CAN still read snapshot & join Host A's room via invite code when REQUIRE_AUTH_FOR_MEDIA=false
+      expect((await app.inject(`/api/jam/${room1.room.code}`)).statusCode).toBe(200);
+      const guestJoin = await app.inject({
+        method: 'POST',
+        url: `/api/jam/${room1.room.code}/join`,
+        headers: JAM_ORIGIN_HEADERS,
+        payload: { displayName: 'Khách Nghe Chung' },
+      });
+      expect(guestJoin.statusCode).toBe(200);
+
+      // Once Host A closes room 1, Host A can open a new room again
+      const closeRoom1 = await app.inject({
+        method: 'POST',
+        url: `/api/jam/${room1.room.code}/leave`,
+        headers: { ...JAM_ORIGIN_HEADERS, 'x-jam-host-token': room1.hostToken },
+        payload: { participantId: room1.participantId },
+      });
+      expect(closeRoom1.statusCode).toBe(200);
+
+      const hostARecreate = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: { ...JAM_ORIGIN_HEADERS, cookie: `swmusic_session=${hostTokenA}` },
+        payload: { displayName: 'Host A Fresh Room' },
+      });
+      expect(hostARecreate.statusCode).toBe(200);
+      const activeCode = hostARecreate.json().room.code as string;
+
+      // 4. JAM_ALLOW_GUEST_HOST=true restores Guest room creation
+      vi.stubEnv('JAM_ALLOW_GUEST_HOST', 'true');
+      const allowedGuestHost = await app.inject({
+        method: 'POST',
+        url: '/api/jam',
+        headers: JAM_ORIGIN_HEADERS,
+        payload: { displayName: 'Guest Allowed Host' },
+      });
+      expect(allowedGuestHost.statusCode).toBe(200);
+      vi.unstubAllEnvs();
+
+      // 5. REQUIRE_AUTH_FOR_MEDIA=true locks all /api/jam/* (GET, join, SSE) for Guests, while /api/artwork-proxy stays 200
+      vi.stubEnv('REQUIRE_AUTH_FOR_MEDIA', 'true');
+      expect((await app.inject(`/api/jam/${activeCode}`)).statusCode).toBe(401);
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: `/api/jam/${activeCode}/join`,
+            headers: JAM_ORIGIN_HEADERS,
+            payload: { displayName: 'Blocked Guest' },
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect((await app.inject(`/api/jam/${activeCode}/events?participantId=x&token=y`)).statusCode).toBe(401);
+
+      const proxyStillOpen = await app.inject(
+        `/api/artwork-proxy?url=${encodeURIComponent('https://i.ytimg.com/vi/sxQCA_k_PcM/hqdefault.jpg')}`,
+      );
+      expect(proxyStillOpen.statusCode).toBe(200);
+    } finally {
+      vi.unstubAllEnvs();
       await app.close();
     }
   });

@@ -8,6 +8,7 @@ const emptyFavorites: Track[] = [];
 
 export function useAccountState() {
   const [user, setUser] = useState<AccountUser | null>(null);
+  const [registrationInviteRequired, setRegistrationInviteRequired] = useState(false);
   const [sessionLoading, setSessionLoading] = useState(true);
   const [sessionError, setSessionError] = useState('');
   const [sessionRetry, setSessionRetry] = useState(0);
@@ -47,8 +48,9 @@ export function useAccountState() {
       const controller = new AbortController();
       pending = controller;
       const revision = epoch.current;
-      void accountClient.session(controller.signal).then(({user}) => {
+      void accountClient.session(controller.signal).then(({user, registrationInviteRequired: inviteRequired}) => {
         if (controller.signal.aborted || revision !== epoch.current) return;
+        setRegistrationInviteRequired(Boolean(inviteRequired));
         if (activeUserId.current !== user?.id) adoptAccount(user);
         else {
           setUser(user);
@@ -193,6 +195,6 @@ export function useAccountState() {
     }
   }
 
-  return {user, sessionLoading, sessionError, favorites, favoritesReady: Boolean(readyFavorites), favoritesError,
+  return {user, registrationInviteRequired, sessionLoading, sessionError, favorites, favoritesReady: Boolean(readyFavorites), favoritesError,
     retryFavorites, login, register, logout, updateProfile, changePassword, toggleFavorite, importFavorites};
 }

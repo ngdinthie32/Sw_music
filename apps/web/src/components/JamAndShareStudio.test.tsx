@@ -224,18 +224,35 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
       updatedAtMs: Date.now(),
     };
 
+    let hostAuthenticated = false;
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = typeof input === 'string' ? input : input.toString();
         fetchCalls.push(url);
-        if (url.includes('/api/account/session')) {
-          return { ok: true, status: 200, json: async () => ({ user: null, favorites: [] }) } as Response;
+        if (url.includes('/api/auth/session') || url.includes('/api/account/session')) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              user: hostAuthenticated
+                ? { id: 'usr-host-1', email: 'host@swmusic.local', displayName: 'Chủ phòng SW' }
+                : null,
+              registrationInviteRequired: false,
+            }),
+          } as Response;
         }
         if (url.includes('/api/jam/network-info')) {
           return { ok: true, status: 200, json: async () => ({ lanIp: '192.168.1.88', lanIps: ['192.168.1.88'] }) } as Response;
         }
         if (url.endsWith('/api/jam')) {
+          if (!hostAuthenticated) {
+            return {
+              ok: false,
+              status: 401,
+              json: async () => ({ error: 'authentication_required' }),
+            } as Response;
+          }
           return {
             ok: true,
             status: 200,
@@ -282,8 +299,20 @@ describe('Flagship 7B — SW Live Jam (sessionStorage + 3000ms Grace) & Lyric Ca
     });
     await flushLazy(() => Boolean(container.querySelector<HTMLButtonElement>('[data-testid="jam-create-btn"]')));
 
+    // 1. Guest attempting to host when JAM_ALLOW_GUEST_HOST is off receives clear 401 alert and stores no room
     const createBtn = container.querySelector<HTMLButtonElement>('[data-testid="jam-create-btn"]');
     expect(createBtn).not.toBeNull();
+    await act(async () => {
+      createBtn!.click();
+    });
+    expect(container.querySelector('.jam-alert[role="alert"]')?.textContent).toContain('Vui lòng đăng nhập');
+    expect(sessionStorage.getItem(JAM_SESSION_STORAGE_KEY)).toBeNull();
+
+    // 2. Signed-in Host creates room cleanly
+    hostAuthenticated = true;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
     await act(async () => {
       createBtn!.click();
     });

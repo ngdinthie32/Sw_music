@@ -36,7 +36,7 @@ export const MAX_PERSONAL_PLAYLISTS = 100;
 export const MAX_PERSONAL_PLAYLIST_ITEMS = 500;
 export const MAX_PERSONAL_PLAYLIST_NAME_LENGTH = 120;
 export const MAX_PERSONAL_PLAYLIST_DESC_LENGTH = 500;
-export const PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS = 25_000;
+export const PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS = 20_000;
 
 const ACCOUNT_PLAYLISTS_API_PATH = '/api/account/playlists';
 const SUPPORTED_CATALOG_PROVIDERS = new Set(['incompetech', 'audius', 'jamendo']);
@@ -58,7 +58,7 @@ const ALLOWED_ARTWORK_EXACT_HOSTS = new Set([
 const mutationRevisions = new Map<string, number>();
 const syncQueues = new Map<string, Promise<void>>();
 const inflightServerReads = new Map<string, Promise<UserPlaylist[] | null>>();
-const lastFocusSyncAt = new Map<string, number>();
+const lastServerSyncAt = new Map<string, number>();
 
 function bumpMutationRevision(userId: string): number {
   const next = (mutationRevisions.get(userId) ?? 0) + 1;
@@ -558,6 +558,7 @@ export async function syncPersonalPlaylistsFromServer(
         });
 
         if (migrateRes.ok) {
+          lastServerSyncAt.set(normalizedUserId, Date.now());
           setPersonalPlaylistsMigrated(normalizedUserId, true);
           const migrateBody = (await migrateRes.json().catch(() => null)) as { playlists?: unknown } | null;
           if (migrateBody && Array.isArray(migrateBody.playlists)) {
@@ -577,7 +578,7 @@ export async function syncPersonalPlaylistsFromServer(
         return localPlaylists;
       }
 
-      lastFocusSyncAt.set(normalizedUserId, Date.now());
+      lastServerSyncAt.set(normalizedUserId, Date.now());
       setPersonalPlaylistsMigrated(normalizedUserId, true);
       if (getMutationRevision(normalizedUserId) === startRevision) {
         writePersonalPlaylistsCache(normalizedUserId, serverPlaylists, true);
@@ -1061,9 +1062,9 @@ export function subscribePersonalPlaylists(
   };
   const onFocus = () => {
     const now = Date.now();
-    const lastAt = lastFocusSyncAt.get(normalizedUserId) ?? 0;
-    if (now - lastAt < PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS) return;
-    lastFocusSyncAt.set(normalizedUserId, now);
+    const lastAt = lastServerSyncAt.get(normalizedUserId) ?? 0;
+    if (now >= lastAt && now - lastAt < PERSONAL_PLAYLISTS_FOCUS_COOLDOWN_MS) return;
+    lastServerSyncAt.set(normalizedUserId, now);
     void syncPersonalPlaylistsFromServer(normalizedUserId);
   };
 
@@ -1071,7 +1072,7 @@ export function subscribePersonalPlaylists(
   window.addEventListener(PERSONAL_PLAYLISTS_EVENT, onLocalUpdate);
   window.addEventListener('focus', onFocus);
 
-  lastFocusSyncAt.set(normalizedUserId, Date.now());
+  lastServerSyncAt.set(normalizedUserId, Date.now());
   void syncPersonalPlaylistsFromServer(normalizedUserId);
 
   return () => {

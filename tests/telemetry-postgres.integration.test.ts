@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {bundledIncompetechStream, type ListeningEvent} from '@swmusic/contracts';
-import {pruneExpiredSessions} from '../apps/api/src/accounts';
+import {pruneExpiredPasswordResets, pruneExpiredSessions} from '../apps/api/src/accounts';
 import {createApp} from '../apps/api/src/app';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
@@ -373,5 +373,155 @@ describe.skipIf(!testDatabaseUrl)('telemetry consent with PostgreSQL', () => {
     // 3. REFRESH MATERIALIZED VIEW CONCURRENTLY works cleanly on separate connection
     await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY dw.mv_lb_w1_cohort_retention');
     await pool.query('REFRESH MATERIALIZED VIEW CONCURRENTLY dw.mv_lb_user_behavioral_segments');
+  });
+
+  it('Batch 8A-2 Postgres integration: enforces 022_account_recovery schema, SHA-256 recovery codes & reset tokens, credential_version session revocation, weak password guard, REGISTRATION_INVITE_CODE, and REQUIRE_EMAIL_VERIFICATION', async () => {
+    const email = `recovery-${randomUUID()}@example.test`;
+    const initialPassword = `StrongInit#${randomUUID().slice(0, 8)}`;
+    const nextPassword = `StrongReset#${randomUUID().slice(0, 8)}`;
+
+    // 1. REGISTRATION_INVITE_CODE check against real Postgres
+    vi.stubEnv('REGISTRATION_INVITE_CODE', 'PG-INVITE-8A2');
+    expect((await app.inject('/api/auth/session')).json().registrationInviteRequired).toBe(true);
+
+    const blockedNoInvite = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin},
+      payload: {email, displayName: 'Minh Khôi', password: initialPassword},
+    });
+    expect(blockedNoInvite.statusCode).toBe(403);
+    expect(blockedNoInvite.json().error).toBe('invalid_invite_code');
+
+    // Weak password rejected before DB write even with valid inviteCode
+    const weakReg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin},
+      payload: {email, displayName: 'Minh Khôi', password: 'password123', inviteCode: 'PG-INVITE-8A2'},
+    });
+    expect(weakReg.statusCode).toBe(400);
+    expect(weakReg.json().error).toBe('weak_password');
+
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: {origin},
+      payload: {email, displayName: 'Minh Khôi', password: initialPassword, inviteCode: 'PG-INVITE-8A2'},
+    });
+    expect(reg.statusCode, reg.body).toBe(201);
+    const userId = reg.json().user.id as string;
+    const cookie = String(reg.headers['set-cookie']).split(';')[0];
+    const scope: Scope = {origin, cookie, 'x-swmusic-account': userId};
+
+    // 2. Generate 8 SHA-256 recovery codes in app.account_recovery_codes
+    const regen = await app.inject({
+      method: 'POST',
+      url: '/api/auth/recovery-codes/regenerate',
+      headers: scope,
+      payload: {currentPassword: initialPassword},
+    });
+    expect(regen.statusCode, regen.body).toBe(200);
+    const codes = regen.json().recoveryCodes as string[];
+    expect(codes).toHaveLength(8);
+
+    const {rows: dbCodeRows} = await client.query<{code_hash: string; used_at: Date | null}>(
+      'SELECT code_hash, used_at FROM app.account_recovery_codes WHERE user_id = $1',
+      [userId],
+    );
+    expect(dbCodeRows).toHaveLength(8);
+    expect(dbCodeRows.every((r) => /^[a-f0-9]{64}$/.test(r.code_hash) && r.used_at === null)).toBe(true);
+
+    // 3. Reset password via recovery code -> bumps credential_version = 2, deletes sessions AND pending password_resets, marks used_at
+    await client.query(
+      `INSERT INTO app.account_password_resets (token_hash, user_id, expires_at)
+       VALUES ($1, $2, now() + INTERVAL '30 minutes')`,
+      ['c'.repeat(64), userId],
+    );
+    const confirmReset = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password-reset/confirm',
+      headers: {origin},
+      payload: {email, recoveryCode: codes[0], newPassword: nextPassword},
+    });
+    expect(confirmReset.statusCode, confirmReset.body).toBe(200);
+
+    const {rows: pendingAfterCodeReset} = await client.query(
+      'SELECT token_hash FROM app.account_password_resets WHERE user_id = $1 AND used_at IS NULL',
+      [userId],
+    );
+    expect(pendingAfterCodeReset).toHaveLength(0);
+
+    const {rows: [updatedUser]} = await client.query<{credential_version: number}>(
+      'SELECT credential_version FROM app.account_users WHERE id = $1',
+      [userId],
+    );
+    expect(updatedUser.credential_version).toBe(2);
+
+    const {rows: remainingSessions} = await client.query(
+      'SELECT token_hash FROM app.account_sessions WHERE user_id = $1',
+      [userId],
+    );
+    expect(remainingSessions).toHaveLength(0);
+    expect((await app.inject({url: '/api/auth/session', headers: {cookie}})).json().user).toBeNull();
+
+    // Re-using consumed recovery code fails on real Postgres
+    const replayReset = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password-reset/confirm',
+      headers: {origin},
+      payload: {email, recoveryCode: codes[0], newPassword: `Another#${randomUUID().slice(0, 8)}`},
+    });
+    expect(replayReset.statusCode).toBe(400);
+    expect(replayReset.json().error).toBe('invalid_recovery_code');
+
+    // 4. Expired password reset token pruning on app.account_password_resets
+    await client.query(
+      `INSERT INTO app.account_password_resets (token_hash, user_id, expires_at)
+       VALUES ($1, $2, now() - INTERVAL '5 minutes'), ($3, $2, now() + INTERVAL '25 minutes')`,
+      ['e'.repeat(64), userId, 'f'.repeat(64)],
+    );
+    const prunedResets = await pruneExpiredPasswordResets((sql, params) => client.query(sql, params), 10);
+    expect(prunedResets).toBe(1);
+    const {rows: activeResets} = await client.query(
+      'SELECT token_hash FROM app.account_password_resets WHERE user_id = $1',
+      [userId],
+    );
+    expect(activeResets).toEqual([{token_hash: 'f'.repeat(64)}]);
+
+    // 5. REQUIRE_EMAIL_VERIFICATION blocks unverified login until email_verified_at is populated
+    vi.stubEnv('REQUIRE_EMAIL_VERIFICATION', 'true');
+    const blockedUnverified = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: {origin},
+      payload: {email, password: nextPassword},
+    });
+    expect(blockedUnverified.statusCode).toBe(403);
+    expect(blockedUnverified.json().error).toBe('email_verification_required');
+
+    await client.query('UPDATE app.account_users SET email_verified_at = now() WHERE id = $1', [userId]);
+    const okVerified = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      headers: {origin},
+      payload: {email, password: nextPassword},
+    });
+    expect(okVerified.statusCode, okVerified.body).toBe(200);
+
+    // 6. POST /api/auth/password also purges pending app.account_password_resets rows for that user
+    const verifiedCookie = String(okVerified.headers['set-cookie']).split(';')[0];
+    const pwChangeRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: {origin, cookie: verifiedCookie, 'x-swmusic-account': userId},
+      payload: {currentPassword: nextPassword, newPassword: `ChangedStrong#${randomUUID().slice(0, 8)}`},
+    });
+    expect(pwChangeRes.statusCode, pwChangeRes.body).toBe(204);
+    const {rows: pendingAfterPwChange} = await client.query(
+      'SELECT token_hash FROM app.account_password_resets WHERE user_id = $1 AND used_at IS NULL',
+      [userId],
+    );
+    expect(pendingAfterPwChange).toHaveLength(0);
   });
 });

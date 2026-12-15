@@ -637,3 +637,102 @@ it('serves audited report JSONs via /api/analytics/catalog-funnel, gracefully ha
     await missingReportsApp.close();
   }
 });
+
+it('gates YouTube, Artist Radar, and Live Jam behind REQUIRE_AUTH_FOR_MEDIA=true while keeping /api/artwork-proxy open for Guests', async () => {
+  const {createHash} = await import('node:crypto');
+  const validToken = 'M'.repeat(43);
+  const validTokenHash = createHash('sha256').update(validToken).digest('hex');
+  const sampleJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+
+  const fetcher: typeof fetch = async (input) => {
+    const target = String(input);
+    if (target.includes('i.ytimg.com')) {
+      return new Response(sampleJpeg, {status: 200, headers: {'content-type': 'image/jpeg'}});
+    }
+    if (target.includes('youtube.com/oembed')) {
+      return Response.json({title: 'Từng Quen', author_name: 'Wren Evans'});
+    }
+    if (target.includes('sponsor.ajay.app')) {
+      return new Response(null, {status: 404});
+    }
+    return new Response('<html></html>', {status: 200, headers: {'content-type': 'text/html'}});
+  };
+
+  vi.stubEnv('REQUIRE_AUTH_FOR_MEDIA', 'true');
+  const app = createApp(
+    {
+      async ping() {},
+      async insert() { return 0; },
+      async query(_sql, params = []) {
+        if (params[0] === validTokenHash) {
+          return {rows: [{id: '11111111-1111-4111-8111-111111111111', email: 'member@example.test', displayName: 'Member'}]};
+        }
+        return {rows: []};
+      },
+    },
+    fetcher,
+  );
+
+  try {
+    const gatedGets = [
+      '/api/youtube/search?q=Wren+Evans',
+      '/api/youtube/resolve?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DzepHPnUDROE',
+      '/api/youtube/skip-segments?videoId=zepHPnUDROE',
+      '/api/recommendations/artist-radar?artists=Wren+Evans',
+      '/api/jam/network-info',
+      '/api/jam/482-916',
+      '/api/jam/482-916/events?participantId=p1&token=t1',
+    ];
+
+    // 1. Unauthenticated Guest receives 401 authentication_required on all media & Jam routes
+    for (const url of gatedGets) {
+      const res = await app.inject({method: 'GET', url});
+      expect(res.statusCode, url).toBe(401);
+      expect(res.json()).toEqual({error: 'authentication_required'});
+    }
+
+    for (const postUrl of ['/api/jam', '/api/jam/482-916/join']) {
+      const res = await app.inject({
+        method: 'POST',
+        url: postUrl,
+        headers: {origin: 'http://localhost:5173'},
+        payload: {displayName: 'Guest'},
+      });
+      expect(res.statusCode, postUrl).toBe(401);
+      expect(res.json()).toEqual({error: 'authentication_required'});
+    }
+
+    // 2. CRITICAL: /api/artwork-proxy MUST remain open (200) for Guests even when REQUIRE_AUTH_FOR_MEDIA=true
+    const artworkRes = await app.inject(
+      `/api/artwork-proxy?url=${encodeURIComponent('https://i.ytimg.com/vi/zepHPnUDROE/hqdefault.jpg')}`,
+    );
+    expect(artworkRes.statusCode).toBe(200);
+    expect(artworkRes.headers['content-type']).toBe('image/jpeg');
+
+    // 3. Authenticated user accesses media & Jam routes normally
+    const authHeaders = {cookie: `swmusic_session=${validToken}`, origin: 'http://localhost:5173'};
+    expect((await app.inject({method: 'GET', url: '/api/youtube/search?q=Wren+Evans', headers: authHeaders})).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/youtube/resolve?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DzepHPnUDROE',
+          headers: authHeaders,
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect((await app.inject({method: 'GET', url: '/api/youtube/skip-segments?videoId=zepHPnUDROE', headers: authHeaders})).statusCode).toBe(200);
+    expect((await app.inject({method: 'GET', url: '/api/recommendations/artist-radar?artists=Wren+Evans', headers: authHeaders})).statusCode).toBe(200);
+
+    const jamCreate = await app.inject({
+      method: 'POST',
+      url: '/api/jam',
+      headers: authHeaders,
+      payload: {displayName: 'Member Host'},
+    });
+    expect(jamCreate.statusCode).toBe(200);
+  } finally {
+    await app.close();
+    vi.unstubAllEnvs();
+  }
+});
