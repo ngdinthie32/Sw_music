@@ -135,3 +135,73 @@
     padding: 4px 6px;
   }
 }
+
+.genre-browse {
+  --browse-sprite: url('../assets/genre-art.jpg');
+  container-type: inline-size;
+}
+
+.browse-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(10px, 1.3vw, 18px);
+}
+
+.browse-tile {
+  --genre-base: #3b425c;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: end;
+  justify-content: start;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 76px;
+  padding: clamp(8px, 1.15vw, 15px);
+  background: var(--genre-base);
+  color: #fff;
+  text-align: left;
+
+  &:hover .browse-tile-art {
+    transform: scale(1.04);
+  }
+
+  &::after {
+    content: '';
+    z-index: -1;
+    background: linear-gradient(0deg, rgba(8, 8, 10, 0.88), rgba(8, 8, 10, 0.55) 38%, transparent 74%);
+  }
+}
+
+.browse-tile-art,
+.browse-tile::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.browse-tile-art {
+  z-index: -2;
+  background: var(--genre-base) var(--browse-sprite, none) calc(var(--browse-column, 0) * 25%) calc(var(--browse-row, 0) * 100%) / 500% 200% no-repeat;
+  transition: transform .24s var(--ease);
+}
+
+.browse-tile-label {
+  font-size: clamp(14px, 1.3vw, 20px);
+  font-weight: 700;
+  line-height: 1.12;
+}
+
+[data-category='electronic'] { --genre-base: #44367b; }
+[data-category='indie'] { --genre-base: #326352; }
+[data-category='hip-hop'] { --genre-base: #293a6b; }
+[data-category='pop'] { --genre-base: #762c55; }
+[data-category='jazz'] { --genre-base: #70391d; }
+[data-category='rock'] { --genre-base: #652e36; }
+[data-category='ambient'] { --genre-base: #334e63; }
+[data-category='acoustic'] { --genre-base: #5c4a31; }
+[data-category='soundtrack'] { --genre-base: #39305e; }
+
+@container (min-width: 540px) { .browse-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (min-width: 820px) { .browse-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@container (min-width: 1080px) { .browse-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }

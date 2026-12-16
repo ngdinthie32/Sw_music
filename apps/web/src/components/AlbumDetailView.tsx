@@ -13,6 +13,7 @@ import { StickyScrollHeader } from './StickyScrollHeader';
 import { checkTrackAvailability } from '../player/trackAvailability';
 import { AttributionBadge } from './AttributionBadge';
 import { albumTracksToAllPlayable, getCuratedAlbumById, type AlbumTrackItem, type AlbumCategory, type AlbumDetailData } from '../data/curatedAlbums';
+import './albumDetail.css';
 
 export type { AlbumTrackItem, AlbumCategory, AlbumDetailData };
 

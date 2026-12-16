@@ -1,6 +1,7 @@
 // apps/web/src/components/AnalyticsStudioView.tsx
 import React, {useEffect, useState} from 'react';
 import {playbackDataOrigins, type PlaybackDataOrigin} from '@swmusic/contracts';
+import './analyticsStudio.css';
 
 type DatasetOrigin = Extract<PlaybackDataOrigin, 'public_dataset' | 'synthetic' | 'synthetic_fixture' | 'unknown'>;
 const originLabels: Record<PlaybackDataOrigin, string> = {

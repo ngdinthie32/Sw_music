@@ -268,17 +268,32 @@ it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized re
     expect(onTogglePlayback).toHaveBeenCalledOnce();
     expect(onPlayYouTube).not.toHaveBeenCalled();
 
-    // Spotify Quick-Pick 8-card grid with Bài hát yêu thích, hover wash update, and synchronized Equalizer
-    const quickPickCards = host.querySelectorAll('.quick-pick-card');
-    expect(quickPickCards).toHaveLength(8);
-    expect(quickPickCards[0].textContent).toContain('Bài hát yêu thích');
-    const activeQuickPickEq = host.querySelector('.quick-pick-card.is-active .sw-eq-bars');
-    expect(activeQuickPickEq?.getAttribute('data-playing')).toBe('true');
+    // Editorial Home (Spotlight Hero + Quick-Resume Strip + 16:10 Feature Cards + 2-Column Tracklist)
+    expect(host.querySelectorAll('.quick-pick-card')).toHaveLength(0);
+    expect(host.querySelector('.editorial-hero')).not.toBeNull();
+    expect(host.querySelector('.editorial-hero-play')?.textContent).toContain('Nghe ngay');
+    expect(host.querySelectorAll('.editorial-feature-card')).toHaveLength(3);
+    expect(host.querySelector('.editorial-tracklist-grid')).not.toBeNull();
+    expect(host.querySelector('.editorial-track-num')?.textContent).toContain('01');
+    const getEditorialTableTitles = () =>
+      [...host.querySelectorAll('#carousel-editorial_picks .editorial-track-info strong')].map((el) => el.textContent?.trim() ?? '');
+    const tableBefore = getEditorialTableTitles();
+    expect(tableBefore).toHaveLength(8);
+    const tableRerollBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Làm mới kệ Bản thu chọn lọc hôm nay"]')!;
+    expect(tableRerollBtn).not.toBeNull();
+    act(() => tableRerollBtn.click());
+    expect(getEditorialTableTitles()).not.toEqual(tableBefore);
+
+    const quickChips = host.querySelectorAll('.editorial-quick-chip');
+    expect(quickChips).toHaveLength(4);
+    expect(quickChips[0].textContent).toContain('Bài hát yêu thích');
+    const activeQuickEq = host.querySelector('.editorial-quick-chip.is-active .sw-eq-bars');
+    expect(activeQuickEq?.getAttribute('data-playing')).toBe('true');
 
     const washEl = host.querySelector<HTMLElement>('.discovery-top-wash')!;
     expect(washEl).not.toBeNull();
     act(() => {
-      quickPickCards[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      quickChips[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     });
     expect(washEl.style.getPropertyValue('--home-wash-rgb')).toBe('79, 70, 229');
   } finally {

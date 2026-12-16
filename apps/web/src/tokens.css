@@ -1,24 +1,25 @@
 :root {
   color-scheme: dark;
-  --bg-base: #000000;
-  --surface: #121216;
-  --surface-card: #18181f;
-  --surface-elevated: #22222c;
-  --surface-recessed: #121216;
+  --bg-base: #09090b;
+  --surface: #09090b;
+  --surface-recessed: #0c0c10;
+  --surface-card: #14141b;
+  --surface-elevated: #1e1e27;
+  --dock-bg: rgba(16, 16, 22, 0.84);
 
   --text: #f4f4f5;
   --text-secondary: #a1a1aa;
   --text-muted: #9494a0;
 
-  --border-subtle: rgba(255, 255, 255, 0.06);
-  --border-hairline: rgba(255, 255, 255, 0.04);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-hairline: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.14);
   --tint-06: rgba(255, 255, 255, 0.06);
   --tint-08: rgba(255, 255, 255, 0.08);
   --tint-12: rgba(255, 255, 255, 0.12);
   --tint-14: rgba(255, 255, 255, 0.14);
-  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.035);
-  --glass-edge-hover: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --glass-edge: inset 0 1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --glass-edge-hover: inset 0 1px 0 rgba(255, 255, 255, 0.11), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --cta-bg: #ffffff;
   --cta-fg: #09090b;
 
@@ -29,7 +30,7 @@
   --error-bg: rgba(248, 113, 113, 0.12);
   --success: #34d399;
 
-  --panel: var(--surface);
+  --panel: var(--surface-recessed);
 
   --font-sans: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, sans-serif;
 

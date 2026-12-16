@@ -36,6 +36,7 @@ import {
   Pin,
   Play,
   Plus,
+  Radio,
   Search,
   Settings,
   Trash2,
@@ -1418,21 +1419,53 @@ export default function App() {
           </div>
         </div>
         <div className="topbar-center">
-          <nav className="topbar-global-nav" aria-label="Điều hướng chính">
-            <NavLink to="/" end className="topbar-home-btn" aria-label="Khám phá" title="Khám phá">
-              <Home size={20} aria-hidden="true" />
+          <nav className="topbar-global-nav topbar-mode-switcher" aria-label="Chế độ không gian nghe">
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) => `topbar-mode-item topbar-home-btn${isActive ? ' active' : ''}`}
+              aria-label="Khám phá"
+              title="Khám phá"
+            >
+              <Home size={16} aria-hidden="true" />
+              <span className="topbar-mode-label">Khám phá</span>
             </NavLink>
             <NavLink
               to="/albums"
               className={({ isActive }) =>
-                `topbar-album-btn${isActive || pathname.startsWith('/album/') ? ' active' : ''}`
+                `topbar-mode-item topbar-album-btn${isActive || pathname.startsWith('/album/') ? ' active' : ''}`
               }
               aria-label="Album"
               title="Album"
             >
-              <Disc3 size={18} aria-hidden="true" />
-              <span>Album</span>
+              <Disc3 size={16} aria-hidden="true" />
+              <span className="topbar-mode-label">Album</span>
             </NavLink>
+            <button
+              type="button"
+              className={`topbar-mode-item topbar-jam-btn${jamPanelOpen ? ' active' : ''}`}
+              data-jam-live={jamRoom ? 'true' : undefined}
+              aria-label="Nghe chung"
+              aria-pressed={jamPanelOpen}
+              title={jamRoom ? `Đang trong phòng Nghe chung (${jamRoom.code})` : 'Nghe chung (SW Live Jam)'}
+              onClick={() => toggleRightPanel('jam')}
+            >
+              <Radio size={16} aria-hidden="true" />
+              <span className="topbar-mode-label">Nghe chung</span>
+              {jamRoom && <span className="topbar-mode-dot" aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className={`topbar-mode-item topbar-stage-btn${cinemaOpen ? ' active' : ''}`}
+              aria-label="Sân khấu"
+              aria-pressed={cinemaOpen}
+              disabled={!activeTrack && !cinemaOpen}
+              title={activeTrack || cinemaOpen ? 'Chế độ sân khấu (F)' : 'Chọn một bài hát để mở Sân khấu'}
+              onClick={toggleCinemaStage}
+            >
+              <Maximize2 size={15} aria-hidden="true" />
+              <span className="topbar-mode-label">Sân khấu</span>
+            </button>
           </nav>
           <TopbarSearch
             query={query}
