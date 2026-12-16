@@ -207,7 +207,7 @@ SW Music is a dark-first audiophile streaming workspace built around **architect
 **Key Characteristics:**
 - **Unified Obsidian Canvas (`#09090b`)** with `1px` hairline structural dividers (`border-bottom` on `.topbar`, `border-right` on `.sidebar`, `border-left` on `.right-panel-shell`) and zero `8px` Bento gutter voids
 - **Floating Glass Dock (`PlayerBar` Desktop `>= 769px`):** Inset `12px–16px` from viewport edges (`bottom: 12px`, `max-width: 1280px`, `18px` radius), frosted `rgba(16, 16, 22, 0.84)` surface with static `backdrop-filter: blur(14px) saturate(140%)` (never animated, with opaque `prefers-reduced-motion` fallback) and `108px–116px` bottom scroll clearance
-- **Top Mode Switcher:** Segmented pill bar in the Desktop Topbar surfacing SW Music's signature modes (`Khám phá · Album · Nghe chung · Sân khấu`, extensible for `Karaoke` in Batch `8C`) beside `TopbarSearch`
+- **Top Mode Switcher:** Segmented 5-mode pill bar in the Desktop Topbar surfacing SW Music's signature modes (`Khám phá · Album · Nghe chung · Sân khấu · Karaoke`) beside `TopbarSearch`
 - **Editorial Home (`/`):** Replaces the Spotify-style `4×2` Quick-Pick grid with a **Horizontal Spotlight Hero** + slim quick-resume strip, **`16:10` Editorial Feature Collection Cards**, Daily Mix posters, and a **2-Column Compact Editorial Tracklist**
 - **Controlled Adaptive Artwork Wash:** Soft ambient artwork tint at the top of `.main-stage` dissolving completely into `#09090b` within `300px–380px` — never bleeding into Sidebar, Right Panel, or Topbar
 - High-contrast `#ffffff` / `#09090b` primary CTAs and surgical **Ice Cyan (`#22d3ee`)** playback telemetry (`< 5%` viewport area, never Spotify green `#1ed760`)
@@ -228,7 +228,7 @@ The palette pairs deep obsidian carbon surfaces with crisp white primary actions
   - `surface-dock` (`#101016` / `--dock-bg: rgba(16, 16, 22, 0.84)`): Frosted Desktop Floating Glass Dock surface with `1px solid rgba(255, 255, 255, 0.11)` edge highlight.
   - `surface-dialog` (`#242429`) & `surface-input` (`#2c2c35`): Modal dialogs and search/form inputs.
 - **Editorial Daily Mix Accents (4px bottom bar + numeric badge):** Mix 1 `#38bdf8`, Mix 2 `#a78bfa`, Mix 3 `#34d399`, Mix 4 `#fb7185`.
-- **Library Pinned Artwork Gradients:** `Bài hát yêu thích` uses `#4f46e5 → #818cf8 → #c7d2fe` with a solid white heart; `Thư viện cục bộ` uses `#0f766e → #14b8a6 → #99f6e4` with a bold white library icon; empty playlists use `#282834 → #1b1b24`.
+- **Library Pinned Artwork Gradients:** `Bài hát yêu thích` uses `#4f46e5 → #818cf8 → #c7d2fe` with a solid white heart; `Thư viện cục bộ` uses `#0f766e → #14b8a6 → #99f6e4` with a bold white library icon; `Karaoke Studio` (Mobile Library pin) uses `#1e1b4b → #0e7490 → #67e8f9` with a bold white microphone icon; empty playlists use `#282834 → #1b1b24`.
 - **Shimmer Skeleton Surfaces:** Base `#14141b` / `#18181f` with directional highlight sweep `#242430` for zero-CLS loading states.
 - **Accessible Muted Labels (`#9494a0` on `#09090b` / `#0c0c10`):** Guarantees `>= 6.4:1` contrast (exceeding WCAG AA `4.5:1`) for subtitles, timestamps, and table column headers.
 - **Light Notification Surface (`#f4f4f5` / `on-light: #09090b`):** Inverted crisp pill surface for Toast notifications centered at `bottom: 104px` above the Desktop Floating Glass Dock (and `calc(134px + env(safe-area-inset-bottom))` above the Mobile Mini-Player).
@@ -259,7 +259,7 @@ A seamless `100dvh` `#09090b` workspace (`padding: 0; gap: 0; grid-template-rows
 
 - **Full-Width Hairline Topbar (`56px`, `border-bottom: 1px solid var(--border-hairline)`):**
   - Left: Brand mark + history back/forward circular buttons.
-  - Center: **Top Mode Switcher** segmented pill bar (`Khám phá` · `Album` · `Nghe chung` with `#22d3ee` live room dot · `Sân khấu` Cinema Stage trigger, ready to accommodate `Karaoke` in Batch `8C`) paired beside `TopbarSearch`. At `1024px–1120px`, secondary mode labels compact gracefully so `TopbarSearch` and `.account-trigger` maintain `0px` horizontal overflow across `769px–1440px+`.
+  - Center: **Top Mode Switcher** segmented 5-mode pill bar (`Khám phá` · `Album` · `Nghe chung` with `#22d3ee` live room dot · `Sân khấu` Cinema Stage trigger · `Karaoke` `/karaoke` Studio route) paired beside `TopbarSearch`. Below `1220px` (and down to `769px`), secondary mode labels compact gracefully to icons so `TopbarSearch` and `.account-trigger` maintain `0px` horizontal overflow across `769px–1440px+`.
   - Right: Settings button + `.account-trigger` (`38px`) pill.
 - **Left "Thư viện" Architectural Rail (`#0c0c10`, `border-right: 1px solid var(--border-hairline)`):** Zero outer border-radius or gutter margin; `padding-bottom: 112px` on `.sidebar-playlists` clears the Floating Glass Dock. Preserves all 3 persisted modes (`sw_sidebar_state_v1`):
   - `collapsed`: `76px` centered icon rail (`48×48` artwork tiles).
@@ -278,7 +278,7 @@ A seamless `100dvh` `#09090b` workspace (`padding: 0; gap: 0; grid-template-rows
 - Single-column `#09090b` layout using `100dvh`, `1px` `var(--border-hairline)` dividers, and `env(safe-area-inset-top/bottom)` (`viewport-fit=cover`, `display: standalone` PWA manifest).
 - **Topbar (`52px + safe-top`):** Left brand mark; right Search, Settings, and `36px` circular account trigger (`>= 44px` hit targets).
 - **Floating Mini-Player (`60px`, adaptive `--mini-rgb` wash over `#14141b`, `10px` radius, `1px` hairline border):** Floats immediately above the Bottom Nav when a track is active, with `42×42` artwork, horizontal swipe-to-skip gesture, tappable track metadata, `44×44` Favorite & Play/Pause buttons, and a `2px` `scaleX` bottom progress line.
-- **Fixed Bottom Nav (`58px + safe-bottom`):** 4 equal tabs (`Khám phá`, `Tìm kiếm`, `Album`, `Thư viện`) over `rgba(9, 9, 11, 0.96)` with `1px` top hairline. Tapping `Thư viện` opens the full-height `#09090b` Mobile Library view with `56×56` rows, list/grid toggle, search, and `+` button.
+- **Fixed Bottom Nav (`58px + safe-bottom`):** 4 equal tabs (`Khám phá`, `Tìm kiếm`, `Album`, `Thư viện`) over `rgba(9, 9, 11, 0.96)` with `1px` top hairline. Tapping `Thư viện` opens the full-height `#09090b` Mobile Library view (`#mobile-library-sheet`) with `56×56` rows, pinned routes (`Bài hát yêu thích`, `Thư viện cục bộ`, `Karaoke Studio`), list/grid toggle, search, and `+` button.
 - **LIFO Layered Sheet Stack (`mobileSheetStack`):** `NowPlayingSheet` (`100dvh` full-bleed `--sheet-rgb` over `#09090b`), `QueuePanel` (`86dvh`), `SyncedLyricsView` (`86dvh`), `AddToPlaylistPanel`, and `JamPanel` stack cleanly with `data-stack-depth` push-back.
 - **Authentication Routes (`/login`, `/register`):** Full-screen centered `.app-auth-screen` on `#09090b` hiding Topbar, Sidebar, and Floating Glass Dock via CSS without unmounting the audio engine.
 
@@ -316,14 +316,14 @@ Motion follows **60fps compositor-first, interruptible CSS transitions** tuned t
 
 - **Language & Tone:** Natural, concise editorial Vietnamese (`vi`); calm, knowledgeable, and direct — avoid hype clichés or fake placeholder lyrics.
 - **Capitalization:** Sentence case across buttons, menus, forms, and empty states; uppercase strictly for editorial eyebrows (`TIÊU ĐIỂM HÔM NAY`, `ĐANG NGHE`, `BỘ SƯU TẬP CHỌN LỌC`), `DANH SÁCH PHÁT`, `SW MIX`, and table headers (`TIÊU ĐỀ`, `NGHỆ SĨ`, `THỜI LƯỢNG`).
-- **Canonical Terminology:** `Khám phá`, `Album`, `Nghe chung`, `Sân khấu`, `Thư viện`, `Danh sách phát`, `Hàng đợi`, `Lời bài hát`, `Yêu thích`, `Hoàn tác`.
+- **Canonical Terminology:** `Khám phá`, `Album`, `Nghe chung`, `Sân khấu`, `Karaoke`, `Thư viện`, `Danh sách phát`, `Hàng đợi`, `Lời bài hát`, `Yêu thích`, `Hoàn tác`.
 - **Action Labels:** Outcome-oriented verb phrases (`Nghe ngay`, `Tạm dừng`, `Phát tất cả`, `Xem album`, `Đổi gợi ý`, `Thêm bài`, `Lưu`, `Hủy`, `Xóa danh sách phát`, `Đăng nhập ngay`).
 - **Feedback States:** Light-theme single-line Toast (`#f4f4f5` on `#09090b`) floated at `bottom: 104px` confirms playlist edits/additions and provides a `6000ms` `Hoàn tác` action on deletion.
 
 ## Components
 
-- **Hairline Topbar & Top Mode Switcher** → `@apps/web/src/App.tsx`, `@apps/web/src/styles.css` — `56px` Desktop bar with segmented 4-mode pill switcher (`Khám phá · Album · Nghe chung · Sân khấu`) beside `TopbarSearch`; `52px + safe-top` Mobile bar.
-- **Architectural "Thư viện" Sidebar & Mobile Library** → `@apps/web/src/App.tsx`, `@apps/web/src/components/PlaylistArtwork.tsx` — Desktop `#0c0c10` `1px`-divided rail (`76px` / `284–420px` / `expanded` grid) with `112px` dock clearance; Mobile `#09090b` full-height tab view.
+- **Hairline Topbar & Top Mode Switcher** → `@apps/web/src/App.tsx`, `@apps/web/src/styles.css` — `56px` Desktop bar with segmented 5-mode pill switcher (`Khám phá · Album · Nghe chung · Sân khấu · Karaoke`) beside `TopbarSearch`; `52px + safe-top` Mobile bar.
+- **Architectural "Thư viện" Sidebar & Mobile Library** → `@apps/web/src/App.tsx`, `@apps/web/src/components/PlaylistArtwork.tsx` — Desktop `#0c0c10` `1px`-divided rail (`76px` / `284–420px` / `expanded` grid) with `112px` dock clearance; Mobile `#09090b` full-height tab view with pinned `Bài hát yêu thích`, `Thư viện cục bộ`, and `Karaoke Studio` entries.
 - **Editorial Home (Spotlight Hero, `16:10` Feature Cards & Compact Tracklist)** → `@apps/web/src/components/DiscoveryView.tsx`, `@apps/web/src/components/discovery.css` — 3-tier magazine home replacing Spotify's `4×2` Quick-Pick grid.
 - **Editorial Daily Mix Poster Cards** → `@apps/web/src/components/DailyMixesSection.tsx`, `@apps/web/src/components/dailyMixes.css` — 4-column Desktop / 2-column Mobile posters with `SW MIX` badge, `01–04` color bar, dynamic artist line, and Play/Pause state.
 - **Floating Glass Dock & Mobile Mini-Player** → `@apps/web/src/components/PlayerBar.tsx`, `@apps/web/src/components/SeekBar.tsx`, `@apps/web/src/components/NowPlayingSheet.tsx` — Desktop `18px`-rounded frosted dock (`blur(14px) saturate(140%)`, `bottom: 12px`); Mobile `60px` Floating Mini-Player + `100dvh` `NowPlayingSheet`.
@@ -337,6 +337,7 @@ Motion follows **60fps compositor-first, interruptible CSS transitions** tuned t
 - **Fullscreen Cinema Stage (`F`) & Document PiP** → `@apps/web/src/components/CinemaStage.tsx`, `@apps/web/src/components/cinemaStage.css`, `@apps/web/src/components/DocumentPipPlayer.tsx` — Lazy-loaded 2-column Hi-Fi stage and synchronous-gesture floating `360×184` Document Picture-in-Picture window.
 - **SW Live Jam (`JamPanel` & `/jam/:code`)** → `@apps/web/src/components/JamPanel.tsx`, `@apps/web/src/components/jam.css`, `@apps/web/src/player/jamClient.ts` — Lazy-loaded multi-device listening room over Fastify SSE with Top Mode Switcher telemetry dot.
 - **Lyric Card Studio (`ShareStudioModal`)** → `@apps/web/src/components/ShareStudioModal.tsx`, `@apps/web/src/components/shareStudio.css`, `@apps/api/src/artworkProxy.ts` — Lazy-loaded `<dialog>` exporting CORS-clean `1080×1350` PNG lyric/spotlight posters.
+- **Karaoke Studio (`/karaoke`)** → `@apps/web/src/components/KaraokeStudioView.tsx`, `@apps/web/src/components/karaokeStudio.css`, `@apps/web/src/player/karaokeAudioEngine.ts`, `@apps/web/public/worklets/karaoke-pitch-processor.js` — Lazy-loaded 2-mode Karaoke workspace pairing a user-gesture-deferred Web Audio `AudioWorklet` pitch-shifting (`-6..+6` semitones, tempo-preserving) & stereo vocal-cut studio with LRC offset calibration (`-2.0s..+2.0s`) and a public YouTube Video Karaoke stage with two-way `postMessage` playback pause isolation, surfaced via the Desktop Top Mode Switcher and a pinned entry in Mobile Library.
 
 ## Do's and Don'ts
 

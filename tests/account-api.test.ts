@@ -145,6 +145,11 @@ function openTestApp(options?: {sendResetMail?: PasswordResetMailer}) {
       user.passwordHash = nextPasswordHash;
       user.credentialVersion += 1;
       for (const [key, session] of sessions) if (session.userId === user.id) sessions.delete(key);
+      for (const [key, otherRow] of passwordResets) {
+        if (otherRow.userId === user.id && key !== tokenHash && otherRow.usedAt === null) {
+          passwordResets.delete(key);
+        }
+      }
       return {rows: [{id: user.id}]};
     }
     if (sql.startsWith('UPDATE app.account_users AS u SET display_name')) {
@@ -850,6 +855,14 @@ it('generates 8 SHA-256 128-bit recovery codes, resets passwords single-use (bum
     const expectedResetHash = createHash('sha256').update(issuedToken).digest('hex');
     expect(passwordResets.has(expectedResetHash)).toBe(true);
 
+    const siblingPendingHash = 'b'.repeat(64);
+    passwordResets.set(siblingPendingHash, {
+      tokenHash: siblingPendingHash,
+      userId,
+      expiresAt: Date.now() + 600_000,
+      usedAt: null,
+    });
+
     const thirdPassword = 'Midnight acoustic session #3';
     const confirmToken = await app.inject({
       method: 'POST',
@@ -859,6 +872,7 @@ it('generates 8 SHA-256 128-bit recovery codes, resets passwords single-use (bum
     });
     expect(confirmToken.statusCode).toBe(200);
     expect(users.get(userId)?.credentialVersion).toBe(3);
+    expect(passwordResets.has(siblingPendingHash)).toBe(false);
 
     // Re-using the same reset token fails
     expect(

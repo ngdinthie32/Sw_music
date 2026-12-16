@@ -212,7 +212,7 @@ export function AccountPage({
           <button
             type="button"
             className="account-secondary"
-            style={{borderColor: '#e53935', color: '#e53935'}}
+            style={{borderColor: 'var(--danger)', color: 'var(--danger)'}}
             onClick={() => {
               if (window.confirm('Xóa dữ liệu đo lường của tài khoản và tắt thu thập?')) {
                 void perform('telemetry', onDeleteTelemetry, 'Đã xóa dữ liệu đo lường và tắt thu thập.');

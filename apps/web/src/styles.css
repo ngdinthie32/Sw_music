@@ -102,18 +102,18 @@ a {
   display: none;
 }
 
-:is(.search-history, .browse-grid, .album-tracks ol, .daily-mixes-grid, .discovery-audio-grid, .discovery-shelf-grid, .discovery-shelf-carousel, .editorial-feature-grid, .editorial-tracklist-grid, .favorites-tracks, .local-track-list, .pl-tracks, .sidebar-pl-list, .pl-inline-list, .mobile-lib-list, .rp-add-list) {
+:is(.search-history, .browse-grid, .album-tracks ol, .daily-mixes-grid, .discovery-audio-grid, .discovery-shelf-grid, .discovery-shelf-carousel, .editorial-feature-grid, .editorial-tracklist-grid, .favorites-tracks, .pl-tracks, .sidebar-pl-list, .pl-inline-list, .mobile-lib-list, .rp-add-list) {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-:is(.local-track-icon, .album-cover, .album-card-artwork, .daily-mix-artwork, .cp-thumb, .sr-top-art, .editorial-quick-thumb, .editorial-track-thumb, .editorial-feature-art, .track-artwork-thumb) img {
+:is(.album-cover, .album-card-artwork, .daily-mix-artwork, .cp-thumb, .sr-top-art, .editorial-quick-thumb, .editorial-track-thumb, .editorial-feature-art, .track-artwork-thumb) img {
   position: absolute;
   inset: 0;
 }
 
-:is(.local-track-icon, .album-cover, .album-card-artwork, .daily-mix-artwork, .cp-thumb, .sr-top-art, .sidebar-pl-art, .sidebar-lib-art, .mobile-lib-art, .sp-thumb, .sp-sub-thumb, .pl-hero-cover, .pl-track-thumb, .pl-inline-thumb, .discovery-track-art, .rp-add-thumb, .pl-edit-artwork, .editorial-quick-thumb, .editorial-track-thumb, .editorial-feature-art, .np-next-thumb, .track-artwork-thumb) img,
+:is(.album-cover, .album-card-artwork, .daily-mix-artwork, .cp-thumb, .sr-top-art, .sidebar-pl-art, .sidebar-lib-art, .mobile-lib-art, .sp-thumb, .sp-sub-thumb, .pl-hero-cover, .pl-track-thumb, .pl-inline-thumb, .discovery-track-art, .rp-add-thumb, .pl-edit-artwork, .editorial-quick-thumb, .editorial-track-thumb, .editorial-feature-art, .np-next-thumb, .track-artwork-thumb) img,
 .player-thumb-img,
 .sw-crossfade-img,
 .sheet-artwork {
@@ -131,7 +131,7 @@ a {
   transition: transform 260ms var(--ease);
 }
 
-:is(.account-trigger-name, .player-meta > :is(strong, span), .rp-add-info :is(strong, small), .rp-header-text p, .lyrics-rail-title-wrap p, .sheet-source, .sheet-title, .sheet-artist, .toast-message, .track-title, .track-artist, .local-track-play strong, .local-track-meta small, .search-history-query > span, .cmd-palette-title, .cp-sub, .sr-top-title, .sr-top-sub, .sr-top-link, .sp-title, .sp-artist, .sp-sub-name, .sp-queue-mobile-sub, .daily-mix-title, .daily-mix-count, .album-card-title, .album-card-artist, .album-card-meta, .album-meta-tracks, .discovery-auth-teaser-text p, .sidebar-pl-name, .sidebar-pl-count, .sidebar-lib-sub span, .mobile-lib-name, .mobile-lib-sub, .pl-edit-title-mobile, .sw-sticky-title, .np-artist, .np-next-info :is(strong, small), .np-lyrics-shortcut-text :is(strong, small), .editorial-feature-title, .editorial-feature-sub, :is(.discovery-track-card, .discovery-audio-meta, .editorial-quick-text, .editorial-track-info, .pl-track-info, .pl-inline-info) :is(strong, small)) {
+:is(.account-trigger-name, .player-meta > :is(strong, span), .rp-add-info :is(strong, small), .rp-header-text p, .lyrics-rail-title-wrap p, .sheet-source, .sheet-title, .sheet-artist, .toast-message, .track-title, .track-artist, .search-history-query > span, .cmd-palette-title, .cp-sub, .sr-top-title, .sr-top-sub, .sr-top-link, .sp-title, .sp-artist, .sp-sub-name, .sp-queue-mobile-sub, .daily-mix-title, .daily-mix-count, .album-card-title, .album-card-artist, .album-card-meta, .album-meta-tracks, .discovery-auth-teaser-text p, .sidebar-pl-name, .sidebar-pl-count, .sidebar-lib-sub span, .mobile-lib-name, .mobile-lib-sub, .pl-edit-title-mobile, .sw-sticky-title, .np-artist, .np-next-info :is(strong, small), .np-lyrics-shortcut-text :is(strong, small), .editorial-feature-title, .editorial-feature-sub, :is(.discovery-track-card, .discovery-audio-meta, .editorial-quick-text, .editorial-track-info, .pl-track-info, .pl-inline-info) :is(strong, small)) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -162,7 +162,6 @@ a {
 
 .topbar-search,
 .sidebar-pl-guest-card,
-.local-empty,
 .discovery-open-footer,
 .discovery-auth-teaser,
 .favorites-empty,
@@ -188,7 +187,6 @@ a {
 
 :is(.sidebar-collapse-btn, .sidebar-pl-expand-btn),
 .topbar-search,
-.local-track-meta small,
 :is(.album-track-duration, .album-tracks small),
 .cp-hints,
 .cp-footer-link,
@@ -234,7 +232,6 @@ a {
 .sp-ctx-submenu,
 .account-secondary,
 .pl-inline-add-btn,
-.local-filter input,
 .cp-hints kbd {
   border: 1px solid var(--border-strong);
 }
@@ -252,7 +249,6 @@ a {
 }
 
 .synced-lyrics-header,
-.local-track,
 .sp-queue-nav,
 .account-section,
 .favorites-list-heading,
@@ -262,17 +258,14 @@ a {
 }
 
 .album-cover,
-.local-empty,
 .studio-table,
 .albums-empty-state,
-.local-filter input,
 .studio-kpi,
 .studio-meta>div {
   border-radius: 12px;
 }
 
 .source-badge,
-.local-track-icon,
 .track-row,
 .browse-tile,
 .sidebar-pl-row,
@@ -354,7 +347,6 @@ a {
 }
 
 .track-artwork-thumb,
-.local-track-icon,
 .sp-thumb,
 .sp-sub-thumb,
 .pl-track-thumb,
@@ -374,7 +366,6 @@ a {
 .sidebar-lib-row,
 :is(.sidebar-pl-art, .sidebar-lib-art),
 .local-import,
-.local-track-icon,
 .sp-row,
 .sp-queue-tab,
 .sp-thumb,
@@ -622,7 +613,6 @@ dialog.cmd-palette {
 .mobile-lib-art,
 .player-thumb-placeholder,
 .album-cover,
-.local-track-icon,
 .discovery-audio-art,
 .discovery-audio-play,
 .discovery-track-art,
@@ -681,8 +671,6 @@ dialog.cmd-palette {
 .player-error,
 .synced-lyrics-header,
 .local-library-heading,
-.local-track,
-.local-empty,
 .studio-actions,
 .studio-section-heading,
 .sp-queue-nav,
@@ -723,7 +711,6 @@ dialog.cmd-palette {
 .sidebar-auth-popover-actions,
 .track-row,
 .search-history>li,
-.local-track-play,
 .discovery-top-row,
 .editorial-hero-meta,
 .editorial-hero-actions,
@@ -783,7 +770,6 @@ dialog.cmd-palette {
   flex-wrap: wrap;
 }
 
-.local-filter,
 .studio-hero p,
 .studio-kpi h3,
 .lyrics-resume,
@@ -814,7 +800,7 @@ dialog.cmd-palette {
   background: #e4e4e7;
 }
 
-:is(button:not(.track-main-info, .local-track-play, .sp-row-play, .pl-track-main, .cp-row-btn, .pl-hero-title-btn, .pl-hero-desc-btn, .shelf-edge-nav), a:is(.btn-login, .btn-hero-play, .topbar-mode-item, .chip, .discovery-radio-library, .discovery-auth-teaser-btn, .favorites-empty-action)):active:not(:disabled) {
+:is(button:not(.track-main-info, .sp-row-play, .pl-track-main, .cp-row-btn, .pl-hero-title-btn, .pl-hero-desc-btn, .shelf-edge-nav), a:is(.btn-login, .btn-hero-play, .topbar-mode-item, .chip, .discovery-radio-library, .discovery-auth-teaser-btn, .favorites-empty-action)):active:not(:disabled) {
   transform: scale(0.96);
   transition-duration: 100ms;
   transition-timing-function: ease-out;
@@ -1359,6 +1345,11 @@ dialog.cmd-palette {
     background: linear-gradient(135deg, #0f766e 0%, #14b8a6 58%, #99f6e4 100%);
     color: #ffffff;
   }
+
+  &.is-karaoke {
+    background: linear-gradient(135deg, #1e1b4b 0%, #0e7490 62%, #67e8f9 100%);
+    color: #ffffff;
+  }
 }
 
 .sidebar-lib-art.is-local svg {
@@ -1453,7 +1444,7 @@ dialog.cmd-palette {
   justify-self: center;
   gap: 10px;
   min-width: 0;
-  width: min(100%, 780px);
+  width: min(100%, 860px);
 }
 
 .topbar-mode-switcher {
@@ -1638,12 +1629,12 @@ main {
   to { opacity: 1; transform: translate3d(0, 0, 0); }
 }
 
-@media (768px < width < 1140px) {
-  :is(.topbar-jam-btn, .topbar-stage-btn) .topbar-mode-label {
+@media (768px < width < 1220px) {
+  :is(.topbar-jam-btn, .topbar-stage-btn, .topbar-karaoke-btn) .topbar-mode-label {
     display: none;
   }
 
-  :is(.topbar-jam-btn, .topbar-stage-btn) {
+  :is(.topbar-jam-btn, .topbar-stage-btn, .topbar-karaoke-btn) {
     padding: 0 9px;
   }
 }
@@ -4213,7 +4204,7 @@ button,
         flex-direction: column;
         align-items: stretch;
         gap: 8px;
-        min-height: 0;
+        min-height: 44px;
         padding: 0;
       }
 
