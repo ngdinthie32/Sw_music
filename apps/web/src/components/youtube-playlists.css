@@ -4,11 +4,11 @@
   place-items: center;
 }
 
-.pl-guest-cover {
+.pl-hero-cover.pl-guest-cover {
   background: linear-gradient(135deg, #27325b, #4b399e 58%, #34d399 135%);
 }
 
-.pl-local-cover {
+.pl-hero-cover.pl-local-cover {
   background: linear-gradient(135deg, #0f766e 0%, #14b8a6 58%, #99f6e4 100%);
 }
 

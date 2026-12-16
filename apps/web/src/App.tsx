@@ -27,6 +27,7 @@ import {
   ListPlus,
   ListStart,
   Maximize2,
+  Mic2,
   Minimize2,
   MoreHorizontal,
   Music,
@@ -142,6 +143,9 @@ const DocumentPipPlayer = lazy(() =>
 const JamPanel = lazy(() => import('./components/JamPanel').then((m) => ({ default: m.JamPanel })));
 const ShareStudioModal = lazy(() =>
   import('./components/ShareStudioModal').then((m) => ({ default: m.ShareStudioModal })),
+);
+const KaraokeStudioView = lazy(() =>
+  import('./components/KaraokeStudioView').then((m) => ({ default: m.KaraokeStudioView })),
 );
 
 type ToastNoticeState = {
@@ -622,6 +626,11 @@ export default function App() {
 
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
+  const handlePauseMainPlayback = useCallback(() => {
+    player.pause();
+    youtubeControls.current?.pause();
+  }, []);
+
   const saveRecentSearch = useCallback((entry: RichRecentSearch) => {
     setRecentSearches((previous) => upsertRichRecentSearch(previous, entry));
   }, []);
@@ -1098,12 +1107,15 @@ export default function App() {
     (sidebarCategory === 'all' || sidebarCategory === 'favorites') && matchesMobileQuery('Bài hát yêu thích');
   const showMobilePinnedLocal =
     (sidebarCategory === 'all' || sidebarCategory === 'local') && matchesMobileQuery('Thư viện cục bộ');
+  const showMobilePinnedKaraoke =
+    sidebarCategory === 'all' && (matchesMobileQuery('Karaoke Studio') || matchesMobileQuery('Chỉnh tone'));
   const showMobilePlaylistItems = sidebarCategory === 'all' || sidebarCategory === 'playlists';
   const showMobileSavedFallback =
     showMobilePlaylistItems && (!user || sidebarPlaylists.length === 0) && matchesMobileQuery('Danh sách đã lưu');
   const hasVisibleMobileItems =
     showMobilePinnedFavorites
     || showMobilePinnedLocal
+    || showMobilePinnedKaraoke
     || (Boolean(user) && showMobilePlaylistItems && filteredMobilePlaylists.length > 0)
     || showMobileSavedFallback;
 
@@ -1466,6 +1478,15 @@ export default function App() {
               <Maximize2 size={15} aria-hidden="true" />
               <span className="topbar-mode-label">Sân khấu</span>
             </button>
+            <NavLink
+              to="/karaoke"
+              className={({ isActive }) => `topbar-mode-item topbar-karaoke-btn${isActive ? ' active' : ''}`}
+              aria-label="Karaoke"
+              title="Karaoke Studio"
+            >
+              <Mic2 size={15} aria-hidden="true" />
+              <span className="topbar-mode-label">Karaoke</span>
+            </NavLink>
           </nav>
           <TopbarSearch
             query={query}
@@ -2164,6 +2185,22 @@ export default function App() {
                 }
               />
 
+              <Route
+                path="/karaoke"
+                element={
+                  <Suspense fallback={<DetailHeroTracksSkeleton rows={5} label="Đang tải Karaoke Studio" />}>
+                    <KaraokeStudioView
+                      localTracks={localTracks}
+                      activeTrack={activeTrack}
+                      mainPlayerPlaying={activePlaying}
+                      volume={audibleVolume}
+                      onPauseMainPlayback={handlePauseMainPlayback}
+                      onNotify={showToast}
+                    />
+                  </Suspense>
+                }
+              />
+
               <Route path="/jam/:code" element={null} />
 
               <Route
@@ -2599,6 +2636,7 @@ export default function App() {
             || pathname.startsWith('/favorites')
             || pathname.startsWith('/library')
             || pathname.startsWith('/playlists')
+            || pathname.startsWith('/karaoke')
               ? ' active'
               : ''
           }`}
@@ -2805,6 +2843,27 @@ export default function App() {
                         <small className="mobile-lib-sub">
                           <Pin size={11} aria-hidden="true" />
                           <span>Tệp của bạn • {localTracks.length} bài hát</span>
+                        </small>
+                      </span>
+                    </NavLink>
+                  </li>
+                )}
+
+                {showMobilePinnedKaraoke && (
+                  <li className={`mobile-lib-row${pathname.startsWith('/karaoke') ? ' active' : ''}`}>
+                    <NavLink
+                      to="/karaoke"
+                      className="mobile-lib-item mobile-lib-karaoke-link"
+                      onClick={() => setMobileLibraryOpen(false)}
+                    >
+                      <span className="mobile-lib-art is-karaoke" aria-hidden="true">
+                        <Mic2 size={mobileLibView === 'grid' ? 32 : 22} strokeWidth={2.2} />
+                      </span>
+                      <span className="mobile-lib-meta">
+                        <strong className="mobile-lib-name">Karaoke Studio</strong>
+                        <small className="mobile-lib-sub">
+                          <Pin size={11} aria-hidden="true" />
+                          <span>Chỉnh tone &amp; Video Karaoke</span>
                         </small>
                       </span>
                     </NavLink>

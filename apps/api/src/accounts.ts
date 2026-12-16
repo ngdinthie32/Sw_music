@@ -868,6 +868,10 @@ export function registerAccountRoutes(
              DELETE FROM app.account_sessions AS s
              USING updated_user AS uu
              WHERE s.user_id = uu.id
+           ), retired_resets AS (
+             DELETE FROM app.account_password_resets
+             USING updated_user AS uu
+             WHERE user_id = uu.id AND token_hash <> $1 AND used_at IS NULL
            )
            SELECT id FROM updated_user`,
           [tokenHash, targetUser.id, passwordHash],

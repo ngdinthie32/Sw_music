@@ -1,4 +1,4 @@
-import {randomBytes, randomUUID} from 'node:crypto';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
@@ -523,5 +523,26 @@ describe.skipIf(!testDatabaseUrl)('telemetry consent with PostgreSQL', () => {
       [userId],
     );
     expect(pendingAfterPwChange).toHaveLength(0);
+
+    // 7. POST /api/auth/password-reset/confirm (consumed_token branch) consumes token AND purges other pending resets
+    const rawResetToken = randomBytes(24).toString('base64url');
+    const resetTokenHash = createHash('sha256').update(rawResetToken).digest('hex');
+    await client.query(
+      `INSERT INTO app.account_password_resets (token_hash, user_id, expires_at)
+       VALUES ($1, $3, now() + INTERVAL '30 minutes'), ($2, $3, now() + INTERVAL '30 minutes')`,
+      [resetTokenHash, 'd'.repeat(64), userId],
+    );
+    const tokenConfirmRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/password-reset/confirm',
+      headers: {origin},
+      payload: {token: rawResetToken, newPassword: `TokenResetStrong#${randomUUID().slice(0, 8)}`},
+    });
+    expect(tokenConfirmRes.statusCode, tokenConfirmRes.body).toBe(200);
+    const {rows: pendingAfterTokenReset} = await client.query(
+      'SELECT token_hash FROM app.account_password_resets WHERE user_id = $1 AND used_at IS NULL',
+      [userId],
+    );
+    expect(pendingAfterTokenReset).toHaveLength(0);
   });
 });

@@ -2433,11 +2433,12 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       await Promise.resolve();
     });
 
-    // Top Mode Switcher hosts 4 real modes (Khám phá, Album, Nghe chung, Sân khấu) next to TopbarSearch
+    // Top Mode Switcher hosts 5 real modes (Khám phá, Album, Nghe chung, Sân khấu, Karaoke) next to TopbarSearch
     const topbarHome = container.querySelector<HTMLAnchorElement>('.topbar .topbar-home-btn');
     const topbarAlbum = container.querySelector<HTMLAnchorElement>('.topbar .topbar-album-btn');
     const topbarJam = container.querySelector<HTMLButtonElement>('.topbar .topbar-jam-btn');
     const topbarStage = container.querySelector<HTMLButtonElement>('.topbar .topbar-stage-btn');
+    const topbarKaraoke = container.querySelector<HTMLAnchorElement>('.topbar .topbar-karaoke-btn');
     expect(topbarHome?.getAttribute('href')).toBe('/');
     expect(topbarHome?.textContent).toContain('Khám phá');
     expect(topbarAlbum?.getAttribute('href')).toBe('/albums');
@@ -2445,8 +2446,10 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(topbarJam?.textContent).toContain('Nghe chung');
     expect(topbarStage?.textContent).toContain('Sân khấu');
     expect(topbarStage?.disabled).toBe(true);
+    expect(topbarKaraoke?.getAttribute('href')).toBe('/karaoke');
+    expect(topbarKaraoke?.textContent).toContain('Karaoke');
 
-    // Clicking "Nghe chung" toggles the Jam right panel without unmounting PlayerBar across route changes
+    // Clicking "Nghe chung" and "Karaoke" navigates / toggles cleanly without unmounting PlayerBar across route changes
     const initialPlayerBar = container.querySelector('.player-bar');
     expect(initialPlayerBar).not.toBeNull();
     await act(async () => topbarJam!.click());
@@ -2454,6 +2457,11 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('true');
     await act(async () => topbarJam!.click());
     expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('false');
+    await act(async () => topbarKaraoke!.click());
+    await flushLazyRoute(() => Boolean(container.querySelector('.karaoke-studio-page')));
+    expect(topbarKaraoke?.classList.contains('active')).toBe(true);
+    expect(container.querySelector('.karaoke-studio-page')).not.toBeNull();
+    expect(container.querySelector('.player-bar')).toBe(initialPlayerBar);
     await act(async () => topbarAlbum!.click());
     expect(container.querySelector('.player-bar')).toBe(initialPlayerBar);
     await act(async () => topbarHome!.click());
@@ -2575,6 +2583,8 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
     expect(libSheet).not.toBeNull();
     expect(libSheet.textContent).toContain('Bài hát yêu thích');
     expect(libSheet.textContent).toContain('Thư viện cục bộ');
+    expect(libSheet.textContent).toContain('Karaoke Studio');
+    expect(libSheet.querySelector('a.mobile-lib-karaoke-link[href="/karaoke"]')).not.toBeNull();
     expect(libSheet.textContent).toContain('Đêm Hà Nội');
     expect(libSheet.querySelectorAll('.mobile-lib-name').length).toBeGreaterThanOrEqual(3);
 
