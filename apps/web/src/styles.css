@@ -3023,14 +3023,14 @@ dialog::backdrop {
 
 .lyrics-resume {
   position: absolute;
-  top: 8px;
-  right: 10px;
+  bottom: 104px;
+  right: 12px;
   z-index: 11;
   height: 30px;
   min-height: 30px;
   padding: 0 11px;
   gap: 5px;
-  background: rgba(20, 20, 26, 0.82);
+  background: rgba(20, 20, 26, 0.86);
   backdrop-filter: blur(12px);
   color: #f4f4f5;
   font-size: 12px;
@@ -4014,6 +4014,12 @@ button,
     padding: 12px 0 64px;
   }
 
+  .lyrics-resume {
+    top: 8px;
+    bottom: auto;
+    right: 10px;
+  }
+
   .lyric-line {
     flex-direction: column;
     align-items: flex-start;
@@ -4595,8 +4601,17 @@ button,
 
   .player-bar,
   .sw-sticky-header-bar {
-    background: #121218;
     backdrop-filter: none;
+  }
+
+  .sw-sticky-header-bar {
+    background: #121218;
+  }
+
+  @media (min-width: 769px) {
+    .player-bar {
+      background: #121218;
+    }
   }
 
   .sw-marquee.is-overflowing {

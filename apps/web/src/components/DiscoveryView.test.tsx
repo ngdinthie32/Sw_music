@@ -284,6 +284,47 @@ it('keeps artist shelves isolated on reroll, avoids A-B loops on personalized re
     act(() => tableRerollBtn.click());
     expect(getEditorialTableTitles()).not.toEqual(tableBefore);
 
+    // Clicking an active .editorial-track-row toggles playback even when activeQueueName came from another album/mix
+    const firstEditorialRow = host.querySelector<HTMLButtonElement>('#carousel-editorial_picks .editorial-track-row')!;
+    onPlayYouTube.mockClear();
+    act(() => firstEditorialRow.click());
+    const clickedRowYtId = onPlayYouTube.mock.calls[0]?.[0]?.id as string;
+    expect(clickedRowYtId).toBeTruthy();
+
+    onTogglePlayback.mockClear();
+    onPlayYouTube.mockClear();
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+        activeQueueName="CITOPIA"
+        activeTrackId={clickedRowYtId}
+        activePlaying={true}
+        onTogglePlayback={onTogglePlayback}
+      />
+    </MemoryRouter>));
+    const activeEditorialRow = host.querySelector<HTMLButtonElement>('#carousel-editorial_picks .editorial-track-row.is-active')!;
+    expect(activeEditorialRow).not.toBeNull();
+    act(() => activeEditorialRow.click());
+    expect(onTogglePlayback).toHaveBeenCalledOnce();
+    expect(onPlayYouTube).not.toHaveBeenCalled();
+
+    // Restore Daily Mix 1 active state for quick-chip assertion below
+    act(() => root.render(<MemoryRouter>
+      <DiscoveryView
+        user={user2}
+        favorites={[]}
+        recentPlayed={[recentB]}
+        onPlayYouTube={onPlayYouTube}
+        activeQueueName="Daily Mix 1"
+        activeTrackId={mixAfter[0]}
+        activePlaying={true}
+        onTogglePlayback={onTogglePlayback}
+      />
+    </MemoryRouter>));
+
     const quickChips = host.querySelectorAll('.editorial-quick-chip');
     expect(quickChips).toHaveLength(4);
     expect(quickChips[0].textContent).toContain('Bài hát yêu thích');

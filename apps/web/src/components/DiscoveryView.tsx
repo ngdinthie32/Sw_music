@@ -1377,7 +1377,7 @@ export const DiscoveryView = memo(function DiscoveryView({
                     className={`editorial-track-row${isTrackActive ? ' is-active' : ''}${isTrackPlaying ? ' is-playing' : ''}`}
                     aria-label={`Phát nhanh ${track.title} của ${track.artist}`}
                     onClick={() => {
-                      if (isTrackActive && activeQueueName === 'Bản thu chọn lọc hôm nay' && onTogglePlayback) {
+                      if (isTrackActive && onTogglePlayback) {
                         onTogglePlayback();
                         return;
                       }
