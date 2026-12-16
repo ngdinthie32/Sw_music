@@ -35,14 +35,14 @@ export function isFourByThreeYouTubeThumb(url?: string | null, fallbackIsYt = fa
 }
 
 let cachedHighResAlbumCovers: {
-  byYtId: Map<string, string>;
+  byYtId: Map<string, { cover: string; artistNorms: string[] }>;
   byNativeId: Map<string, string>;
   byAlbumTitle: Map<string, string>;
 } | null = null;
 
 function getHighResAlbumCoverIndex() {
   if (cachedHighResAlbumCovers) return cachedHighResAlbumCovers;
-  const byYtId = new Map<string, string>();
+  const byYtId = new Map<string, { cover: string; artistNorms: string[] }>();
   const byNativeId = new Map<string, string>();
   const byAlbumTitle = new Map<string, string>();
 
@@ -54,12 +54,17 @@ function getHighResAlbumCoverIndex() {
     if (normTitle && !byAlbumTitle.has(normTitle)) {
       byAlbumTitle.set(normTitle, cover);
     }
+    const albumArtistNorm = normalizeMusicQuery(album.artist_name);
 
     for (const item of album.tracks ?? []) {
       if (item.provider_track_id) {
         if (item.provider === 'youtube') {
           const normYt = resolveOfficialYouTubeId(item.provider_track_id);
-          if (normYt && !byYtId.has(normYt)) byYtId.set(normYt, cover);
+          if (normYt && !byYtId.has(normYt)) {
+            const trackArtistNorm = normalizeMusicQuery(item.artist);
+            const artistNorms = [albumArtistNorm, trackArtistNorm].filter(Boolean);
+            byYtId.set(normYt, { cover, artistNorms });
+          }
         } else {
           if (!byNativeId.has(item.provider_track_id)) {
             byNativeId.set(item.provider_track_id, cover);
@@ -95,7 +100,17 @@ export function resolveHighResTrackArtwork(
   const normYt = rawYt ? resolveOfficialYouTubeId(rawYt) : '';
 
   const index = getHighResAlbumCoverIndex();
-  const curatedSquareCover = (normYt ? index.byYtId.get(normYt) : undefined)
+  const ytHit = normYt ? index.byYtId.get(normYt) : undefined;
+  const trackArtistNorm = track.artist ? normalizeMusicQuery(track.artist) : '';
+  const isGenericArtist = !trackArtistNorm || trackArtistNorm === 'youtube' || trackArtistNorm === 'video youtube';
+  const ytArtistMatches = Boolean(
+    ytHit
+      && (isGenericArtist
+        || ytHit.artistNorms.length === 0
+        || ytHit.artistNorms.some((a) => a.includes(trackArtistNorm) || trackArtistNorm.includes(a))),
+  );
+  const curatedSquareCover =
+    (ytHit && ytArtistMatches ? ytHit.cover : undefined)
     ?? index.byNativeId.get(track.id)
     ?? (track.album ? index.byAlbumTitle.get(normalizeMusicQuery(track.album)) : undefined);
 

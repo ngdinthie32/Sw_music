@@ -140,12 +140,35 @@ function pickBetterTrack(existing: Track, incoming: Track): Track {
   };
 }
 
+function isMzstaticSquareUrl(url?: string | null): boolean {
+  return Boolean(url && /\.mzstatic\.com\//i.test(url));
+}
+
+interface RankedCoverCandidate {
+  url: string;
+  rank: number;
+}
+
+function pickHigherRankedCover(
+  current: RankedCoverCandidate | null,
+  url: string | null | undefined,
+  rank: number,
+): RankedCoverCandidate | null {
+  const trimmed = url?.trim() || '';
+  if (!trimmed) return current;
+  if (!current || rank > current.rank) {
+    return { url: trimmed, rank };
+  }
+  return current;
+}
+
 interface InternalArtistAccumulator {
   slug: string;
   nameCounts: Map<string, number>;
   preferredAlbumName: string | null;
-  highResCoverUrl: string | null;
-  fallbackCoverUrl: string | null;
+  primaryAlbumCover: RankedCoverCandidate | null;
+  primaryTrackCover: RankedCoverCandidate | null;
+  collabFallbackCover: RankedCoverCandidate | null;
   categories: Set<string>;
   collaborators: Set<string>;
   trackMap: Map<string, { track: Track; score: number }>;
@@ -166,8 +189,9 @@ const curatedIndex = (() => {
         slug,
         nameCounts: new Map(),
         preferredAlbumName: null,
-        highResCoverUrl: null,
-        fallbackCoverUrl: null,
+        primaryAlbumCover: null,
+        primaryTrackCover: null,
+        collabFallbackCover: null,
         categories: new Set(),
         collaborators: new Set(),
         trackMap: new Map(),
@@ -184,9 +208,15 @@ const curatedIndex = (() => {
     track: Track,
     baseScore: number,
     category?: string,
+    options?: {
+      albumOwnerSlug?: string | null;
+      trackOwnArtworkUrl?: string | null;
+    },
   ) => {
     const credits = splitArtistCredits(track.artist);
     const creditSlugs = credits.map(toArtistSlug).filter(Boolean);
+    const isSoloTrack = credits.length === 1;
+
     credits.forEach((creditName, idx) => {
       const acc = getOrCreate(creditName);
       if (!acc) return;
@@ -194,12 +224,27 @@ const curatedIndex = (() => {
       for (const otherSlug of creditSlugs) {
         if (otherSlug !== acc.slug) acc.collaborators.add(otherSlug);
       }
-      if (!acc.fallbackCoverUrl && track.artwork_url) {
-        acc.fallbackCoverUrl = track.artwork_url;
+
+      // Never allow another artist's solo primary album cover to bleed onto a collaborator or guest artist
+      const isForeignAlbumCover = Boolean(options?.albumOwnerSlug && options.albumOwnerSlug !== acc.slug);
+      const candidateArt = isForeignAlbumCover
+        ? (options?.trackOwnArtworkUrl ?? null)
+        : (track.artwork_url ?? options?.trackOwnArtworkUrl ?? null);
+
+      if (candidateArt) {
+        const nonYt = !isYtArtworkUrl(candidateArt);
+        const mzBonus = isMzstaticSquareUrl(candidateArt) ? 5 : 0;
+        if (idx === 0) {
+          // Tier 2: Primary Track (idx === 0), solo preferred over collab, high-res square preferred over YouTube 4:3
+          const tier2Rank = (nonYt ? 200 : 100) + (isSoloTrack ? 20 : 0) + mzBonus;
+          acc.primaryTrackCover = pickHigherRankedCover(acc.primaryTrackCover, candidateArt, tier2Rank);
+        } else {
+          // Tier 3: Collab Fallback (idx > 0), strictly isolated so it can never overwrite Tier 1 or Tier 2
+          const tier3Rank = (nonYt ? 60 : 30) + mzBonus + (options?.albumOwnerSlug ? 0 : 4);
+          acc.collabFallbackCover = pickHigherRankedCover(acc.collabFallbackCover, candidateArt, tier3Rank);
+        }
       }
-      if (!acc.highResCoverUrl && track.artwork_url && !isYtArtworkUrl(track.artwork_url)) {
-        acc.highResCoverUrl = track.artwork_url;
-      }
+
       const roleBonus = idx === 0 ? 40 : 12;
       const score = baseScore + roleBonus;
       const key = getTrackDedupKey(track);
@@ -227,6 +272,8 @@ const curatedIndex = (() => {
   for (const album of CURATED_ALBUMS) {
     if ((album as { data_origin?: string }).data_origin === 'synthetic_fixture') continue;
     const albumCredits = splitArtistCredits(album.artist_name);
+    const primaryAlbumOwnerSlug = albumCredits[0] ? toArtistSlug(albumCredits[0]) : null;
+
     albumCredits.forEach((creditName, idx) => {
       const acc = getOrCreate(creditName);
       if (!acc) return;
@@ -238,14 +285,19 @@ const curatedIndex = (() => {
       if (album.category && album.category !== 'data') {
         acc.categories.add(album.category);
       }
-      acc.primaryAlbums.set(album.release_id, album);
-      if (album.cover_url) {
-        if (!isYtArtworkUrl(album.cover_url) && !acc.highResCoverUrl) {
-          acc.highResCoverUrl = album.cover_url;
+
+      if (idx === 0) {
+        acc.primaryAlbums.set(album.release_id, album);
+        if (album.cover_url) {
+          // Tier 1: Primary Album (strictly idx === 0 on album.artist_name)
+          const nonYt = !isYtArtworkUrl(album.cover_url);
+          const soloBonus = albumCredits.length === 1 ? 20 : 0;
+          const mzBonus = isMzstaticSquareUrl(album.cover_url) ? 10 : 0;
+          const tier1Rank = (nonYt ? 400 : 300) + soloBonus + mzBonus;
+          acc.primaryAlbumCover = pickHigherRankedCover(acc.primaryAlbumCover, album.cover_url, tier1Rank);
         }
-        if (!acc.fallbackCoverUrl) {
-          acc.fallbackCoverUrl = album.cover_url;
-        }
+      } else if (!acc.primaryAlbums.has(album.release_id)) {
+        acc.featuredAlbums.set(album.release_id, album);
       }
     });
 
@@ -256,8 +308,19 @@ const curatedIndex = (() => {
         ...playable,
         album: album.release_title,
       };
+      const rawTrackYtId =
+        rawItem.provider === 'youtube' && rawItem.provider_track_id
+          ? resolveOfficialYouTubeId(rawItem.provider_track_id)
+          : null;
+      const trackOwnArtworkUrl = rawTrackYtId
+        ? `https://i.ytimg.com/vi/${rawTrackYtId}/hqdefault.jpg`
+        : (rawItem.provider !== 'youtube' ? playable.artwork_url : null);
+
       const popularityBoost = Math.min(90, Math.round((rawItem.play_count || 0) / 10000));
-      addTrackForCredits(enriched, 100 + popularityBoost, album.category);
+      addTrackForCredits(enriched, 100 + popularityBoost, album.category, {
+        albumOwnerSlug: primaryAlbumOwnerSlug,
+        trackOwnArtworkUrl,
+      });
 
       for (const creditName of splitArtistCredits(rawItem.artist)) {
         const acc = getOrCreate(creditName);
@@ -303,7 +366,12 @@ const curatedIndex = (() => {
         }
       }
     }
-    const avatarUrl = acc.highResCoverUrl ?? acc.fallbackCoverUrl ?? null;
+    // Strict Tier 1 (Primary Album) -> Tier 2 (Primary Track idx === 0) -> Tier 3 (Collab Fallback idx > 0)
+    const avatarUrl =
+      acc.primaryAlbumCover?.url
+      ?? acc.primaryTrackCover?.url
+      ?? acc.collabFallbackCover?.url
+      ?? null;
     const isYtAvatar = isYtArtworkUrl(avatarUrl);
     const popularTracks = [...acc.trackMap.values()]
       .sort((a, b) => b.score - a.score)
@@ -371,6 +439,66 @@ const curatedIndex = (() => {
 
   return profiles;
 })();
+
+export function listCuratedArtistProfiles(): ArtistProfile[] {
+  return [...curatedIndex.values()];
+}
+
+export function selectArtistAvatarForSlug(
+  targetSlug: string,
+  sources: {
+    albums?: readonly AlbumDetailData[];
+    tracks?: readonly Track[];
+  },
+): string | null {
+  let primaryAlbumCover: RankedCoverCandidate | null = null;
+  let primaryTrackCover: RankedCoverCandidate | null = null;
+  let collabFallbackCover: RankedCoverCandidate | null = null;
+  const foreignPrimaryAlbumCovers = new Set<string>();
+
+  for (const album of sources.albums ?? []) {
+    const albumCredits = splitArtistCredits(album.artist_name);
+    const ownerSlug = albumCredits[0] ? toArtistSlug(albumCredits[0]) : null;
+    if (ownerSlug === targetSlug && album.cover_url) {
+      const nonYt = !isYtArtworkUrl(album.cover_url);
+      const soloBonus = albumCredits.length === 1 ? 20 : 0;
+      const mzBonus = isMzstaticSquareUrl(album.cover_url) ? 10 : 0;
+      const tier1Rank = (nonYt ? 400 : 300) + soloBonus + mzBonus;
+      primaryAlbumCover = pickHigherRankedCover(primaryAlbumCover, album.cover_url, tier1Rank);
+    } else if (ownerSlug && ownerSlug !== targetSlug && album.cover_url) {
+      foreignPrimaryAlbumCovers.add(album.cover_url.trim());
+    }
+  }
+
+  for (const track of sources.tracks ?? []) {
+    if (!track) continue;
+    const credits = splitArtistCredits(track.artist);
+    const idx = credits.findIndex((c) => toArtistSlug(c) === targetSlug);
+    if (idx < 0) continue;
+    const rawArt = track.artwork_url?.trim() || '';
+    const isForeignCover = Boolean(rawArt && foreignPrimaryAlbumCovers.has(rawArt));
+    const rawYt =
+      track.youtube_id
+      || (track.id.startsWith('yt-') ? track.id.slice(3) : track.provider === 'youtube' ? track.id : '');
+    const candidateArt = isForeignCover
+      ? (rawYt ? `https://i.ytimg.com/vi/${resolveOfficialYouTubeId(rawYt)}/hqdefault.jpg` : '')
+      : rawArt;
+    if (!candidateArt) continue;
+
+    const nonYt = !isYtArtworkUrl(candidateArt);
+    const mzBonus = isMzstaticSquareUrl(candidateArt) ? 5 : 0;
+    if (idx === 0) {
+      const isSolo = credits.length === 1;
+      const tier2Rank = (nonYt ? 200 : 100) + (isSolo ? 20 : 0) + mzBonus;
+      primaryTrackCover = pickHigherRankedCover(primaryTrackCover, candidateArt, tier2Rank);
+    } else {
+      const tier3Rank = (nonYt ? 60 : 30) + mzBonus;
+      collabFallbackCover = pickHigherRankedCover(collabFallbackCover, candidateArt, tier3Rank);
+    }
+  }
+
+  return primaryAlbumCover?.url ?? primaryTrackCover?.url ?? collabFallbackCover?.url ?? null;
+}
 
 export function isCuratedArtistSlug(slug: string): boolean {
   return curatedIndex.has(slug);
@@ -444,9 +572,7 @@ export function resolveArtistProfile(
     ? options.fallbackName.trim()
     : null;
   const resolvedName = explicitName ?? matchedDisplayName ?? humanizeArtistSlug(cleanSlug);
-  const avatarTrack = fallbackTracks.find((t) => t.artwork_url && !isYtArtworkUrl(t.artwork_url))
-    ?? fallbackTracks.find((t) => Boolean(t.artwork_url));
-  const avatarUrl = avatarTrack?.artwork_url ?? null;
+  const avatarUrl = selectArtistAvatarForSlug(cleanSlug, { tracks: fallbackTracks });
 
   return {
     slug: cleanSlug,
