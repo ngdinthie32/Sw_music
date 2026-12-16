@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { AccountUser } from '../account/client';
+import { CrossfadeArtwork } from './CrossfadeArtwork';
 import { DailyMixesSection } from './DailyMixesSection';
 import { EqualizerBars } from './EqualizerBars';
 import { ALL_CURATED_SHELVES, type CuratedShelfData } from '../data/curatedTracks';
@@ -33,6 +34,7 @@ import {
 } from '../player/personalRecommender';
 import {
   cleanMusicTitle,
+  resolveOfficialYouTubeId,
   youtubeTrackSelection,
   type YouTubeSelection,
   type YouTubeVideo
@@ -58,6 +60,7 @@ export interface DiscoveryViewProps {
 const FAVORITES_RGB = '79, 70, 229';
 const DAILY_MIX_STORAGE_KEY = 'swmusic.daily-mix.v3';
 const HOME_VISIT_SEED_KEY = 'sw:home_visit_seed_v1';
+const EDITORIAL_TABLE_ID = 'editorial_picks';
 const ROLLING_THEMATIC_SHELVES = new Set([
   'global_hot_trend',
   'vpop_hot_trend',
@@ -65,6 +68,51 @@ const ROLLING_THEMATIC_SHELVES = new Set([
   'kpop_asian_hits',
   'pop_dance_energy',
 ]);
+
+const FILTER_ALBUM_KEYWORDS: Partial<Record<DiscoveryFilter, readonly string[]>> = {
+  vpop: ['vpop', 'genz', 'ballad'],
+  kpop: ['kpop', 'asian'],
+  international: ['international', 'pop', 'r&b'],
+  chill: ['indie', 'chill', 'ballad'],
+};
+
+function formatEditorialDuration(durationMs?: number | null): string {
+  if (!durationMs || durationMs <= 0) return '—';
+  const totalSec = Math.round(durationMs / 1000);
+  return `${Math.floor(totalSec / 60)}:${String(totalSec % 60).padStart(2, '0')}`;
+}
+
+function formatEditorialCategoryLabel(category?: string): string {
+  const norm = (category ?? '').toLowerCase();
+  if (norm.includes('kpop')) return 'K-POP TUYỂN CHỌN';
+  if (norm.includes('indie')) return 'INDIE & CHILL';
+  if (norm.includes('international') || norm.includes('r&b')) return 'QUỐC TẾ NỔI BẬT';
+  if (norm.includes('vpop') || norm.includes('ballad')) return 'V-POP BIÊN TẬP';
+  return 'ALBUM TUYỂN CHỌN';
+}
+
+function pickDiverseEditorialTracks(pool: readonly Track[], count = 8): Track[] {
+  const picked: Track[] = [];
+  const usedIds = new Set<string>();
+  const usedArtists = new Set<string>();
+  for (const track of pool) {
+    if (picked.length >= count) break;
+    const artistKey = track.artist.trim().toLowerCase();
+    if (usedIds.has(track.id) || usedArtists.has(artistKey)) continue;
+    usedIds.add(track.id);
+    usedArtists.add(artistKey);
+    picked.push(track);
+  }
+  if (picked.length < count) {
+    for (const track of pool) {
+      if (picked.length >= count) break;
+      if (usedIds.has(track.id)) continue;
+      usedIds.add(track.id);
+      picked.push(track);
+    }
+  }
+  return picked;
+}
 
 function getHomeVisitSeed(): number {
   if ((globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT) {
@@ -92,6 +140,7 @@ const ARTIST_SHELF_MATCHERS: Record<string, string[]> = {
 };
 
 const SHELF_CATEGORY_KEYWORDS: Record<string, string[]> = {
+  editorial_picks: ['vpop', 'indie', 'international', 'pop'],
   global_hot_trend: ['international', 'pop'],
   vpop_hot_trend: ['vpop', 'genz'],
   vpop_ballad_favorites: ['vpop', 'ballad'],
@@ -182,9 +231,10 @@ function getCuratedCandidatesForShelf(shelfId: string): Track[] {
   return [...unique.values()];
 }
 
-type QuickPickItem = {
+type QuickResumeItem = {
   id: string;
   title: string;
+  subtitle?: string;
   artworkUrl?: string | null;
   isFavorites?: boolean;
   presetRgb?: string;
@@ -623,56 +673,51 @@ export const DiscoveryView = memo(function DiscoveryView({
     recentTrackIds,
   ]);
 
-  const quickPickItems = useMemo<QuickPickItem[]>(() => {
-    const items: QuickPickItem[] = [];
-    const seenIds = new Set<string>();
-
-    if (user) {
-      seenIds.add('qp-favorites');
-      items.push({
-        id: 'qp-favorites',
-        title: 'Bài hát yêu thích',
-        isFavorites: true,
-        presetRgb: FAVORITES_RGB,
-        to: '/favorites',
-        queueName: 'Bài hát yêu thích',
-        onPlay: () => {
-          const ytFavs = favorites.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
-          if (ytFavs.length > 0 && onPlayYouTube) {
-            onPlayYouTube({ ...ytFavs[0], queue: ytFavs, queueName: 'Bài hát yêu thích', replaceQueue: true });
-          } else if (favorites[0] && onPlayAudio) {
-            onPlayAudio(favorites[0]);
-          } else {
-            onPlayRadio?.();
-          }
-        },
-      });
+  const buildEditorialCandidatePool = useCallback(() => {
+    const pools = (curatedShelves.length > 0 ? curatedShelves : ALL_CURATED_SHELVES)
+      .slice(0, 4)
+      .map((s) => getCuratedCandidatesForShelf(s.id));
+    const maxLen = Math.max(0, ...pools.map((p) => p.length));
+    const interleaved: Track[] = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < maxLen; i++) {
+      for (const pool of pools) {
+        const track = pool[i];
+        if (!track || seen.has(track.id)) continue;
+        seen.add(track.id);
+        interleaved.push(track);
+      }
     }
+    return interleaved;
+  }, [curatedShelves]);
 
-    const today = getTodayDateString();
-    const dailyMixes = generateDailyMixes(today, readTodayMixVariant(today), { excludeTrackIds: recentTrackIds });
-    for (const mix of dailyMixes.slice(0, 4)) {
-      const mixQueue = mix.tracks.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
-      if (mixQueue.length === 0) continue;
-      const key = `qp-${mix.id}`;
-      if (seenIds.has(key)) continue;
-      seenIds.add(key);
-      items.push({
-        id: key,
-        title: mix.title,
-        artworkUrl: mix.coverImage ?? mixQueue[0].artwork_url,
-        queueName: mix.title,
-        onPlay: () => {
-          if (onPlayYouTube) {
-            onPlayYouTube({ ...mixQueue[0], queue: mixQueue, queueName: mix.title, replaceQueue: true });
-          } else {
-            onPlayRadio?.();
-          }
-        },
-      });
-    }
+  const editorialTableTracks = useMemo<Track[]>(() => {
+    const fresh = shelfFreshTracks[EDITORIAL_TABLE_ID];
+    if (fresh && fresh.length > 0) return fresh.slice(0, 8);
+    const basePool = buildEditorialCandidatePool();
+    const offset = visitSeed > 0 && basePool.length > 0 ? (visitSeed * 3) % basePool.length : 0;
+    const rotated = offset > 0 ? [...basePool.slice(offset), ...basePool.slice(0, offset)] : basePool;
+    return pickDiverseEditorialTracks(rotated, 8);
+  }, [buildEditorialCandidatePool, shelfFreshTracks, visitSeed]);
 
-    // Prioritize recently played curated albums, then featured curated albums
+  const playCuratedAlbum = useCallback(
+    (album: AlbumDetailData) => {
+      const playable = albumTracksToAllPlayable(album.tracks, album.cover_url);
+      if (onPlayAlbum && playable.length > 0) {
+        onPlayAlbum(album, playable);
+        return;
+      }
+      const ytQueue = playable.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+      if (ytQueue.length > 0 && onPlayYouTube) {
+        onPlayYouTube({ ...ytQueue[0], queue: ytQueue, queueName: album.release_title, replaceQueue: true });
+      } else if (playable[0] && onPlayAudio) {
+        onPlayAudio(playable[0]);
+      }
+    },
+    [onPlayAlbum, onPlayAudio, onPlayYouTube],
+  );
+
+  const { orderedAlbums, recentAlbumSet } = useMemo(() => {
     const recentAlbumIds: string[] = [];
     for (const recent of recentPlayed) {
       const matched = CURATED_ALBUMS.find((album) =>
@@ -681,7 +726,7 @@ export const DiscoveryView = memo(function DiscoveryView({
       if (matched && !recentAlbumIds.includes(matched.release_id)) {
         recentAlbumIds.push(matched.release_id);
       }
-      if (recentAlbumIds.length >= 2) break;
+      if (recentAlbumIds.length >= 3) break;
     }
 
     const defaultFeaturedIds = [
@@ -719,50 +764,125 @@ export const DiscoveryView = memo(function DiscoveryView({
           })()
         : fallbackPool;
 
-    const orderedAlbums: AlbumDetailData[] = [...recentAlbums, ...rotatedFallback].slice(0, 10);
+    const filterKeywords = FILTER_ALBUM_KEYWORDS[filter];
+    const combined = [...recentAlbums, ...rotatedFallback];
+    const prioritized = filterKeywords
+      ? [
+          ...combined.filter((a) => filterKeywords.some((k) => (a.category ?? '').toLowerCase().includes(k))),
+          ...combined.filter((a) => !filterKeywords.some((k) => (a.category ?? '').toLowerCase().includes(k))),
+        ]
+      : combined;
 
-    for (const album of orderedAlbums) {
-      if (items.length >= 8) break;
-      const key = `qp-album-${album.release_id}`;
-      if (seenIds.has(key)) continue;
-      seenIds.add(key);
+    return {
+      orderedAlbums: prioritized,
+      recentAlbumSet: new Set(recentAlbumIds),
+    };
+  }, [filter, recentPlayed, visitSeed]);
+
+  const spotlightAlbum = useMemo<AlbumDetailData | null>(() => {
+    if (activeQueueName) {
+      const playingAlbum = CURATED_ALBUMS.find((a) => a.release_title === activeQueueName);
+      if (playingAlbum) return playingAlbum;
+    }
+    return orderedAlbums[0] ?? null;
+  }, [activeQueueName, orderedAlbums]);
+
+  const editorialFeatureAlbums = useMemo<AlbumDetailData[]>(() => {
+    return orderedAlbums
+      .filter((album) => album.release_id !== spotlightAlbum?.release_id)
+      .slice(0, 3);
+  }, [orderedAlbums, spotlightAlbum]);
+
+  const quickResumeItems = useMemo<QuickResumeItem[]>(() => {
+    const items: QuickResumeItem[] = [];
+    const seenIds = new Set<string>();
+
+    if (user) {
+      seenIds.add('qr-favorites');
       items.push({
-        id: key,
-        title: album.release_title,
-        artworkUrl: album.cover_url,
-        to: `/album/${album.release_id}`,
-        queueName: album.release_title,
+        id: 'qr-favorites',
+        title: 'Bài hát yêu thích',
+        subtitle: `${favorites.length} bài`,
+        isFavorites: true,
+        presetRgb: FAVORITES_RGB,
+        to: '/favorites',
+        queueName: 'Bài hát yêu thích',
         onPlay: () => {
-          const playable = albumTracksToAllPlayable(album.tracks, album.cover_url);
-          if (onPlayAlbum && playable.length > 0) {
-            onPlayAlbum(album, playable);
-            return;
-          }
-          const ytQueue = playable.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
-          if (ytQueue.length > 0 && onPlayYouTube) {
-            onPlayYouTube({ ...ytQueue[0], queue: ytQueue, queueName: album.release_title, replaceQueue: true });
-          } else if (playable[0] && onPlayAudio) {
-            onPlayAudio(playable[0]);
+          const ytFavs = favorites.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+          if (ytFavs.length > 0 && onPlayYouTube) {
+            onPlayYouTube({ ...ytFavs[0], queue: ytFavs, queueName: 'Bài hát yêu thích', replaceQueue: true });
+          } else if (favorites[0] && onPlayAudio) {
+            onPlayAudio(favorites[0]);
+          } else {
+            onPlayRadio?.();
           }
         },
       });
     }
 
-    return items.slice(0, 8);
-  }, [favorites, onPlayAlbum, onPlayAudio, onPlayRadio, onPlayYouTube, recentPlayed, recentTrackIds, user, visitSeed]);
+    const today = getTodayDateString();
+    const dailyMixes = generateDailyMixes(today, readTodayMixVariant(today), { excludeTrackIds: recentTrackIds });
+    for (const mix of dailyMixes.slice(0, 2)) {
+      if (items.length >= 4) break;
+      const mixQueue = mix.tracks.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null);
+      if (mixQueue.length === 0) continue;
+      const key = `qr-${mix.id}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      items.push({
+        id: key,
+        title: mix.title,
+        subtitle: `${mixQueue.length} bài`,
+        artworkUrl: mix.coverImage ?? mixQueue[0].artwork_url,
+        queueName: mix.title,
+        onPlay: () => {
+          if (onPlayYouTube) {
+            onPlayYouTube({ ...mixQueue[0], queue: mixQueue, queueName: mix.title, replaceQueue: true });
+          } else {
+            onPlayRadio?.();
+          }
+        },
+      });
+    }
 
-  // Adaptive top wash: defaults to active track artwork or first Quick-Pick item, crossfades on hover
-  const defaultWashItem = quickPickItems[0];
-  const baseWashUrl = activeArtworkUrl || defaultWashItem?.artworkUrl || undefined;
-  const baseWashSeed = activeTrackId || defaultWashItem?.id || 'discovery-home';
-  const extractedBaseRgb = useAdaptiveArtworkRgb(baseWashUrl, baseWashSeed);
-  const baseWashRgb = !activeArtworkUrl && defaultWashItem?.presetRgb ? defaultWashItem.presetRgb : extractedBaseRgb;
+    for (const album of orderedAlbums) {
+      if (items.length >= 4) break;
+      if (album.release_id === spotlightAlbum?.release_id) continue;
+      const key = `qr-album-${album.release_id}`;
+      if (seenIds.has(key)) continue;
+      seenIds.add(key);
+      items.push({
+        id: key,
+        title: album.release_title,
+        subtitle: album.artist_name,
+        artworkUrl: album.cover_url,
+        to: `/album/${album.release_id}`,
+        queueName: album.release_title,
+        onPlay: () => playCuratedAlbum(album),
+      });
+    }
+
+    return items.slice(0, 4);
+  }, [
+    favorites,
+    onPlayAudio,
+    onPlayRadio,
+    onPlayYouTube,
+    orderedAlbums,
+    playCuratedAlbum,
+    recentTrackIds,
+    spotlightAlbum,
+    user,
+  ]);
+
+  const baseWashUrl = activeArtworkUrl || spotlightAlbum?.cover_url || quickResumeItems[0]?.artworkUrl || undefined;
+  const baseWashSeed = activeTrackId || spotlightAlbum?.release_id || quickResumeItems[0]?.id || 'discovery-home';
+  const baseWashRgb = useAdaptiveArtworkRgb(baseWashUrl, baseWashSeed);
 
   const [hoveredWashRgb, setHoveredWashRgb] = useState<string | null>(null);
   const hoverRequestSeqRef = useRef(0);
   const targetWashRgb = hoveredWashRgb ?? baseWashRgb;
 
-  // Dual-layer GPU opacity crossfade (400ms ease, zero gradient repaint per frame)
   const [washLayers, setWashLayers] = useState<{ slot: 0 | 1; rgb0: string; rgb1: string }>(() => ({
     slot: 0,
     rgb0: targetWashRgb,
@@ -779,22 +899,22 @@ export const DiscoveryView = memo(function DiscoveryView({
     });
   }, [targetWashRgb]);
 
-  const handleQuickPickFocusOrHover = useCallback((item: QuickPickItem) => {
+  const handleWashHover = useCallback((id: string, artworkUrl?: string | null, presetRgb?: string) => {
     const seq = ++hoverRequestSeqRef.current;
-    if (item.presetRgb) {
-      setHoveredWashRgb(item.presetRgb);
+    if (presetRgb) {
+      setHoveredWashRgb(presetRgb);
       return;
     }
-    const immediate = getDeterministicArtworkRgb(item.id);
+    const immediate = getDeterministicArtworkRgb(id);
     setHoveredWashRgb(immediate);
-    if (item.artworkUrl) {
-      void extractArtworkRgb(item.artworkUrl, item.id).then((resolved) => {
+    if (artworkUrl) {
+      void extractArtworkRgb(artworkUrl, id).then((resolved) => {
         if (hoverRequestSeqRef.current === seq) setHoveredWashRgb(resolved);
       });
     }
   }, []);
 
-  const handleQuickPickLeave = useCallback(() => {
+  const handleWashLeave = useCallback(() => {
     hoverRequestSeqRef.current += 1;
     setHoveredWashRgb(null);
   }, []);
@@ -856,9 +976,12 @@ export const DiscoveryView = memo(function DiscoveryView({
       return;
     }
 
-    const currentShelf = displayShelves.find((s) => s.id === shelfId);
+    const sourceTracks =
+      shelfId === EDITORIAL_TABLE_ID
+        ? editorialTableTracks
+        : (displayShelves.find((s) => s.id === shelfId)?.tracks ?? []);
     const currentKeys = new Set<string>();
-    for (const track of currentShelf?.tracks ?? []) {
+    for (const track of sourceTracks) {
       for (const k of normalizeMixTrackKeys(track.id, track.youtube_id)) {
         currentKeys.add(k);
       }
@@ -867,16 +990,19 @@ export const DiscoveryView = memo(function DiscoveryView({
     const hasMatchInSet = (t: Track, set: ReadonlySet<string>) =>
       normalizeMixTrackKeys(t.id, t.youtube_id).some((k) => set.has(k));
 
-    const candidates = getCuratedCandidatesForShelf(shelfId);
+    const candidates =
+      shelfId === EDITORIAL_TABLE_ID ? buildEditorialCandidatePool() : getCuratedCandidatesForShelf(shelfId);
     const notShown = candidates.filter((t) => !hasMatchInSet(t, currentKeys));
     const basePool = notShown.length >= 6 ? notShown : candidates;
     const unplayed = basePool.filter((t) => !hasMatchInSet(t, recentSet));
     const played = basePool.filter((t) => hasMatchInSet(t, recentSet));
     const pool = unplayed.length >= 10 ? unplayed : [...unplayed, ...played];
 
+    const count = shelfId === EDITORIAL_TABLE_ID ? 8 : 10;
     const offset = (nextSeed * 6) % Math.max(1, pool.length);
     const rotated = [...pool.slice(offset), ...pool.slice(0, offset)];
-    const selected = rotated.slice(0, 10);
+    const selected =
+      shelfId === EDITORIAL_TABLE_ID ? pickDiverseEditorialTracks(rotated, count) : rotated.slice(0, count);
 
     setShelfFreshTracks((prev) => ({ ...prev, [shelfId]: selected }));
   }
@@ -889,9 +1015,21 @@ export const DiscoveryView = memo(function DiscoveryView({
     ? `${timeRule.greeting.replace(/[^\p{L}\p{N}\s]/gu, '').trim()}, ${personalized.userGreetingName}!`
     : timeRule.greeting;
 
+  const isSpotlightActive = Boolean(spotlightAlbum && activeQueueName === spotlightAlbum.release_title);
+  const isSpotlightPlaying = isSpotlightActive && activePlaying;
+  const spotlightEyebrow = isSpotlightActive
+    ? 'ĐANG NGHE'
+    : spotlightAlbum && recentAlbumSet.has(spotlightAlbum.release_id)
+      ? 'NGHE TIẾP GẦN ĐÂY'
+      : 'TIÊU ĐIỂM HÔM NAY';
+
+  const editorialTableQueue = useMemo(
+    () => editorialTableTracks.map(youtubeTrackSelection).filter((v): v is YouTubeVideo => v !== null),
+    [editorialTableTracks],
+  );
+
   return (
     <div className="discover audio-discovery">
-      {/* Controlled Top Adaptive Wash (fades cleanly to #121216 within 340px) */}
       <div
         className="discovery-top-wash"
         aria-hidden="true"
@@ -909,7 +1047,6 @@ export const DiscoveryView = memo(function DiscoveryView({
         />
       </div>
 
-      {/* Spotify-style Two-Row Top Header */}
       <header className="discovery-header discovery-top-bar">
         <div className="discovery-top-row">
           <nav className="discovery-filter-bar" aria-label="Bộ lọc thể loại và tâm trạng">
@@ -943,95 +1080,236 @@ export const DiscoveryView = memo(function DiscoveryView({
         <span className="discovery-greeting-subtitle visually-hidden">Tuyển chọn theo nhịp nghe hôm nay</span>
       </header>
 
-      {/* Spotify Quick-Pick 8-Card Grid */}
-      {quickPickItems.length > 0 && (
-        <section className="quick-pick-section" aria-label="Nghe nhanh">
-          <div className="quick-pick-grid" onMouseLeave={handleQuickPickLeave}>
-            {quickPickItems.map((item) => {
-              const isItemActive = Boolean(item.queueName && activeQueueName === item.queueName);
-              const isItemPlaying = isItemActive && activePlaying;
-              const isYtArt = Boolean(item.artworkUrl?.includes('i.ytimg.com'));
-              const handlePlayClick = () => {
-                if (isItemActive && onTogglePlayback) {
-                  onTogglePlayback();
-                } else {
-                  item.onPlay();
-                }
-              };
+      {/* Tier 1: Editorial Spotlight Hero + Slim Quick-Resume Strip */}
+      {spotlightAlbum && (
+        <section className="editorial-hero" aria-label="Tiêu điểm biên tập hôm nay">
+          <div className="editorial-hero-main">
+            <CrossfadeArtwork
+              src={spotlightAlbum.cover_url}
+              alt=""
+              isYouTube={Boolean(spotlightAlbum.cover_url?.includes('i.ytimg.com'))}
+              className="editorial-hero-art"
+              imgClassName="editorial-hero-img"
+              fallbackIconSize={38}
+            />
 
-              const artNode = (
-                <span className={`quick-pick-art${item.isFavorites ? ' is-favorites' : ''}`} aria-hidden="true">
-                  {item.isFavorites ? (
-                    <Heart size={22} fill="#ffffff" color="#ffffff" />
+            <div className="editorial-hero-body">
+              <div className="editorial-hero-eyebrow-row">
+                <span className="editorial-hero-eyebrow">{spotlightEyebrow}</span>
+                {isSpotlightActive && <EqualizerBars playing={activePlaying} className="editorial-hero-eq" />}
+              </div>
+
+              <h2 className="editorial-hero-title">{spotlightAlbum.release_title}</h2>
+
+              <p className="editorial-hero-meta">
+                <span>{spotlightAlbum.artist_name}</span>
+                <span aria-hidden="true">·</span>
+                <span>{spotlightAlbum.release_date?.slice(0, 4) || 'Ấn bản chọn lọc'}</span>
+                <span aria-hidden="true">·</span>
+                <span>{spotlightAlbum.tracks.length} bài hát</span>
+              </p>
+
+              <div className="editorial-hero-actions">
+                <button
+                  type="button"
+                  className="btn-hero-play editorial-hero-play"
+                  aria-label={
+                    isSpotlightPlaying
+                      ? `Tạm dừng ${spotlightAlbum.release_title}`
+                      : `Nghe ngay ${spotlightAlbum.release_title}`
+                  }
+                  onClick={() => {
+                    if (isSpotlightActive && onTogglePlayback) {
+                      onTogglePlayback();
+                    } else {
+                      playCuratedAlbum(spotlightAlbum);
+                    }
+                  }}
+                >
+                  {isSpotlightPlaying ? (
+                    <Pause size={16} fill="currentColor" aria-hidden="true" />
                   ) : (
-                    <>
-                      {item.artworkUrl ? (
+                    <Play size={16} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
+                  )}
+                  <span>{isSpotlightPlaying ? 'Tạm dừng' : 'Nghe ngay'}</span>
+                </button>
+
+                <Link to={`/album/${spotlightAlbum.release_id}`} className="editorial-hero-secondary">
+                  Xem album
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {quickResumeItems.length > 0 && (
+            <div className="editorial-quick-strip" aria-label="Nghe tiếp nhanh" onMouseLeave={handleWashLeave}>
+              {quickResumeItems.map((item) => {
+                const isItemActive = Boolean(item.queueName && activeQueueName === item.queueName);
+                const isItemPlaying = isItemActive && activePlaying;
+                const isYtArt = Boolean(item.artworkUrl?.includes('i.ytimg.com'));
+                const handleItemPlay = () => {
+                  if (isItemActive && onTogglePlayback) {
+                    onTogglePlayback();
+                  } else {
+                    item.onPlay();
+                  }
+                };
+
+                const thumbNode = (
+                  <span className={`editorial-quick-thumb${item.isFavorites ? ' is-favorites' : ''}`} aria-hidden="true">
+                    {item.isFavorites ? (
+                      <Heart size={16} fill="#ffffff" color="#ffffff" />
+                    ) : (
+                      <>
+                        {item.artworkUrl ? (
+                          <img
+                            src={item.artworkUrl}
+                            alt=""
+                            loading="lazy"
+                            className={isYtArt ? 'is-yt-crop' : undefined}
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        ) : null}
+                        <Disc3 size={16} className="discovery-track-fallback-icon" />
+                      </>
+                    )}
+                  </span>
+                );
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`editorial-quick-chip${isItemActive ? ' is-active' : ''}${isItemPlaying ? ' is-playing' : ''}`}
+                    data-active={isItemActive ? 'true' : undefined}
+                    onMouseEnter={() => handleWashHover(item.id, item.artworkUrl, item.presetRgb)}
+                    onFocus={() => handleWashHover(item.id, item.artworkUrl, item.presetRgb)}
+                  >
+                    {item.to ? (
+                      <Link to={item.to} className="editorial-quick-link">
+                        {thumbNode}
+                        <span className="editorial-quick-text">
+                          <strong>{item.title}</strong>
+                          {item.subtitle && <small>{item.subtitle}</small>}
+                        </span>
+                      </Link>
+                    ) : (
+                      <button type="button" className="editorial-quick-link" onClick={handleItemPlay}>
+                        {thumbNode}
+                        <span className="editorial-quick-text">
+                          <strong>{item.title}</strong>
+                          {item.subtitle && <small>{item.subtitle}</small>}
+                        </span>
+                      </button>
+                    )}
+
+                    {isItemActive ? <EqualizerBars playing={activePlaying} className="editorial-quick-eq" /> : null}
+
+                    <button
+                      type="button"
+                      className="editorial-quick-play"
+                      aria-label={isItemPlaying ? `Tạm dừng ${item.title}` : `Phát ${item.title}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleItemPlay();
+                      }}
+                    >
+                      {isItemPlaying ? (
+                        <Pause size={13} fill="currentColor" aria-hidden="true" />
+                      ) : (
+                        <Play size={13} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Tier 2: 16:10 Landscape Editorial Feature Collection Cards */}
+      {editorialFeatureAlbums.length > 0 && (
+        <section className="discovery-shelf editorial-feature-section" aria-labelledby="editorial-feature-heading">
+          <div className="discovery-shelf-header discovery-shelf-header-row">
+            <div>
+              <h2 id="editorial-feature-heading">Bộ sưu tập tiêu điểm</h2>
+              <p className="discovery-shelf-subtitle">Tuyển tập album nguyên bản được biên tập theo dòng chảy âm nhạc</p>
+            </div>
+            <div className="discovery-shelf-controls">
+              <Link to="/albums" className="discovery-shelf-btn">
+                Khám phá album
+              </Link>
+            </div>
+          </div>
+
+          <ul className="editorial-feature-grid" onMouseLeave={handleWashLeave}>
+            {editorialFeatureAlbums.map((album) => {
+              const isAlbumActive = activeQueueName === album.release_title;
+              const isAlbumPlaying = isAlbumActive && activePlaying;
+              const isYtCover = Boolean(album.cover_url?.includes('i.ytimg.com'));
+              return (
+                <li key={album.release_id}>
+                  <article
+                    className={`editorial-feature-card${isAlbumActive ? ' is-active' : ''}${isAlbumPlaying ? ' is-playing' : ''}`}
+                    onMouseEnter={() => handleWashHover(album.release_id, album.cover_url)}
+                    onFocus={() => handleWashHover(album.release_id, album.cover_url)}
+                  >
+                    <span className="editorial-feature-art" aria-hidden="true">
+                      <Disc3 size={38} strokeWidth={1.2} className="discovery-track-fallback-icon" />
+                      {album.cover_url ? (
                         <img
-                          src={item.artworkUrl}
+                          src={album.cover_url}
                           alt=""
                           loading="lazy"
-                          className={isYtArt ? 'is-yt-crop' : undefined}
-                          onLoad={(e) => {
-                            if (
-                              e.currentTarget.naturalWidth > 0 &&
-                              e.currentTarget.naturalWidth <= 120 &&
-                              e.currentTarget.naturalHeight <= 90
-                            ) {
-                              e.currentTarget.style.display = 'none';
-                            }
-                          }}
+                          className={isYtCover ? 'is-yt-crop' : undefined}
                           onError={(e) => {
                             e.currentTarget.style.display = 'none';
                           }}
                         />
                       ) : null}
-                      <Disc3 size={22} className="discovery-track-fallback-icon" />
-                    </>
-                  )}
-                </span>
-              );
+                    </span>
 
-              return (
-                <div
-                  key={item.id}
-                  className={`quick-pick-card${isItemActive ? ' is-active' : ''}${isItemPlaying ? ' is-playing' : ''}`}
-                  data-active={isItemActive ? 'true' : undefined}
-                  onMouseEnter={() => handleQuickPickFocusOrHover(item)}
-                  onFocus={() => handleQuickPickFocusOrHover(item)}
-                >
-                  {item.to ? (
-                    <Link to={item.to} className="quick-pick-link">
-                      {artNode}
-                      <span className="quick-pick-title">{item.title}</span>
+                    <Link to={`/album/${album.release_id}`} className="editorial-feature-link">
+                      <span className="editorial-feature-tag">
+                        {formatEditorialCategoryLabel(album.category)}
+                      </span>
+                      <span className="editorial-feature-meta">
+                        <strong className="editorial-feature-title">{album.release_title}</strong>
+                        <small className="editorial-feature-sub">
+                          {album.artist_name} · {album.tracks.length} bài
+                        </small>
+                      </span>
                     </Link>
-                  ) : (
-                    <button type="button" className="quick-pick-link" onClick={handlePlayClick}>
-                      {artNode}
-                      <span className="quick-pick-title">{item.title}</span>
+
+                    <button
+                      type="button"
+                      className="editorial-feature-play"
+                      aria-label={
+                        isAlbumPlaying
+                          ? `Tạm dừng album ${album.release_title}`
+                          : `Phát album ${album.release_title}`
+                      }
+                      onClick={() => {
+                        if (isAlbumActive && onTogglePlayback) {
+                          onTogglePlayback();
+                        } else {
+                          playCuratedAlbum(album);
+                        }
+                      }}
+                    >
+                      {isAlbumPlaying ? (
+                        <Pause size={18} fill="currentColor" aria-hidden="true" />
+                      ) : (
+                        <Play size={18} fill="currentColor" aria-hidden="true" />
+                      )}
                     </button>
-                  )}
-
-                  {isItemActive && <EqualizerBars playing={activePlaying} className="quick-pick-eq" />}
-
-                  <button
-                    type="button"
-                    className="quick-pick-play"
-                    aria-label={isItemPlaying ? `Tạm dừng ${item.title}` : `Phát ${item.title}`}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      handlePlayClick();
-                    }}
-                  >
-                    {isItemPlaying ? (
-                      <Pause size={16} fill="currentColor" aria-hidden="true" />
-                    ) : (
-                      <Play size={16} fill="currentColor" className="sw-play-optical" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  </article>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </section>
       )}
 
@@ -1064,7 +1342,101 @@ export const DiscoveryView = memo(function DiscoveryView({
         </section>
       )}
 
-      {/* Curated & Personalized Music Shelves */}
+      {/* Tier 3A: Compact 2-Column Editorial Tracklist */}
+      {onPlayYouTube && editorialTableTracks.length > 0 && (
+        <section className="discovery-shelf editorial-table-section" aria-labelledby="shelf-editorial_picks">
+          <div className="discovery-shelf-header discovery-shelf-header-row">
+            <div>
+              <h2 id="shelf-editorial_picks">Bản thu chọn lọc hôm nay</h2>
+              <p className="discovery-shelf-subtitle">Danh sách nghe nhanh tinh tuyển theo nhịp ngày</p>
+            </div>
+            <div className="discovery-shelf-controls">
+              <button
+                type="button"
+                className="discovery-shelf-btn"
+                aria-label="Làm mới kệ Bản thu chọn lọc hôm nay"
+                onClick={() => rerollShelf(EDITORIAL_TABLE_ID)}
+              >
+                <Shuffle size={13} aria-hidden="true" /> Làm mới kệ
+              </button>
+            </div>
+          </div>
+
+          <ul id="carousel-editorial_picks" className="editorial-tracklist-grid">
+            {editorialTableTracks.map((track, idx) => {
+              const video = youtubeTrackSelection(track);
+              const normVideoId = video ? resolveOfficialYouTubeId(video.id) : '';
+              const isTrackActive = Boolean(
+                activeTrackId && ((normVideoId && activeTrackId === normVideoId) || activeTrackId === track.id)
+              );
+              const isTrackPlaying = isTrackActive && activePlaying;
+              return (
+                <li key={track.id}>
+                  <button
+                    type="button"
+                    className={`editorial-track-row${isTrackActive ? ' is-active' : ''}${isTrackPlaying ? ' is-playing' : ''}`}
+                    aria-label={`Phát nhanh ${track.title} của ${track.artist}`}
+                    onClick={() => {
+                      if (isTrackActive && activeQueueName === 'Bản thu chọn lọc hôm nay' && onTogglePlayback) {
+                        onTogglePlayback();
+                        return;
+                      }
+                      if (video) {
+                        const startIdx = editorialTableQueue.findIndex((v) => v.id === video.id);
+                        const queueFromClicked = startIdx >= 0 ? editorialTableQueue.slice(startIdx) : editorialTableQueue;
+                        onPlayYouTube({
+                          ...video,
+                          queue: queueFromClicked,
+                          queueName: 'Bản thu chọn lọc hôm nay',
+                        });
+                      } else if (onPlayAudio) {
+                        onPlayAudio(track);
+                      }
+                    }}
+                  >
+                    <span className="editorial-track-num" aria-hidden="true">
+                      {isTrackActive ? (
+                        <EqualizerBars playing={activePlaying} />
+                      ) : (
+                        <>
+                          <span className="editorial-track-idx">{String(idx + 1).padStart(2, '0')}</span>
+                          <Play size={13} fill="currentColor" className="editorial-track-hover-play" />
+                        </>
+                      )}
+                    </span>
+
+                    <span className="editorial-track-thumb" aria-hidden="true">
+                      {track.artwork_url ? (
+                        <img
+                          src={track.artwork_url}
+                          alt=""
+                          loading="lazy"
+                          className={track.artwork_url.includes('i.ytimg.com') ? 'is-yt-crop' : undefined}
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      ) : null}
+                      <Disc3 size={16} className="discovery-track-fallback-icon" />
+                    </span>
+
+                    <span className="editorial-track-info">
+                      <strong title={track.title}>{cleanMusicTitle(track.title)}</strong>
+                      <small title={track.artist}>{track.artist}</small>
+                    </span>
+
+                    <span className="editorial-track-dur">
+                      {formatEditorialDuration(track.duration_ms)}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Tier 3B: Personalized & Curated Music Shelves */}
       {onPlayYouTube && (
         <div className="discovery-shelves">
           {displayShelves.map((shelf) => {

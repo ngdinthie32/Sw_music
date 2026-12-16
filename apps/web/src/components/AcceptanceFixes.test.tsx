@@ -2433,12 +2433,31 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       await Promise.resolve();
     });
 
-    // Topbar has Khám phá (/) & Album (/albums) next to TopbarSearch
+    // Top Mode Switcher hosts 4 real modes (Khám phá, Album, Nghe chung, Sân khấu) next to TopbarSearch
     const topbarHome = container.querySelector<HTMLAnchorElement>('.topbar .topbar-home-btn');
     const topbarAlbum = container.querySelector<HTMLAnchorElement>('.topbar .topbar-album-btn');
+    const topbarJam = container.querySelector<HTMLButtonElement>('.topbar .topbar-jam-btn');
+    const topbarStage = container.querySelector<HTMLButtonElement>('.topbar .topbar-stage-btn');
     expect(topbarHome?.getAttribute('href')).toBe('/');
+    expect(topbarHome?.textContent).toContain('Khám phá');
     expect(topbarAlbum?.getAttribute('href')).toBe('/albums');
     expect(topbarAlbum?.textContent).toContain('Album');
+    expect(topbarJam?.textContent).toContain('Nghe chung');
+    expect(topbarStage?.textContent).toContain('Sân khấu');
+    expect(topbarStage?.disabled).toBe(true);
+
+    // Clicking "Nghe chung" toggles the Jam right panel without unmounting PlayerBar across route changes
+    const initialPlayerBar = container.querySelector('.player-bar');
+    expect(initialPlayerBar).not.toBeNull();
+    await act(async () => topbarJam!.click());
+    expect(container.querySelector('.right-panel-shell')?.getAttribute('data-mode')).toBe('jam');
+    expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('true');
+    await act(async () => topbarJam!.click());
+    expect(container.querySelector('.right-panel-shell')?.getAttribute('data-open')).toBe('false');
+    await act(async () => topbarAlbum!.click());
+    expect(container.querySelector('.player-bar')).toBe(initialPlayerBar);
+    await act(async () => topbarHome!.click());
+    expect(container.querySelector('.player-bar')).toBe(initialPlayerBar);
 
     // Old sidebar nav links are removed; Library header & pinned routes exist
     expect(container.querySelector('.sidebar nav')).toBeNull();
@@ -2731,10 +2750,10 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
       expect(nowPlayingToggle.getAttribute('data-tooltip')).toBe('Chế độ đang phát');
       expect(nowPlayingToggle.getAttribute('title')).toBeNull();
 
-      // Start playback via Quick-Pick Play button
-      const quickPickPlay = container.querySelector<HTMLButtonElement>('.quick-pick-play')!;
-      expect(quickPickPlay).not.toBeNull();
-      await act(async () => quickPickPlay.click());
+      // Start playback via Editorial Spotlight Hero Play button
+      const heroPlay = container.querySelector<HTMLButtonElement>('.editorial-hero-play')!;
+      expect(heroPlay).not.toBeNull();
+      await act(async () => heroPlay.click());
 
       // Open Desktop NowPlayingPanel -> renders inside .right-panel-shell with CrossfadeArtwork, MarqueeText, and Next card
       await act(async () => nowPlayingToggle.click());
@@ -2987,10 +3006,11 @@ describe('Mandatory Acceptance Criteria for Phase Fixes', () => {
         await Promise.resolve();
       });
 
-      // Start playback from a curated Album Quick-Pick play button so matchedAlbum is populated too
-      const albumQuickPlay = [...container.querySelectorAll<HTMLButtonElement>('.quick-pick-play')].find((btn) =>
-        !btn.getAttribute('aria-label')?.includes('Bài hát yêu thích') && !btn.getAttribute('aria-label')?.includes('Daily Mix'),
-      ) ?? container.querySelector<HTMLButtonElement>('.discovery-track-card')!;
+      // Start playback from Editorial Spotlight Hero (or Feature Card) so matchedAlbum is populated too
+      const albumQuickPlay =
+        container.querySelector<HTMLButtonElement>('.editorial-hero-play')
+        ?? container.querySelector<HTMLButtonElement>('.editorial-feature-play')
+        ?? container.querySelector<HTMLButtonElement>('.discovery-track-card')!;
       expect(albumQuickPlay).not.toBeNull();
       await act(async () => albumQuickPlay.click());
 
