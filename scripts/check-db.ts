@@ -3,7 +3,7 @@ const pool=new pg.Pool({connectionString:process.env.DATABASE_URL??'postgresql:/
 try {
   const {rows} = await pool.query("select schemaname,tablename,rowsecurity from pg_tables where schemaname in ('app','telemetry','dw') order by schemaname,tablename");
   console.table(rows);
-  if (rows.length < 19 || rows.some((row) => !row.rowsecurity)) throw new Error('Missing tables or RLS');
+  if (rows.length < 20 || rows.some((row) => !row.rowsecurity)) throw new Error('Missing tables or RLS');
   console.log(`Database schema and RLS verified: ${rows.length} tables have RLS enabled`);
 } finally {
   await pool.end();

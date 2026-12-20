@@ -4,6 +4,8 @@ import {
   setAutoSkipSilenceEnabled,
   useAutoSkipSilenceEnabled,
 } from '../player/mvSkipStore';
+import { usePlaybackProfile } from '../config/playbackProfile';
+import './settings.css';
 
 export interface SettingsTelemetryState {
   consent?: { enabled: boolean; eligible: boolean; policyVersion: string };
@@ -29,6 +31,7 @@ export function SettingsPage({
   supportLink,
 }: SettingsPageProps) {
   const autoSkipSilence = useAutoSkipSilenceEnabled();
+  const playbackProfile = usePlaybackProfile();
 
   return (
     <>
@@ -88,14 +91,16 @@ export function SettingsPage({
           />{' '}
           Hiện màn hình đang phát và lời bài hát
         </label>
-        <label style={{ display: 'block', marginTop: '10px' }}>
-          <input
-            type="checkbox"
-            checked={autoSkipSilence}
-            onChange={(event) => setAutoSkipSilenceEnabled(event.currentTarget.checked)}
-          />{' '}
-          Tự động bỏ đoạn dạo/kết thừa trên MV
-        </label>
+        {playbackProfile.enableMvAutoSkip && (
+          <label style={{ display: 'block', marginTop: '10px' }}>
+            <input
+              type="checkbox"
+              checked={autoSkipSilence}
+              onChange={(event) => setAutoSkipSilenceEnabled(event.currentTarget.checked)}
+            />{' '}
+            Tự động bỏ đoạn dạo/kết thừa trên MV
+          </label>
+        )}
       </section>
       <section className="settings-panel">
         <h2>Liên hệ dự án</h2>

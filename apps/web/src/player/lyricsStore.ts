@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { Track } from '@swmusic/contracts';
 import { parseLrc } from '../lyrics/lrc';
 import type { LyricLine } from '../lyrics/sampleLyrics';
+import { getPlaybackProfile } from '../config/playbackProfile';
 
 export type LyricsTrackInput = Pick<Track, 'id' | 'title' | 'artist'> & {
   album?: string;
@@ -78,6 +79,11 @@ let activeAutoRequest: { trackKey: string; controller: AbortController } | null 
 let revision = 0;
 let retryAfterTs = 0;
 let offsetCache: Record<string, number> | null = null;
+let lyricsAuthenticated = false;
+
+function isRemoteLyricsLocked(): boolean {
+  return getPlaybackProfile().requireAuthForPlayback && !lyricsAuthenticated;
+}
 
 function notifyListeners(): void {
   revision += 1;
@@ -653,6 +659,23 @@ export const lyricsStore = {
     return revision;
   },
 
+  setAuthenticated(isAuthenticated: boolean, notify = true): void {
+    const changed = lyricsAuthenticated !== isAuthenticated;
+    lyricsAuthenticated = isAuthenticated;
+    if (!isAuthenticated && getPlaybackProfile().requireAuthForPlayback && activeAutoRequest) {
+      activeAutoRequest.controller.abort();
+      inFlightRequests.delete(activeAutoRequest.trackKey);
+      activeAutoRequest = null;
+    }
+    if (changed && notify) {
+      notifyListeners();
+    }
+  },
+
+  isRemoteLocked(): boolean {
+    return isRemoteLyricsLocked();
+  },
+
   getEntry(track: LyricsTrackInput | null | undefined): LyricsEntry {
     if (!track) return IDLE_ENTRY;
     if (track.lyricLines?.length) {
@@ -662,6 +685,10 @@ export const lyricsStore = {
         lines: track.lyricLines,
         plainLines: [],
       };
+    }
+
+    if (isRemoteLyricsLocked()) {
+      return IDLE_ENTRY;
     }
     if (inFlightRequests.has(track.id)) {
       return LOADING_ENTRY;
@@ -691,6 +718,10 @@ export const lyricsStore = {
         lines: track.lyricLines,
         plainLines: [],
       };
+    }
+
+    if (isRemoteLyricsLocked()) {
+      return IDLE_ENTRY;
     }
 
     const effectiveDuration = durationSec > 0

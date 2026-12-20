@@ -1,0 +1,135 @@
+# Single-VPS HTTPS production topology tuned for 2 vCPU / 4 GB RAM
+# Usage: docker compose --env-file .env.prod -f compose.prod.yaml up -d --build
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    networks:
+      - swmusic_internal
+    mem_limit: 1280m
+    cpus: 0.90
+    shm_size: 256m
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-swmusic_prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: ${POSTGRES_DB:-swmusic}
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+      - -c
+      - wal_compression=on
+    volumes:
+      - swmusic_prod_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-swmusic_prod} -d $${POSTGRES_DB:-swmusic}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - swmusic_internal
+      - swmusic_edge
+    mem_limit: 768m
+    cpus: 0.80
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    environment:
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=512
+      API_HOST: 0.0.0.0
+      API_PORT: 3001
+      SWMUSIC_REPORTS_DIR: /app/reports
+      ALLOW_DOCKER_INTERNAL_DB: "true"
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env.prod}
+      WEB_ORIGIN: ${WEB_ORIGIN:?Set HTTPS WEB_ORIGIN in .env.prod}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-127.0.0.1/32,172.16.0.0/12}
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      ARGON2_MAX_CONCURRENCY: ${ARGON2_MAX_CONCURRENCY:-4}
+      TELEMETRY_DEV_ENABLED: "false"
+      TELEMETRY_HMAC_KEY: ${TELEMETRY_HMAC_KEY:-}
+      TELEMETRY_HMAC_KEY_VERSION: ${TELEMETRY_HMAC_KEY_VERSION:-1}
+      ANALYTICS_ADMIN_ACCOUNT_IDS: ${ANALYTICS_ADMIN_ACCOUNT_IDS:-}
+      YOUTUBE_DATA_API_KEY: ${YOUTUBE_DATA_API_KEY:-}
+      YOUTUBE_REGION_CODE: ${YOUTUBE_REGION_CODE:-VN}
+      YT_SEARCH_CACHE_TTL_HOURS: ${YT_SEARCH_CACHE_TTL_HOURS:-168}
+      AUDIUS_APP_NAME: ${AUDIUS_APP_NAME:-SWMusic}
+      AUDIUS_API_KEY: ${AUDIUS_API_KEY:-}
+      JAMENDO_CLIENT_ID: ${JAMENDO_CLIENT_ID:-}
+      JAM_ALLOW_GUEST_HOST: ${JAM_ALLOW_GUEST_HOST:-false}
+      REQUIRE_AUTH_FOR_MEDIA: ${REQUIRE_AUTH_FOR_MEDIA:-false}
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
+      REQUIRE_EMAIL_VERIFICATION: ${REQUIRE_EMAIL_VERIFICATION:-false}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    command: ["sh", "-c", "node /app/api/migrate.mjs && exec node /app/api/start.mjs"]
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 4s
+      start_period: 20s
+      retries: 5
+
+  nginx:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - swmusic_internal
+      - swmusic_edge
+    mem_limit: 256m
+    cpus: 0.30
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ${TLS_CERT_DIR:-./deploy/certs}:/etc/nginx/certs:ro
+      - ${CERTBOT_WEBROOT:-./deploy/certbot}:/var/www/certbot:ro
+      - swmusic_artwork_cache:/var/cache/nginx/artwork
+    healthcheck:
+      test: ["CMD-SHELL", "nginx -t >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+networks:
+  swmusic_internal:
+    internal: true
+  swmusic_edge:
+
+volumes:
+  swmusic_prod_pg:
+  swmusic_artwork_cache:

@@ -42,6 +42,17 @@ it('requires explicit production configuration before startup', () => {
   expect(() => assertProductionConfig({...env, DATABASE_URL: 'postgresql://service@db.example.test/music?sslmode=verify-full&sslmode=disable'})).toThrow('verify-full');
   expect(() => assertProductionConfig({...env, DATABASE_URL: 'postgresql://service@127.0.0.1/music?host=db.example.test'})).toThrow('DATABASE_URL');
   expect(() => assertProductionConfig({...env, DATABASE_URL: 'postgresql://service@127.0.0.1/music'})).not.toThrow();
+  expect(() => assertProductionConfig({...env, DATABASE_URL: 'postgresql://service:strong_pw@db:5432/music'})).toThrow('verify-full');
+  expect(() => assertProductionConfig({
+    ...env,
+    ALLOW_DOCKER_INTERNAL_DB: 'true',
+    DATABASE_URL: 'postgresql://service:strong_pw@db:5432/music',
+  })).not.toThrow();
+  expect(() => assertProductionConfig({
+    ...env,
+    ALLOW_DOCKER_INTERNAL_DB: 'true',
+    DATABASE_URL: 'postgresql://service:strong_pw@db.example.test:5432/music',
+  })).toThrow('verify-full');
   expect(() => assertProductionConfig({...env, NODE_TLS_REJECT_UNAUTHORIZED: '0'})).toThrow('certificate verification');
 });
 

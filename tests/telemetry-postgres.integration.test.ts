@@ -5,6 +5,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi} fr
 import {bundledIncompetechStream, type ListeningEvent} from '@swmusic/contracts';
 import {pruneExpiredPasswordResets, pruneExpiredSessions} from '../apps/api/src/accounts';
 import {createApp} from '../apps/api/src/app';
+import {pruneYoutubeSearchCache} from '../apps/api/src/youtubeSearchCache';
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL?.trim();
 const origin = 'https://music.example.test';
@@ -544,5 +545,124 @@ describe.skipIf(!testDatabaseUrl)('telemetry consent with PostgreSQL', () => {
       [userId],
     );
     expect(pendingAfterTokenReset).toHaveLength(0);
+  });
+
+  it('Batch 8D: persists YouTube Data API v3 search cache in PostgreSQL with RLS, reuses L2 cache across fresh app instances, and prunes expired/overflow rows', async () => {
+    vi.stubEnv('YOUTUBE_DATA_API_KEY', 'pg-integration-yt-key');
+    vi.stubEnv('YOUTUBE_REGION_CODE', 'VN');
+    vi.stubEnv('YT_SEARCH_CACHE_TTL_HOURS', '168');
+
+    // Verify RLS & PUBLIC privilege revocation on app.youtube_search_cache
+    const {rows: [rlsMeta]} = await client.query<{
+      rowsecurity: boolean;
+      public_select: boolean;
+    }>(`
+      SELECT t.rowsecurity,
+             has_table_privilege('public', 'app.youtube_search_cache', 'SELECT') AS public_select
+        FROM pg_tables t
+       WHERE t.schemaname = 'app'
+         AND t.tablename = 'youtube_search_cache'
+    `);
+    expect(rlsMeta).toEqual({rowsecurity: true, public_select: false});
+
+    let upstreamCalls = 0;
+    const writerApp = createApp(
+      {
+        ping: async () => {},
+        query: (sql, params) => client.query(sql, params),
+        insert: async () => 0,
+      },
+      (async (input: string | URL | Request) => {
+        const url = String(input);
+        expect(url).toContain('googleapis.com/youtube/v3/search');
+        expect(url).toContain('type=video');
+        expect(url).not.toContain('type=playlist');
+        upstreamCalls += 1;
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: {videoId: 'Zzn9-ATB9aU'},
+                snippet: {
+                  title: 'Nàng Thơ',
+                  channelTitle: 'Hoàng Dũng - Topic',
+                  description: 'Provided to YouTube by Universal Music',
+                },
+              },
+            ],
+          }),
+          {status: 200, headers: {'content-type': 'application/json'}},
+        );
+      }) as typeof fetch,
+    );
+
+    const readerApp = createApp(
+      {
+        ping: async () => {},
+        query: (sql, params) => client.query(sql, params),
+        insert: async () => 0,
+      },
+      (async () => {
+        throw new Error('L2 PostgreSQL cache hit must not invoke upstream fetcher');
+      }) as unknown as typeof fetch,
+    );
+
+    try {
+      const writeRes = await writerApp.inject({
+        method: 'GET',
+        url: '/api/youtube/search?q=N%C3%A0ng%20Th%C6%A1',
+      });
+      expect(writeRes.statusCode).toBe(200);
+      expect(upstreamCalls).toBe(1);
+      const writtenBody = writeRes.json();
+      expect(writtenBody.providerStatus).toBe('ready');
+      expect(writtenBody.items).toHaveLength(1);
+      expect(writtenBody.items[0].youtube_id).toBe('Zzn9-ATB9aU');
+      expect(writtenBody.items[0].streamable).toBe(false);
+      expect(writtenBody.items[0].analytics_allowed).toBe(false);
+
+      // Fresh app instance (empty L1 RAM cache) hits L2 Postgres cache & increments hit_count
+      const readRes = await readerApp.inject({
+        method: 'GET',
+        url: '/api/youtube/search?q=%20n%C3%A0ng%20%20th%C6%A1%20',
+      });
+      expect(readRes.statusCode).toBe(200);
+      expect(readRes.json().items[0].youtube_id).toBe('Zzn9-ATB9aU');
+      expect(readRes.json().items[0].streamable).toBe(false);
+      expect(readRes.json().items[0].analytics_allowed).toBe(false);
+
+      const {rows: [cacheRow]} = await client.query<{hit_count: number}>(
+        'SELECT hit_count FROM app.youtube_search_cache WHERE cache_key = $1',
+        ['v1:VN:nàng thơ'],
+      );
+      expect(cacheRow?.hit_count).toBe(1);
+
+      // Insert 1 expired row + 2 extra active rows, then prune with maxRows = 2
+      await client.query(
+        `INSERT INTO app.youtube_search_cache
+           (cache_key, normalized_query, region_code, items_json, albums_json, last_accessed_at, expires_at)
+         VALUES
+           ('v1:VN:expired-q', 'expired-q', 'VN', '[]'::jsonb, '[]'::jsonb, now() - INTERVAL '2 days', now() - INTERVAL '1 minute'),
+           ('v1:VN:old-lru-q', 'old-lru-q', 'VN', '[]'::jsonb, '[]'::jsonb, now() - INTERVAL '1 day', now() + INTERVAL '2 days'),
+           ('v1:VN:fresh-lru-q', 'fresh-lru-q', 'VN', '[]'::jsonb, '[]'::jsonb, now() + INTERVAL '1 minute', now() + INTERVAL '2 days')`,
+      );
+
+      const pruned = await pruneYoutubeSearchCache(
+        (sql, params) => client.query(sql, params),
+        {batchLimit: 50, maxRows: 2},
+      );
+      expect(pruned.expiredDeleted).toBeGreaterThanOrEqual(1);
+      expect(pruned.overflowDeleted).toBeGreaterThanOrEqual(1);
+
+      const {rows: remaining} = await client.query<{cache_key: string}>(
+        'SELECT cache_key FROM app.youtube_search_cache ORDER BY last_accessed_at DESC',
+      );
+      expect(remaining).toHaveLength(2);
+      expect(remaining.map((r) => r.cache_key)).toContain('v1:VN:fresh-lru-q');
+      expect(remaining.map((r) => r.cache_key)).toContain('v1:VN:nàng thơ');
+    } finally {
+      await writerApp.close();
+      await readerApp.close();
+    }
   });
 });

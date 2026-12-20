@@ -175,81 +175,64 @@ describe('External YouTube metadata API', () => {
     }
   });
 
-  it('filters out audiobooks, stories, news, and oversized videos from search results', async () => {
+  it('filters out audiobooks, stories, news, and oversized videos via YouTube Data API v3 (single type=video call, zero scraping)', async () => {
     const originalKey = process.env.YOUTUBE_DATA_API_KEY;
-    delete process.env.YOUTUBE_DATA_API_KEY;
+    process.env.YOUTUBE_DATA_API_KEY = 'mock-yt-v3-filter-key';
+    const requestedUrls: string[] = [];
 
-    const mockInitialData = {
-      contents: {
-        twoColumnSearchResultsRenderer: {
-          primaryContents: {
-            sectionListRenderer: {
-              contents: [
-                {
-                  itemSectionRenderer: {
-                    contents: [
-                      {
-                        videoRenderer: {
-                          videoId: 'gZ3oDcF9njE',
-                          title: { runs: [{ text: 'PHÙNG KHÁNH LINH – CỜ NGƯỜI (LYRIC VIDEO)' }] },
-                          ownerText: { runs: [{ text: 'Phùng Khánh Linh' }] },
-                          lengthText: { simpleText: '3:54' }
-                        }
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'BhbETPFyuaY',
-                          title: { runs: [{ text: 'VŨ CÁT TƯỜNG - CÓ NGƯỜI | OFFICIAL' }] },
-                          ownerText: { runs: [{ text: 'Vu Cat Tuong' }] },
-                          lengthText: { simpleText: '4:43' }
-                        }
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'fakeAudioBk1',
-                          title: { runs: [{ text: '[Truyện Audio] AI LÀ CON CỜ, AI NGƯỜI CHƠI' }] },
-                          ownerText: { runs: [{ text: 'Thiên Tỏa' }] },
-                          lengthText: { simpleText: '56:14' }
-                        }
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'fakeAudioBk2',
-                          title: { runs: [{ text: 'Full | Có Người Thương Mình | Ngân Audio' }] },
-                          ownerText: { runs: [{ text: 'Ngân Audio' }] },
-                          lengthText: { simpleText: '45:00' }
-                        }
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'fakeStoryVd3',
-                          title: { runs: [{ text: 'có tưởng anh sẽ nhẫn nhịn cả đời I audio số 6' }] },
-                          ownerText: { runs: [{ text: 'kèn audio' }] },
-                          lengthText: { simpleText: '30:00' }
-                        }
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'fakeAlbumHour',
-                          title: { runs: [{ text: 'Giữa Một Vạn Người (Full Album)' }] },
-                          ownerText: { runs: [{ text: 'Phùng Khánh Linh' }] },
-                          lengthText: { simpleText: '1:04:02' }
-                        }
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
+    const mockApiPayload = {
+      items: [
+        {
+          id: { videoId: 'gZ3oDcF9njE' },
+          snippet: {
+            title: 'PHÙNG KHÁNH LINH – CỜ NGƯỜI (LYRIC VIDEO)',
+            channelTitle: 'Phùng Khánh Linh',
+          },
+        },
+        {
+          id: { videoId: 'BhbETPFyuaY' },
+          snippet: {
+            title: 'VŨ CÁT TƯỜNG - CÓ NGƯỜI | OFFICIAL',
+            channelTitle: 'Vu Cat Tuong',
+          },
+        },
+        {
+          id: { videoId: 'fakeAudioBk1' },
+          snippet: {
+            title: '[Truyện Audio] AI LÀ CON CỜ, AI NGƯỜI CHƠI',
+            channelTitle: 'Thiên Tỏa',
+          },
+        },
+        {
+          id: { videoId: 'fakeAudioBk2' },
+          snippet: {
+            title: 'Full | Có Người Thương Mình | Ngân Audio',
+            channelTitle: 'Ngân Audio',
+          },
+        },
+        {
+          id: { videoId: 'fakeStoryVd3' },
+          snippet: {
+            title: 'có tưởng anh sẽ nhẫn nhịn cả đời I audio số 6',
+            channelTitle: 'kèn audio',
+          },
+        },
+        {
+          id: { videoId: 'fakeAlbumHour' },
+          snippet: {
+            title: 'Giữa Một Vạn Người (Full Album)',
+            channelTitle: 'Phùng Khánh Linh',
+          },
+        },
+      ],
     };
 
-    const mockFetcher = async () => {
+    const mockFetcher = async (url: string | URL | Request) => {
+      requestedUrls.push(String(url));
       return {
         ok: true,
-        text: async () => `<html><head><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></head><body></body></html>`
+        status: 200,
+        json: async () => mockApiPayload,
       } as unknown as Response;
     };
 
@@ -257,21 +240,30 @@ describe('External YouTube metadata API', () => {
     try {
       const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=c%E1%BB%9D%20ng%C6%B0%E1%BB%9Di&fallback=true' });
       expect(res.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(1);
+      expect(requestedUrls[0]).toContain('googleapis.com/youtube/v3/search');
+      expect(requestedUrls[0]).toContain('type=video');
+      expect(requestedUrls[0]).not.toContain('type=playlist');
+      expect(requestedUrls[0]).not.toContain('youtube.com/results');
+
       const data = res.json();
       expect(data.ok).toBe(true);
       expect(data.providerStatus).toBe('ready');
 
-      // Must only contain genuine songs, NOT audiobooks or hour-long albums!
+      // Must only contain genuine songs, NOT audiobooks or full-album compilations!
       expect(data.items.length).toBe(2);
       expect(data.items[0].youtube_id).toBe('gZ3oDcF9njE');
       expect(data.items[0].title).toBe('PHÙNG KHÁNH LINH – CỜ NGƯỜI');
-      expect(data.items[0].duration_ms).toBe(234000); // 3:54
+      expect(data.items[0].streamable).toBe(false);
+      expect(data.items[0].analytics_allowed).toBe(false);
 
       expect(data.items[1].youtube_id).toBe('BhbETPFyuaY');
       expect(data.items[1].title).toBe('VŨ CÁT TƯỜNG - CÓ NGƯỜI');
-      expect(data.items[1].duration_ms).toBe(283000); // 4:43
+      expect(data.items[1].streamable).toBe(false);
+      expect(data.items[1].analytics_allowed).toBe(false);
     } finally {
       if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      else delete process.env.YOUTUBE_DATA_API_KEY;
       await app.close();
     }
   });
@@ -400,116 +392,165 @@ describe('External YouTube tracks', () => {
     expect(queued.entries[0].track.id).toBe(validTrack.id);
   });
 
-  it('extracts up to 24 songs and music albums from playlistRenderer and lockupViewModel without double-encoded sp', async () => {
+  it('makes zero outbound scraping calls when YOUTUBE_DATA_API_KEY is missing on default stub, delegates to optionalSearchAdapter, and enforces compliance flags', async () => {
     const originalKey = process.env.YOUTUBE_DATA_API_KEY;
     delete process.env.YOUTUBE_DATA_API_KEY;
     const requestedUrls: string[] = [];
 
-    const mockVideos = Array.from({ length: 26 }, (_, idx) => ({
-      videoRenderer: {
-        videoId: `Vid${String(idx).padStart(8, '0')}`,
-        title: { runs: [{ text: `Đã Đời Track ${idx + 1}` }] },
-        ownerText: { runs: [{ text: 'Artist Test Official' }] },
-        lengthText: { simpleText: '3:30' }
-      }
-    }));
-
-    const mockInitialData = {
-      contents: {
-        twoColumnSearchResultsRenderer: {
-          primaryContents: {
-            sectionListRenderer: {
-              contents: [
-                {
-                  itemSectionRenderer: {
-                    contents: [
-                      ...mockVideos,
-                      {
-                        playlistRenderer: {
-                          playlistId: 'OLAK5uy_DADOI123456',
-                          title: { simpleText: 'DADOI' },
-                          shortBylineText: { runs: [{ text: 'Artist Test - Topic' }] },
-                          videoCount: '10',
-                          thumbnails: [{ thumbnails: [{ url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg' }] }]
-                        }
-                      },
-                      {
-                        lockupViewModel: {
-                          contentId: 'PL_MusicAlbumLockup99',
-                          contentType: 'LOCKUP_CONTENT_TYPE_ALBUM',
-                          metadata: {
-                            lockupMetadataViewModel: {
-                              title: { content: 'YÊN EP' },
-                              metadata: {
-                                contentMetadataViewModel: {
-                                  metadataRows: [
-                                    { metadataParts: [{ text: { content: 'Album' } }, { text: { content: 'Hoàng Dũng' } }, { text: { content: '4 videos' } }] }
-                                  ]
-                                }
-                              }
-                            }
-                          },
-                          contentImage: {
-                            collectionThumbnailViewModel: {
-                              primaryThumbnail: {
-                                thumbnailViewModel: {
-                                  image: { sources: [{ url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg' }] }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    ]
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    };
-
     const mockFetcher = async (url: string | URL | Request) => {
       requestedUrls.push(url.toString());
-      return {
-        ok: true,
-        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`
-      } as unknown as Response;
+      return Response.json({});
     };
 
-    const app = createApp({ ping: async () => {}, insert: async () => 0 }, mockFetcher as typeof fetch);
-    try {
-      const res = await app.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi&fallback=true' });
-      expect(res.statusCode).toBe(200);
-      expect(requestedUrls[0]).toContain('search_query=dadoi');
-      expect(requestedUrls[0]).not.toContain('EgIQAQ%253D%253D');
+    // 1. Default neutral stub on develop/main (enabled: false): returns missing_config with ZERO outbound requests and does NOT read L2 cache when apiKey is missing
+    const { defaultOptionalSearchAdapter } = await import('../apps/api/src/adapters/optionalSearchAdapter');
+    const { YT_SEARCH_PG_MAX_ITEMS_BYTES, YT_SEARCH_PG_MAX_ALBUMS_BYTES } = await import('../apps/api/src/youtubeSearchCache');
+    expect(defaultOptionalSearchAdapter.enabled).toBe(false);
+    expect(YT_SEARCH_PG_MAX_ITEMS_BYTES).toBe(56_000);
+    expect(YT_SEARCH_PG_MAX_ALBUMS_BYTES).toBe(28_000);
 
+    let publicDbReads = 0;
+    const publicApp = createApp(
+      {
+        ping: async () => {},
+        insert: async () => 0,
+        query: async () => {
+          publicDbReads += 1;
+          return { rows: [] };
+        },
+      },
+      mockFetcher as typeof fetch,
+    );
+    try {
+      const missingRes = await publicApp.inject({
+        method: 'GET',
+        url: '/api/youtube/search?q=dadoi&fallback=true',
+      });
+      expect(missingRes.statusCode).toBe(200);
+      expect(requestedUrls).toHaveLength(0);
+      expect(publicDbReads).toBe(0);
+      expect(missingRes.json()).toMatchObject({
+        ok: true,
+        items: [],
+        albums: [],
+        providerStatus: 'missing_config',
+      });
+    } finally {
+      await publicApp.close();
+    }
+
+    // 2. Custom optionalSearchAdapter contract + L2 Postgres store.query persistence + forced compliance flags
+    const persistedRows = new Map<string, { items_json: unknown[]; albums_json: unknown[] }>();
+    const customApp = createApp(
+      {
+        ping: async () => {},
+        insert: async () => 0,
+        query: async (sql: string, params?: any[]) => {
+          if (sql.includes('UPDATE app.youtube_search_cache')) {
+            const found = persistedRows.get(String(params?.[0]));
+            return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+          }
+          if (sql.includes('INSERT INTO app.youtube_search_cache')) {
+            persistedRows.set(String(params?.[0]), {
+              items_json: JSON.parse(String(params?.[3] ?? '[]')),
+              albums_json: JSON.parse(String(params?.[4] ?? '[]')),
+            });
+            return { rows: [], rowCount: 1 };
+          }
+          return { rows: [] };
+        },
+      },
+      mockFetcher as typeof fetch,
+      {
+        optionalSearchAdapter: {
+          async searchYouTubeFallback(ctx) {
+            expect(ctx.query).toBe('dadoi');
+            expect(ctx.fallbackRequested).toBe(true);
+            return {
+              items: Array.from({ length: 24 }, (_, idx) => ({
+                id: `yt-Vid${String(idx).padStart(8, '0')}`,
+                provider: 'youtube' as const,
+                youtube_id: `Vid${String(idx).padStart(8, '0')}`,
+                title: `Đã Đời Track ${idx + 1}`,
+                artist: 'Artist Test',
+                duration_ms: 210_000,
+                source_url: `https://www.youtube.com/watch?v=Vid${String(idx).padStart(8, '0')}`,
+                artwork_url: `https://i.ytimg.com/vi/Vid${String(idx).padStart(8, '0')}/hqdefault.jpg`,
+                streamable: true, // Adapter tries true -> app.ts MUST override to false
+                analytics_allowed: true, // Adapter tries true -> app.ts MUST override to false
+              })),
+              albums: [
+                {
+                  id: 'OLAK5uy_DADOI123456',
+                  title: 'DADOI',
+                  artist: 'Artist Test',
+                  artwork_url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg',
+                  track_count: 10,
+                  source_url: 'https://www.youtube.com/playlist?list=OLAK5uy_DADOI123456',
+                },
+              ],
+            };
+          },
+          async fetchArtistRadarTracks() {
+            return null;
+          },
+        },
+      },
+    );
+
+    try {
+      const res = await customApp.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi&fallback=true' });
+      expect(res.statusCode).toBe(200);
       const data = res.json();
       expect(data.ok).toBe(true);
-      expect(data.items.length).toBe(24);
-      expect(data.albums).toEqual([
+      expect(data.providerStatus).toBe('ready');
+      expect(data.items).toHaveLength(24);
+      expect(data.items.every((t: any) => t.streamable === false && t.analytics_allowed === false)).toBe(true);
+      expect(data.albums).toHaveLength(1);
+      expect(persistedRows.has('v1:VN:dadoi')).toBe(true);
+
+      // 3. Cold instance simulating personal/yt-audio (defaultOptionalSearchAdapter overridden in-place with enabled: true): reads L2 Postgres cache when fallback=true
+      let fallbackCallsOnColdInstance = 0;
+      const origEnabled = defaultOptionalSearchAdapter.enabled;
+      const origSearch = defaultOptionalSearchAdapter.searchYouTubeFallback;
+      (defaultOptionalSearchAdapter as { enabled?: boolean }).enabled = true;
+      defaultOptionalSearchAdapter.searchYouTubeFallback = async () => {
+        fallbackCallsOnColdInstance += 1;
+        return null;
+      };
+      const personalSimApp = createApp(
         {
-          id: 'OLAK5uy_DADOI123456',
-          title: 'DADOI',
-          artist: 'Artist Test',
-          artwork_url: 'https://i.ytimg.com/vi/Vid00000000/hqdefault.jpg',
-          track_count: 10,
-          source_url: 'https://www.youtube.com/playlist?list=OLAK5uy_DADOI123456'
+          ping: async () => {},
+          insert: async () => 0,
+          query: async (sql: string, params?: any[]) => {
+            if (sql.includes('UPDATE app.youtube_search_cache')) {
+              const found = persistedRows.get(String(params?.[0]));
+              return { rows: found ? [found] : [], rowCount: found ? 1 : 0 };
+            }
+            return { rows: [] };
+          },
         },
-        {
-          id: 'PL_MusicAlbumLockup99',
-          title: 'YÊN EP',
-          artist: 'Hoàng Dũng',
-          artwork_url: 'https://i.ytimg.com/vi/WgYQhO5D9uk/hqdefault.jpg',
-          track_count: 4,
-          source_url: 'https://www.youtube.com/playlist?list=PL_MusicAlbumLockup99'
-        }
-      ]);
+        mockFetcher as typeof fetch,
+      );
+      try {
+        const noFallbackRes = await personalSimApp.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi' });
+        expect(noFallbackRes.json().providerStatus).toBe('missing_config');
+        expect(fallbackCallsOnColdInstance).toBe(1);
+
+        const l2HitRes = await personalSimApp.inject({ method: 'GET', url: '/api/youtube/search?q=dadoi&fallback=true' });
+        expect(l2HitRes.statusCode).toBe(200);
+        expect(l2HitRes.json().providerStatus).toBe('ready');
+        expect(l2HitRes.json().items).toHaveLength(24);
+        expect(fallbackCallsOnColdInstance).toBe(1); // Served straight from L2 Postgres cache!
+      } finally {
+        (defaultOptionalSearchAdapter as { enabled?: boolean }).enabled = origEnabled;
+        defaultOptionalSearchAdapter.searchYouTubeFallback = origSearch;
+        await personalSimApp.close();
+      }
     } finally {
       if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
       else delete process.env.YOUTUBE_DATA_API_KEY;
-      await app.close();
+      await customApp.close();
     }
   });
 
@@ -590,49 +631,38 @@ describe('External YouTube tracks', () => {
 
   it('ranks Official Audio / - Topic studio tracks ahead of long MVs while keeping MVs as fallback', async () => {
     const originalKey = process.env.YOUTUBE_DATA_API_KEY;
-    delete process.env.YOUTUBE_DATA_API_KEY;
-
-    const mockInitialData = {
-      contents: {
-        twoColumnSearchResultsRenderer: {
-          primaryContents: {
-            sectionListRenderer: {
-              contents: [
-                {
-                  itemSectionRenderer: {
-                    contents: [
-                      {
-                        videoRenderer: {
-                          videoId: 'mvLong00001',
-                          title: { runs: [{ text: 'Phùng Khánh Linh - Ước Anh Tan Nát Con Tim (Official Music Video)' }] },
-                          ownerText: { runs: [{ text: 'Phùng Khánh Linh Official' }] },
-                          lengthText: { simpleText: '6:12' },
-                        },
-                      },
-                      {
-                        videoRenderer: {
-                          videoId: 'topicClean1',
-                          title: { runs: [{ text: 'Ước Anh Tan Nát Con Tim' }] },
-                          ownerText: { runs: [{ text: 'Phùng Khánh Linh - Topic' }] },
-                          lengthText: { simpleText: '4:05' },
-                        },
-                      },
-                    ],
-                  },
-                },
-              ],
-            },
-          },
-        },
-      },
-    };
+    process.env.YOUTUBE_DATA_API_KEY = 'mock-yt-v3-rank-key';
+    const calledUrls: string[] = [];
 
     const app = createApp(
       { ping: async () => {}, insert: async () => 0 },
-      (async () => ({
-        ok: true,
-        text: async () => `<html><script>var ytInitialData = ${JSON.stringify(mockInitialData)};</script></html>`,
-      })) as unknown as typeof fetch,
+      (async (url: string | URL | Request) => {
+        calledUrls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: [
+              {
+                id: { videoId: 'mvLong00001' },
+                snippet: {
+                  title: 'Phùng Khánh Linh - Ước Anh Tan Nát Con Tim (Official Music Video)',
+                  channelTitle: 'Phùng Khánh Linh Official',
+                  description: 'MV chính thức',
+                },
+              },
+              {
+                id: { videoId: 'topicClean1' },
+                snippet: {
+                  title: 'Ước Anh Tan Nát Con Tim',
+                  channelTitle: 'Phùng Khánh Linh - Topic',
+                  description: 'Provided to YouTube by Universal Music',
+                },
+              },
+            ],
+          }),
+        };
+      }) as unknown as typeof fetch,
     );
 
     try {
@@ -641,6 +671,8 @@ describe('External YouTube tracks', () => {
         url: '/api/youtube/search?q=%C6%B0%E1%BB%9Bc%20anh%20tan%20n%C3%A1t&fallback=true',
       });
       expect(res.statusCode).toBe(200);
+      expect(calledUrls).toHaveLength(1);
+      expect(calledUrls[0]).not.toContain('type=playlist');
       const data = res.json();
       expect(data.items).toHaveLength(2);
       expect(data.items[0].youtube_id).toBe('topicClean1');
@@ -648,6 +680,7 @@ describe('External YouTube tracks', () => {
       expect(data.items[1].youtube_id).toBe('mvLong00001');
     } finally {
       if (originalKey !== undefined) process.env.YOUTUBE_DATA_API_KEY = originalKey;
+      else delete process.env.YOUTUBE_DATA_API_KEY;
       await app.close();
     }
   });

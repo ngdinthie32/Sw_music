@@ -4,6 +4,19 @@
   gap: 24px;
 }
 
+.sr-guest-online-hint {
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: #a1a1aa;
+
+  & :is(a, button) {
+    color: #fff;
+    font-weight: 700;
+    text-decoration: underline rgba(255, 255, 255, 0.35);
+    text-underline-offset: 3px;
+  }
+}
+
 .sr-top > .sr-sec {
   grid-template-rows: auto 1fr;
 }

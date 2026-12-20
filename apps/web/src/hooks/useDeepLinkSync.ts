@@ -23,12 +23,14 @@ import {
   type YouTubeVideo,
 } from '../player/trackSources';
 import type { PlayTrackFn } from './usePlaybackQueue';
+import { usePlaybackProfile } from '../config/playbackProfile';
 
 export interface UseDeepLinkSyncOptions {
   pathname: string;
   search: string;
   navigate: NavigateFunction;
   sessionLoading: boolean;
+  isAuthenticated?: boolean;
   favoritesHydrating: boolean;
   localLibraryLoading: boolean;
   localTracks: Track[];
@@ -53,6 +55,7 @@ export function useDeepLinkSync({
   search,
   navigate,
   sessionLoading,
+  isAuthenticated = false,
   favoritesHydrating,
   localLibraryLoading,
   localTracks,
@@ -71,10 +74,23 @@ export function useDeepLinkSync({
   openYouTube,
   playTrackRef,
 }: UseDeepLinkSyncOptions): void {
+  const playbackProfile = usePlaybackProfile();
+
   // Deep-Link (?play=<trackId>&t=<sec>) intake & URL cleanup
   useEffect(() => {
     const parsed = parseDeepLinkParams(search);
     if (!parsed) return;
+    if (playbackProfile.requireAuthForPlayback) {
+      if (sessionLoading) return;
+      if (!isAuthenticated) {
+        pendingSeekRef.current = null;
+        navigate('/login', {
+          replace: true,
+          state: { from: `${pathname}${search}` },
+        });
+        return;
+      }
+    }
     const resolved = resolveDeepLinkTrack(parsed.playId, [...localTracks, ...favorites, ...recentPlayed]);
     if (
       (!resolved || parsed.playId.startsWith('local:'))
@@ -166,6 +182,7 @@ export function useDeepLinkSync({
   }, [
     favorites,
     favoritesHydrating,
+    isAuthenticated,
     localLibraryLoading,
     localTracks,
     navigate,
@@ -173,6 +190,7 @@ export function useDeepLinkSync({
     pathname,
     pendingSeekRef,
     playTrackRef,
+    playbackProfile.requireAuthForPlayback,
     recentPlayed,
     resolveAudio,
     search,

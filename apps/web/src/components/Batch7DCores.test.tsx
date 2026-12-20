@@ -416,7 +416,8 @@ describe('Batch 7D — /search Album CSS & Ranking, Artist Navigation, CinemaSta
         </MemoryRouter>,
       );
     });
-    await flushLazy(() => Boolean(container.querySelector('.youtube-audio-engine')));
+    await flushLazy(() => Boolean(container.querySelector('.youtube-player, .youtube-audio-engine')));
+    expect(container.querySelector('section.youtube-player')).not.toBeNull();
 
     // Mobile hides Cinema & PiP toggles and blocks F / F11 shortcuts
     expect(container.querySelector('.player-cinema-toggle')).toBeNull();

@@ -69,6 +69,7 @@ import { TopbarSearch } from './components/TopbarSearch';
 import {
   RECENT_SEARCH_KEY,
   readRichRecentSearches,
+  setUnifiedSearchAuthenticated,
   upsertRichRecentSearch,
   type RichRecentSearch,
 } from './components/useUnifiedSearch';
@@ -92,7 +93,9 @@ import { buildArtistProfilePath, getPrimaryArtistHref } from './player/artistDir
 import { licensedAudioContext } from './player/audioRadio';
 import { player } from './player/engine';
 import { clearMediaSession, syncMediaSession } from './player/mediaSession';
+import { lyricsStore } from './player/lyricsStore';
 import { useMvAutoSkip } from './player/mvSkipStore';
+import { getPlaybackProfile, usePlaybackProfile } from './config/playbackProfile';
 import {
   createInstantPersonalPlaylist,
   deletePersonalPlaylist,
@@ -184,6 +187,15 @@ export default function App() {
   const account = useAccountState();
   const { user, favorites } = account;
   const currentOwnerId = user?.id ?? null;
+  const isAuthenticated = Boolean(user);
+  const playbackProfile = usePlaybackProfile();
+  setUnifiedSearchAuthenticated(isAuthenticated, false);
+  lyricsStore.setAuthenticated(isAuthenticated, false);
+  useEffect(() => {
+    setUnifiedSearchAuthenticated(isAuthenticated, true);
+    lyricsStore.setAuthenticated(isAuthenticated, true);
+  }, [isAuthenticated]);
+  const goToLoginRef = useRef<() => void>(() => {});
   const telemetry = useTelemetryConsent(user?.id);
   const [toastNotice, setToastNotice] = useState<ToastNoticeState | null>(null);
   const [toastPaused, setToastPaused] = useState(false);
@@ -450,6 +462,8 @@ export default function App() {
     handleAddPlaylistToQueue,
   } = usePlaybackQueue({
     userId: currentOwnerId,
+    sessionLoading: account.sessionLoading,
+    onRequirePlaybackAuth: () => goToLoginRef.current(),
     favorites,
     audibleVolume,
     youtubeControlsRef: youtubeControls,
@@ -474,6 +488,7 @@ export default function App() {
     isJamListener,
     hostHasLocalTrackWarning,
     defaultJamDisplayName,
+    resetJamState,
     handleCreateJamRoom,
     handleJoinJamRoom,
     handleLeaveJamRoom,
@@ -489,6 +504,8 @@ export default function App() {
     handleSendJamReaction,
   } = useLiveJamSession({
     user,
+    sessionLoading: account.sessionLoading,
+    onRequireAuth: () => goToLoginRef.current(),
     activeTrack,
     activePlaying,
     activeSeek,
@@ -526,6 +543,7 @@ export default function App() {
     search,
     navigate,
     sessionLoading: account.sessionLoading,
+    isAuthenticated,
     favoritesHydrating,
     localLibraryLoading,
     localTracks,
@@ -550,6 +568,9 @@ export default function App() {
     ? resolveOfficialYouTubeId(youtubePlayback?.video?.id ?? youtubeSelection.id)
     : null;
   useMvAutoSkip({
+    enabled:
+      playbackProfile.enableMvAutoSkip
+      && (!playbackProfile.requireAuthForPlayback || isAuthenticated),
     videoId: activeSkipYtId,
     track: activeTrack,
     playRequestId: youtubeSelection?.playRequestId ?? 0,
@@ -592,6 +613,20 @@ export default function App() {
     setMobileGuestAuthPrompt,
     setMobileLibraryOpen,
   ]);
+  goToLoginRef.current = goToLogin;
+
+  const handleToggleActivePlayback = useCallback(() => {
+    if (playbackProfile.requireAuthForPlayback && !user) {
+      showToast('Đăng nhập để nghe nhạc.');
+      goToLogin();
+      return;
+    }
+    if (youtubeSelection) {
+      youtubeControls.current?.toggle();
+      return;
+    }
+    togglePlayback();
+  }, [goToLogin, playbackProfile.requireAuthForPlayback, showToast, togglePlayback, user, youtubeSelection]);
 
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
@@ -2042,6 +2077,20 @@ export default function App() {
                           clearInteractionSignals('guest');
                         }}
                         onLogout={async () => {
+                          if (getPlaybackProfile().requireAuthForPlayback) {
+                            player.clear();
+                            closeYouTube();
+                            resetJamState();
+                            setCinemaOpen(false);
+                            const existingPip = pipWindowRef.current;
+                            if (existingPip && !existingPip.closed) {
+                              try {
+                                existingPip.close();
+                              } catch {}
+                            }
+                            pipWindowRef.current = null;
+                            setPipWindow(null);
+                          }
                           clearInteractionSignals(user.id);
                           await account.logout();
                           showToast('Đã đăng xuất.');
@@ -2051,7 +2100,11 @@ export default function App() {
                       </AccountPage>
                     </Suspense>
                   ) : (
-                    <section className="account-page" aria-labelledby="signed-out-account-title">
+                    <section
+                      className="account-page"
+                      style={{ maxWidth: '56rem', marginInline: 'auto' }}
+                      aria-labelledby="signed-out-account-title"
+                    >
                       <header className="account-page-header">
                         <h1 id="signed-out-account-title">Tài khoản</h1>
                       </header>
@@ -2060,7 +2113,7 @@ export default function App() {
                           ? 'Đang kiểm tra phiên đăng nhập…'
                           : account.sessionError || 'Đăng nhập để quản lý hồ sơ và bài yêu thích.'}
                       </p>
-                      <button type="button" className="account-primary" onClick={goToLogin}>
+                      <button type="button" className="account-primary btn-primary" onClick={goToLogin}>
                         Đăng nhập
                       </button>
                     </section>
@@ -2147,7 +2200,7 @@ export default function App() {
                         handlePlayAlbumTrack(track, context, queue, replaceQueue)
                       }
                       onAddToQueue={(track, context) => appendToQueue(track, context)}
-                      onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                      onTogglePlayback={handleToggleActivePlayback}
                       activeTrackId={activeTrack?.id ?? null}
                       activePlaying={activePlaying}
                     />
@@ -2171,7 +2224,7 @@ export default function App() {
                       playlists={sidebarPlaylists}
                       onPlayArtistTracks={handlePlayArtistTracks}
                       onPlayAlbum={handlePlayAlbum}
-                      onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                      onTogglePlayback={handleToggleActivePlayback}
                       onToggleFavorite={toggleFavorite}
                       onAddToQueue={(track, context) => appendToEndOfQueue(track, context)}
                       onRequireAuth={goToLogin}
@@ -2188,16 +2241,31 @@ export default function App() {
               <Route
                 path="/karaoke"
                 element={
-                  <Suspense fallback={<DetailHeroTracksSkeleton rows={5} label="Đang tải Karaoke Studio" />}>
-                    <KaraokeStudioView
-                      localTracks={localTracks}
-                      activeTrack={activeTrack}
-                      mainPlayerPlaying={activePlaying}
-                      volume={audibleVolume}
-                      onPauseMainPlayback={handlePauseMainPlayback}
-                      onNotify={showToast}
-                    />
-                  </Suspense>
+                  playbackProfile.requireAuthForPlayback && account.sessionLoading ? (
+                    <DetailHeroTracksSkeleton rows={5} label="Đang kiểm tra phiên đăng nhập" />
+                  ) : playbackProfile.requireAuthForPlayback && !user ? (
+                    <div className="state-container" data-testid="karaoke-auth-gate">
+                      <Mic2 size={40} color="var(--text-muted)" aria-hidden="true" />
+                      <h2 className="state-title">Phòng thu Karaoke yêu cầu đăng nhập</h2>
+                      <p className="state-desc">
+                        Đăng nhập để mở phòng thu Karaoke chỉnh tone thời gian thực (-6..+6 bán cung), giảm giọng hát và lời bài hát đồng bộ.
+                      </p>
+                      <button type="button" className="btn-hero-play" onClick={goToLogin}>
+                        Đăng nhập để mở Phòng thu Karaoke
+                      </button>
+                    </div>
+                  ) : (
+                    <Suspense fallback={<DetailHeroTracksSkeleton rows={5} label="Đang tải Karaoke Studio" />}>
+                      <KaraokeStudioView
+                        localTracks={localTracks}
+                        activeTrack={activeTrack}
+                        mainPlayerPlaying={activePlaying}
+                        volume={audibleVolume}
+                        onPauseMainPlayback={handlePauseMainPlayback}
+                        onNotify={showToast}
+                      />
+                    </Suspense>
+                  )
                 }
               />
 
@@ -2225,7 +2293,7 @@ export default function App() {
       <PlayerBar
         next={hasNext ? handleNext : undefined}
         prev={hasPrevious ? handlePrev : undefined}
-        onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+        onTogglePlayback={handleToggleActivePlayback}
         checkingAvailability={false}
         canStartQueued={hasNext || radioPool.length > 0}
         queueCount={activeUpcoming.length}
@@ -2268,7 +2336,7 @@ export default function App() {
             playing={activePlaying}
             liked={currentLiked}
             onFavorite={favoriteCurrent}
-            onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+            onTogglePlayback={handleToggleActivePlayback}
             prev={hasPrevious ? handlePrev : undefined}
             next={hasNext ? handleNext : undefined}
             shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
@@ -2293,7 +2361,7 @@ export default function App() {
             playing={activePlaying}
             liked={currentLiked}
             onFavorite={favoriteCurrent}
-            onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+            onTogglePlayback={handleToggleActivePlayback}
             prev={hasPrevious ? handlePrev : undefined}
             next={hasNext ? handleNext : undefined}
             onSeek={activeSeek}
@@ -2349,7 +2417,7 @@ export default function App() {
               ? `playlist:${youtubeSelection.playlist.watchUrl ?? youtubeSelection.playlist.id}`
               : 'sw-queue'
           }
-          audioOnly={true}
+          audioOnly={playbackProfile.youtubeAudioOnly}
           selection={youtubeSelection}
           volume={audibleVolume}
           onClose={closeYouTube}
@@ -2477,7 +2545,7 @@ export default function App() {
                       onPlayNext={(track) => playNextInQueue(track, { context_type: 'queue' })}
                       onNavigate={(to) => navigate(to)}
                       onNotify={showToast}
-                      onTogglePlayback={youtubeSelection ? () => youtubeControls.current?.toggle() : togglePlayback}
+                      onTogglePlayback={handleToggleActivePlayback}
                       shuffle={youtubeSelection ? youtubeShuffle : queueState.shuffleOrder !== undefined}
                       onToggleShuffle={toggleShuffle}
                       repeat={repeat}
@@ -2523,6 +2591,7 @@ export default function App() {
                         track={activeTrack}
                         onSeek={activeSeek}
                         onOpenShareStudio={activeTrack ? () => setShareStudioOpen(true) : undefined}
+                        onRequireAuth={goToLogin}
                       />
                     </section>
                   )}
@@ -3113,6 +3182,7 @@ export default function App() {
                     track={activeTrack}
                     onSeek={activeSeek}
                     onOpenShareStudio={activeTrack ? () => setShareStudioOpen(true) : undefined}
+                    onRequireAuth={goToLogin}
                   />
                 </section>
               )}

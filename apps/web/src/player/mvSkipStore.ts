@@ -655,6 +655,7 @@ export function createMvSkipController(callbacks: MvSkipEngineCallbacks): MvSkip
 }
 
 export interface UseMvAutoSkipOptions {
+  enabled?: boolean;
   videoId: string | null;
   track?: (LyricsTrackInput & OutroTrackMetaHint) | null;
   playRequestId?: number;
@@ -671,6 +672,7 @@ export interface UseMvAutoSkipOptions {
 }
 
 export function useMvAutoSkip({
+  enabled = true,
   videoId,
   track = null,
   playRequestId = 0,
@@ -685,7 +687,8 @@ export function useMvAutoSkip({
   onOutroCompleted,
   onNotify,
 }: UseMvAutoSkipOptions): void {
-  const autoSkipEnabled = useAutoSkipSilenceEnabled();
+  const autoSkipPreference = useAutoSkipSilenceEnabled();
+  const autoSkipEnabled = enabled && autoSkipPreference;
 
   const liveRefs = useRef({
     track,
@@ -756,7 +759,7 @@ export function useMvAutoSkip({
 
   useEffect(() => {
     const ctrl = controllerRef.current!;
-    if (!videoId) {
+    if (!videoId || !enabled) {
       ctrl.setSession(null);
       return undefined;
     }
@@ -776,7 +779,7 @@ export function useMvAutoSkip({
     return () => {
       cancelled = true;
     };
-  }, [playRequestId, videoId]);
+  }, [enabled, playRequestId, videoId]);
 
   useEffect(() => {
     const ctrl = controllerRef.current!;

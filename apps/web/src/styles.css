@@ -68,7 +68,7 @@ button {
   box-shadow: 0 0 0 100vmax var(--autofill-bg, #121217) inset, 0 0 0 3px var(--tint-06) !important;
 }
 
-:is(.account-field input, .pl-track-filter input, .sidebar-pl-filter input, .pl-mobile-switcher select) {
+:is(.pl-track-filter input, .sidebar-pl-filter input, .pl-mobile-switcher select) {
   width: 100%;
   min-width: 0;
   border: 1px solid var(--tint-08);
@@ -77,7 +77,7 @@ button {
   transition: border-color 140ms, box-shadow 140ms;
 }
 
-:is(.account-field input, .pl-track-filter input, .sidebar-pl-filter input, .pl-mobile-switcher select):is(:focus, :focus-visible) {
+:is(.pl-track-filter input, .sidebar-pl-filter input, .pl-mobile-switcher select):is(:focus, :focus-visible) {
   outline: 2px solid transparent;
   border-color: rgba(255, 255, 255, 0.28);
   box-shadow: 0 0 0 3px var(--tint-06);
@@ -137,11 +137,6 @@ a {
   white-space: nowrap;
 }
 
-.account-page {
-  max-width: 56rem;
-  margin-inline: auto;
-}
-
 :is(.personal-playlists, .favorites-page, .local-library) {
   container-type: inline-size;
 }
@@ -150,10 +145,8 @@ a {
 .rp-add-clear,
 .cp-ico,
 .time-label,
-.studio-summary,
 .sp-thumb-fallback,
 .sp-sub-empty,
-.pl-hero-meta,
 .discovery-track-fallback-icon,
 .discovery-auth-teaser-sep,
 .cp-sec {
@@ -164,8 +157,6 @@ a {
 .sidebar-pl-guest-card,
 .discovery-open-footer,
 .discovery-auth-teaser,
-.favorites-empty,
-.pl-empty-playlist,
 .sr-top-card,
 .np-card {
   border: 0;
@@ -215,23 +206,14 @@ a {
 .track-artwork-thumb,
 .source-badge,
 .state-container,
-.settings-panel,
-.studio-kpi,
-.studio-meta>div,
-.studio-hero,
-.studio-section,
-.studio-table,
 .cp-badge,
 .chip,
-.search-history>li,
-.studio-actions :is(label, button) {
+.search-history>li {
   border: 1px solid var(--border-subtle);
 }
 
 .sp-ctx-menu,
 .sp-ctx-submenu,
-.account-secondary,
-.pl-inline-add-btn,
 .cp-hints kbd {
   border: 1px solid var(--border-strong);
 }
@@ -240,28 +222,19 @@ a {
   border-color: var(--border-strong);
 }
 
-.pl-recommend-section,
 .cp-footer-link,
-.studio-table th,
-.studio-table td,
 .sp-ctx-sep {
   border-top: 1px solid var(--border-subtle);
 }
 
 .synced-lyrics-header,
 .sp-queue-nav,
-.account-section,
-.favorites-list-heading,
-.cp-hints,
-.pl-tracks-header {
+.cp-hints {
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .album-cover,
-.studio-table,
-.albums-empty-state,
-.studio-kpi,
-.studio-meta>div {
+.albums-empty-state {
   border-radius: 12px;
 }
 
@@ -274,8 +247,6 @@ a {
 .sidebar-lib-item,
 .sidebar-pl-filter input,
 :is(.sidebar-collapse-btn, .sidebar-pl-expand-btn),
-.studio-actions :is(label, button),
-.studio-dq,
 .album-tracks li,
 .player-thumb,
 .sp-row,
@@ -295,12 +266,6 @@ a {
 .rp-add-clear,
 .rp-add-chip,
 .sidebar-pl-guest-cta,
-.pl-edit-save-btn,
-.pl-view-switch,
-.pl-view-btn,
-.favorites-empty-action,
-.favorites-play,
-.favorites-shuffle,
 .btn-primary,
 .btn-secondary,
 .btn-icon,
@@ -322,10 +287,6 @@ a {
 .player-phase,
 .lyrics-resume,
 .btn-hero-play,
-.local-import,
-.pl-inline-clear,
-.account-primary,
-.account-secondary,
 .btn-reset-filter,
 .cmd-palette-clear,
 :is(.cp-add, .cp-remove),
@@ -338,19 +299,13 @@ a {
 }
 
 .state-container,
-.settings-panel,
-.studio-kpi,
-.studio-meta>div,
-.albums-empty-state,
-.studio-actions :is(label, button) {
+.albums-empty-state {
   background: var(--surface);
 }
 
 .track-artwork-thumb,
 .sp-thumb,
 .sp-sub-thumb,
-.pl-track-thumb,
-.pl-inline-thumb,
 .pl-cover-mosaic-cell,
 .album-artwork-fallback,
 .rp-add-thumb {
@@ -365,7 +320,6 @@ a {
 .sidebar-pl-row,
 .sidebar-lib-row,
 :is(.sidebar-pl-art, .sidebar-lib-art),
-.local-import,
 .sp-row,
 .sp-queue-tab,
 .sp-thumb,
@@ -392,7 +346,6 @@ a {
 
 .app,
 .app-center,
-.studio-table,
 .browse-tile,
 .sidebar-pl-art,
 .sidebar-lib-art,
@@ -429,13 +382,9 @@ a {
 .btn-login,
 .btn-hero-play,
 .ctrl-btn-play,
-.local-import:not(.btn-secondary),
 .skip-link,
 .chip.active,
 .app .brand-glyph,
-.account-primary,
-.favorites-empty-action,
-.favorites-play,
 .btn-reset-filter,
 .discovery-auth-teaser-btn,
 .filter-tab.active {
@@ -454,15 +403,12 @@ a {
 .album-tracks small,
 .album-card-meta,
 .discovery-audio-license,
-.pl-track-duration,
 .editorial-hero-meta,
 .editorial-quick-text small,
 .editorial-feature-sub,
 .editorial-track-num,
 .editorial-track-dur,
-.discovery-shelf-btn,
-.studio-kpi strong,
-.studio-table td {
+.discovery-shelf-btn {
   font-variant-numeric: tabular-nums;
 }
 
@@ -479,9 +425,6 @@ dialog::backdrop,
 
 .synced-lyrics-panel,
 .state-container,
-.settings-panel,
-.studio-hero,
-.studio-section,
 .sr-top-card,
 dialog.cmd-palette {
   border-radius: 16px;
@@ -490,8 +433,6 @@ dialog.cmd-palette {
 .discover,
 .album-body,
 .cp-list,
-.pl-inline-list,
-.pl-tracks,
 .sidebar-pl-list {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -499,14 +440,9 @@ dialog.cmd-palette {
 .sidebar-lib-header,
 .sidebar-lib-controls,
 .synced-lyrics-header,
-.local-library-heading,
-.studio-section-heading,
 .sp-queue-nav,
 .rp-header,
 .lyrics-rail-header,
-.pl-recommend-header,
-.pl-toolbar,
-.pl-edit-header,
 .discovery-open-footer-head,
 .discovery-shelf-header-row,
 .discovery-auth-teaser,
@@ -556,14 +492,6 @@ dialog.cmd-palette {
 .sp-ctx-menu,
 .sp-ctx-submenu,
 .sp-sub-list,
-.pl-tracks,
-.pl-empty-playlist,
-.pl-hero-info,
-.pl-track-info,
-.pl-inline-info,
-.pl-edit-form,
-.pl-edit-fields,
-.pl-edit-field,
 .discovery-shelves,
 .discovery-shelf,
 .discovery-track-info,
@@ -585,8 +513,7 @@ dialog.cmd-palette {
 .discovery-top-bar,
 .daily-mix-card,
 .daily-mix-footer,
-.state-container,
-.auth-page {
+.state-container {
   display: flex;
   flex-direction: column;
 }
@@ -597,12 +524,7 @@ dialog.cmd-palette {
   transform: scale(1.36);
 }
 
-.favorites-cover,
-.pl-empty-playlist-icon,
-.pl-track-thumb,
-.pl-inline-thumb,
 .pl-cover-mosaic-cell,
-.pl-track-index,
 .sp-queue-close-btn,
 .sp-more-btn,
 .sp-thumb,
@@ -631,8 +553,7 @@ dialog.cmd-palette {
   place-items: center;
 }
 
-.album-hero,
-.studio-hero {
+.album-hero {
   display: flex;
   flex-wrap: wrap;
 }
@@ -644,12 +565,7 @@ dialog.cmd-palette {
 .lyrics-rail-header,
 .sp-queue-nav-top,
 .sp-sub-item,
-.pl-edit-header,
-.pl-edit-footer,
 .discovery-radio-actions,
-.favorites-controls,
-.auth-topbar,
-.auth-feedback-slot,
 .sidebar-lib-header,
 .sidebar-lib-header-left,
 .sidebar-lib-chips-wrap,
@@ -670,9 +586,6 @@ dialog.cmd-palette {
 .track-badge-col,
 .player-error,
 .synced-lyrics-header,
-.local-library-heading,
-.studio-actions,
-.studio-section-heading,
 .sp-queue-nav,
 .sp-queue-tabs,
 .sp-row,
@@ -680,14 +593,6 @@ dialog.cmd-palette {
 .sp-meta-row,
 .sp-row-tail,
 .sp-sub-search,
-.pl-hero-actions,
-.pl-toolbar,
-.pl-track-filter,
-.pl-toolbar-controls,
-.pl-tracks-header,
-.pl-filter-empty,
-.pl-track-main,
-.pl-inline-row,
 .discovery-audio-license,
 .discovery-audio-card,
 .discovery-auth-teaser-content,
@@ -730,11 +635,8 @@ dialog.cmd-palette {
 .topbar-mode-item,
 .account-trigger,
 .account-avatar,
-.favorites-empty-action,
-.local-import,
 .btn-hero-play,
 .discovery-auth-teaser-btn,
-.studio-actions label,
 .sp-queue-nav-actions,
 .sp-drag-handle,
 .album-track-duration,
@@ -752,26 +654,21 @@ dialog.cmd-palette {
 .discovery-shelf-btn,
 .editorial-hero-eyebrow-row,
 .editorial-hero-secondary,
-.auth-brand,
 .cp-end {
   display: inline-flex;
   align-items: center;
 }
 
-:is(.account-avatar, .favorites-empty-action, .local-import, .btn-hero-play, .discovery-auth-teaser-btn, .studio-actions label) {
+:is(.account-avatar, .btn-hero-play, .discovery-auth-teaser-btn) {
   justify-content: center;
   line-height: 1;
 }
 
 .player-error,
-.local-library-heading,
-.studio-actions,
 .search-history {
   flex-wrap: wrap;
 }
 
-.studio-hero p,
-.studio-kpi h3,
 .lyrics-resume,
 .player-error-action {
   font-weight: 600;
@@ -779,7 +676,6 @@ dialog.cmd-palette {
 
 .btn-login,
 .btn-hero-play,
-.studio-table caption,
 .sidebar-auth-popover h3 {
   font-weight: 700;
 }
@@ -796,11 +692,11 @@ dialog.cmd-palette {
   font-weight: 600;
 }
 
-:is(.btn-primary, .btn-login, .btn-hero-play, .account-primary, .favorites-empty-action, .favorites-play, .discovery-auth-teaser-btn):hover:not(:disabled) {
+:is(.btn-primary, .btn-login, .btn-hero-play, .discovery-auth-teaser-btn):hover:not(:disabled) {
   background: #e4e4e7;
 }
 
-:is(button:not(.track-main-info, .sp-row-play, .pl-track-main, .cp-row-btn, .pl-hero-title-btn, .pl-hero-desc-btn, .shelf-edge-nav), a:is(.btn-login, .btn-hero-play, .topbar-mode-item, .chip, .discovery-radio-library, .discovery-auth-teaser-btn, .favorites-empty-action)):active:not(:disabled) {
+:is(button:not(.track-main-info, .sp-row-play, .pl-track-main, .cp-row-btn, .pl-hero-title-btn, .pl-hero-desc-btn, .shelf-edge-nav), a:is(.btn-login, .btn-hero-play, .topbar-mode-item, .chip, .discovery-radio-library, .discovery-auth-teaser-btn)):active:not(:disabled) {
   transform: scale(0.96);
   transition-duration: 100ms;
   transition-timing-function: ease-out;
@@ -819,7 +715,7 @@ dialog.cmd-palette {
   color: #f4f4f5;
 }
 
-:is(.account-secondary, .favorites-shuffle, .sp-queue-close-btn):hover:not(:disabled),
+.sp-queue-close-btn:hover:not(:disabled),
 .cp-clear-all:hover {
   background: var(--tint-08);
   color: #f4f4f5;
@@ -1177,8 +1073,7 @@ dialog.cmd-palette {
 }
 
 .sidebar-pl-filter > svg,
-.sp-sub-search svg,
-.pl-track-filter > svg {
+.sp-sub-search svg {
   position: absolute;
   color: #9494a0;
   pointer-events: none;
@@ -3534,27 +3429,6 @@ dialog::backdrop {
   margin: 0 0 20px;
 }
 
-.local-import {
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 18px;
-  font-size: 13.5px;
-  font-weight: 600;
-  cursor: pointer;
-
-  &.is-busy {
-    opacity: 0.55;
-    pointer-events: none;
-  }
-
-  & input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-}
-
 .search-history {
   display: flex;
   gap: 8px;
@@ -3595,26 +3469,6 @@ dialog::backdrop {
   &:hover {
     color: #f4f4f5;
   }
-}
-
-.settings-panel {
-  max-width: 780px;
-  margin-bottom: 24px;
-  padding: 18px 20px;
-
-  & h2 {
-    margin-bottom: 8px;
-    font-size: 17px;
-  }
-
-  & p {
-    margin: 6px 0 12px;
-    color: #a1a1aa;
-  }
-}
-
-.settings-studio-link {
-  margin-top: 4px;
 }
 
 @media (hover: hover) and (pointer: fine) {

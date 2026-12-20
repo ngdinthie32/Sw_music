@@ -66,6 +66,7 @@ import {
   TARGET_UPCOMING,
   transitionYouTubeQueue,
 } from '../player/youtubeAutoplay';
+import { getPlaybackProfile, usePlaybackProfile } from '../config/playbackProfile';
 
 export const queueSessionKey = 'swmusic.queue_session.v1';
 export const lastPlaybackKey = 'swmusic.last_playback.v1';
@@ -145,6 +146,8 @@ export type PlayTrackFn = (
 
 export interface UsePlaybackQueueOptions {
   userId: string | null;
+  sessionLoading?: boolean;
+  onRequirePlaybackAuth?: () => void;
   favorites: Track[];
   audibleVolume: number;
   youtubeControlsRef: MutableRefObject<YouTubeControls | null>;
@@ -221,6 +224,8 @@ export interface UsePlaybackQueueResult {
 
 export function usePlaybackQueue({
   userId,
+  sessionLoading = false,
+  onRequirePlaybackAuth,
   favorites,
   audibleVolume,
   youtubeControlsRef,
@@ -232,6 +237,19 @@ export function usePlaybackQueue({
 }: UsePlaybackQueueOptions): UsePlaybackQueueResult {
   const playerState = useDiscretePlayerState();
   const currentOwnerId = userId ?? null;
+  const playbackProfile = usePlaybackProfile();
+  const requireGuestLock = playbackProfile.requireAuthForPlayback && !currentOwnerId;
+  const requireGuestLockRef = useRef(requireGuestLock);
+  requireGuestLockRef.current = requireGuestLock;
+  const onRequirePlaybackAuthRef = useRef(onRequirePlaybackAuth);
+  onRequirePlaybackAuthRef.current = onRequirePlaybackAuth;
+
+  const ensurePlaybackAllowed = useCallback((): boolean => {
+    if (!requireGuestLockRef.current) return true;
+    showToastRef.current('Đăng nhập để nghe nhạc.');
+    onRequirePlaybackAuthRef.current?.();
+    return false;
+  }, [showToastRef]);
 
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const repeatRef = useRef<RepeatMode>(repeat);
@@ -414,6 +432,7 @@ export function usePlaybackQueue({
 
   const openYouTube = useCallback(
     (selection: YouTubeSelection) => {
+      if (!ensurePlaybackAllowed()) return;
       if (isJamListenerRef.current && !jamSyncDispatchingRef.current) {
         showToastRef.current(
           'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
@@ -515,7 +534,7 @@ export function usePlaybackQueue({
       });
       setYoutubeSelection(finalSelection);
     },
-    [audibleVolume, isJamListenerRef, jamSyncDispatchingRef, pendingSeekRef, showToastRef],
+    [audibleVolume, ensurePlaybackAllowed, isJamListenerRef, jamSyncDispatchingRef, pendingSeekRef, showToastRef],
   );
 
   const closeYouTube = useCallback(() => {
@@ -652,8 +671,18 @@ export function usePlaybackQueue({
     } catch {}
   }, [queueState]);
 
-  // Restore last played audio track on startup
+  // Restore last played audio track on startup (skipped for Guests when requireAuthForPlayback is enabled)
+  const restoredInitialPlaybackRef = useRef(false);
   useEffect(() => {
+    if (restoredInitialPlaybackRef.current) return;
+    const profile = getPlaybackProfile();
+    if (profile.requireAuthForPlayback) {
+      if (sessionLoading) return;
+      restoredInitialPlaybackRef.current = true;
+      if (!currentOwnerId) return;
+    } else {
+      restoredInitialPlaybackRef.current = true;
+    }
     try {
       const savedPlayback = localStorage.getItem(lastPlaybackKey);
       if (savedPlayback) {
@@ -666,7 +695,7 @@ export function usePlaybackQueue({
         }
       }
     } catch {}
-  }, []);
+  }, [currentOwnerId, playbackProfile.requireAuthForPlayback, playerState.track, sessionLoading, youtubeSelection]);
 
   // Bridge native HTMLAudioEngine progress to playbackProgressStore without 60fps App re-renders
   useEffect(() => {
@@ -900,6 +929,7 @@ export function usePlaybackQueue({
     reason: EndReason = 'track_switched',
     queue?: QueueTrack[],
   ) => {
+    if (!ensurePlaybackAllowed()) return;
     if (isJamListenerRef.current && !jamSyncDispatchingRef.current) {
       showToastRef.current(
         'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
@@ -936,6 +966,7 @@ export function usePlaybackQueue({
 
   const playNextInQueue = useCallback(
     (track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+      if (!ensurePlaybackAllowed()) return;
       if (isJamListenerRef.current) {
         showToast(
           'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
@@ -971,11 +1002,12 @@ export function usePlaybackQueue({
       });
       showToast(`Đã thêm “${track.title}” để phát tiếp theo.`);
     },
-    [insertManualYouTubeVideo, isJamListenerRef, openYouTube, resolveAudio, showToast, updateQueue],
+    [ensurePlaybackAllowed, insertManualYouTubeVideo, isJamListenerRef, openYouTube, resolveAudio, showToast, updateQueue],
   );
 
   const appendToEndOfQueue = useCallback(
     (track: Track, context: PlaybackContext = { context_type: 'queue' }) => {
+      if (!ensurePlaybackAllowed()) return;
       if (isJamListenerRef.current) {
         showToast(
           'Bạn đang nghe chung trong phòng — hãy đề xuất bài hát cho chủ phòng hoặc rời phòng để nghe riêng.',
@@ -1003,11 +1035,12 @@ export function usePlaybackQueue({
       updateQueue((current) => appendToEndQueue(current, targetTrack, context));
       showToast(`Đã thêm “${track.title}” vào cuối hàng đợi.`);
     },
-    [insertManualYouTubeVideo, isJamListenerRef, openYouTube, resolveAudio, showToast, updateQueue],
+    [ensurePlaybackAllowed, insertManualYouTubeVideo, isJamListenerRef, openYouTube, resolveAudio, showToast, updateQueue],
   );
 
   const appendToQueue = useCallback(
     (track: QueueTrack, context: PlaybackContext = { context_type: 'queue' }) => {
+      if (!ensurePlaybackAllowed()) return;
       if (!isInAppTrack(track) && youtubeTrackSelection(track)) {
         appendToEndOfQueue(track, context);
         return;
@@ -1021,10 +1054,11 @@ export function usePlaybackQueue({
       updateQueue((current) => appendQueue(current, audio, context));
       showToast(`Đã thêm “${track.title}” vào hàng đợi.`);
     },
-    [appendToEndOfQueue, resolveAudio, showToast, updateQueue],
+    [appendToEndOfQueue, ensurePlaybackAllowed, resolveAudio, showToast, updateQueue],
   );
 
   const playRadio = useCallback(() => {
+    if (!ensurePlaybackAllowed()) return;
     const nativeLocalPool = localTracks.filter(isInAppTrack);
     if (nativeLocalPool.length > 0) {
       const currentQueue = queueRef.current;
@@ -1079,7 +1113,7 @@ export function usePlaybackQueue({
       if (youtubeSelection) closeYouTube();
       void player.load(audio, first.context);
     }
-  }, [closeYouTube, localTracks, openYouTube, radioPool, resolveAudio, updateQueue, youtubeSelection]);
+  }, [closeYouTube, ensurePlaybackAllowed, localTracks, openYouTube, radioPool, resolveAudio, updateQueue, youtubeSelection]);
 
   const removeLibraryTrackFromQueue = useCallback(
     (track: LocalTrack) => {
@@ -1096,6 +1130,7 @@ export function usePlaybackQueue({
 
   const playQueuedTrack = useCallback(
     (id: string, reason: EndReason = 'track_switched') => {
+      if (!ensurePlaybackAllowed()) return;
       const target = queueRef.current.entries.find((entry) => entry.id === id);
       if (!target) return;
       const audio = resolveAudio(target.track);
@@ -1120,7 +1155,7 @@ export function usePlaybackQueue({
       updateQueue((queue) => fillQueue({ ...queue, currentId: id }));
       void player.load(audio, target.context, reason);
     },
-    [closeYouTube, fillQueue, openYouTube, resolveAudio, updateQueue, youtubeControlsRef, youtubeSelection],
+    [closeYouTube, ensurePlaybackAllowed, fillQueue, openYouTube, resolveAudio, updateQueue, youtubeControlsRef, youtubeSelection],
   );
 
   const advance = useCallback(
@@ -1253,6 +1288,7 @@ export function usePlaybackQueue({
   ]);
 
   const togglePlayback = useCallback(() => {
+    if (!ensurePlaybackAllowed()) return;
     if (isJamListenerRef.current && !jamSyncDispatchingRef.current) return;
     if (youtubeSelection) {
       youtubeControlsRef.current?.toggle();
@@ -1274,6 +1310,7 @@ export function usePlaybackQueue({
       }
     }
   }, [
+    ensurePlaybackAllowed,
     isJamListenerRef,
     jamSyncDispatchingRef,
     localLibraryLoading,
@@ -1526,6 +1563,7 @@ export function usePlaybackQueue({
   const handlePlayAlbum = useCallback(
     (album: AlbumDetailData, tracks: Track[]) => {
       if (!tracks.length) return;
+      if (!ensurePlaybackAllowed()) return;
       const first = tracks[0];
       const isYt = first.provider === 'youtube' || Boolean(first.youtube_id);
       if (isYt) {
@@ -1554,7 +1592,7 @@ export function usePlaybackQueue({
       }
       showToast(`Bắt đầu phát album “${album.release_title}”.`);
     },
-    [openYouTube, playTrack, showToast],
+    [ensurePlaybackAllowed, openYouTube, playTrack, showToast],
   );
 
   const handlePlayAlbumTrack = useCallback(
@@ -1694,6 +1732,7 @@ export function usePlaybackQueue({
   const handleAddPlaylistToQueue = useCallback(
     (targetPlaylist: UserPlaylist) => {
       if (!targetPlaylist.videos.length) return;
+      if (!ensurePlaybackAllowed()) return;
       const tracks = targetPlaylist.videos.map((v) => playlistItemToTrack(v, targetPlaylist.name));
       const ytVideos = tracks
         .map((t) => youtubeTrackSelection(t))
@@ -1765,7 +1804,7 @@ export function usePlaybackQueue({
         showToast(`Đã thêm ${nativeAudioTracks.length} bài hát từ “${targetPlaylist.name}” vào hàng đợi.`);
       }
     },
-    [openYouTube, resolveAudio, showToast, syncYouTubeQueue, updateQueue],
+    [ensurePlaybackAllowed, openYouTube, resolveAudio, showToast, syncYouTubeQueue, updateQueue],
   );
 
   const hasQueueUpcoming = Boolean(nextQueueEntry(queueState, repeat));

@@ -208,7 +208,7 @@ export function registerArtworkProxyRoutes(
         }
 
         reply.header('Content-Type', contentType);
-        reply.header('Cache-Control', 'public, max-age=3600');
+        reply.header('Cache-Control', 'public, max-age=86400');
         reply.header('Content-Security-Policy', "default-src 'none'");
         reply.header('Cross-Origin-Resource-Policy', 'cross-origin');
         return reply.code(200).send(readResult.buffer);

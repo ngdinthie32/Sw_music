@@ -17,6 +17,7 @@ import {
   useCachedIntroOutroBounds,
 } from '../player/mvSkipStore';
 import type { LyricLine } from '../lyrics/sampleLyrics';
+import { usePlaybackProfile } from '../config/playbackProfile';
 
 const MANUAL_SCROLL_PAUSE_MS = 4500;
 const SKELETON_LINE_WIDTHS = ['68%', '86%', '54%', '79%', '62%', '88%', '48%', '72%'] as const;
@@ -54,6 +55,7 @@ interface SyncedLyricsViewProps {
   duration?: number;
   onSeek?: (seconds: number) => void;
   onOpenShareStudio?: () => void;
+  onRequireAuth?: () => void;
   embedded?: boolean;
 }
 
@@ -64,6 +66,7 @@ export function SyncedLyricsView({
   duration: propDuration,
   onSeek,
   onOpenShareStudio,
+  onRequireAuth,
   embedded = false,
 }: SyncedLyricsViewProps) {
   const activeLineRef = useRef<HTMLDivElement>(null);
@@ -92,16 +95,22 @@ export function SyncedLyricsView({
     ? duration
     : (track?.duration_ms ? Math.round(track.duration_ms / 1000) : 0);
 
+  const playbackProfile = usePlaybackProfile();
   const entry = useTrackLyrics(track);
   const offsetSec = useTrackLyricsOffset(track);
   const prevActiveIdxRef = useRef(-1);
   const ytVideoId = extractTrackYouTubeVideoId(track);
   const { introEnd, outroStart } = useCachedIntroOutroBounds(ytVideoId, effectiveDuration);
+  const remoteLyricsLocked = Boolean(
+    playbackProfile.requireAuthForPlayback
+      && !track?.lyricLines?.length
+      && lyricsStore.isRemoteLocked(),
+  );
 
   useEffect(() => {
-    if (!track) return;
+    if (!track || remoteLyricsLocked) return;
     void lyricsStore.ensureLyrics(track, effectiveDuration);
-  }, [track?.id, track?.title, track?.artist, track?.lyricLines]);
+  }, [remoteLyricsLocked, track?.id, track?.title, track?.artist, track?.lyricLines]);
 
   useEffect(() => {
     if (!track || !(effectiveDuration > 0)) return;
@@ -327,7 +336,24 @@ export function SyncedLyricsView({
         </div>
       )}
 
-      {track && (entry.status === 'loading' || entry.status === 'idle') && (
+      {track && remoteLyricsLocked && (
+        <div className="lyrics-empty-state" data-testid="lyrics-auth-gate">
+          <p className="lyrics-empty-title" role="status">
+            Đăng nhập để tải lời bài hát đồng bộ.
+          </p>
+          {onRequireAuth && (
+            <button
+              type="button"
+              className="lyrics-retry-btn"
+              onClick={onRequireAuth}
+            >
+              Đăng nhập
+            </button>
+          )}
+        </div>
+      )}
+
+      {track && !remoteLyricsLocked && (entry.status === 'loading' || entry.status === 'idle') && (
         <div
           className="lyrics-skeleton-wrap"
           role="status"
@@ -346,7 +372,7 @@ export function SyncedLyricsView({
         </div>
       )}
 
-      {track && (entry.status === 'not-found' || entry.status === 'error' || entry.status === 'instrumental') && (
+      {track && !remoteLyricsLocked && (entry.status === 'not-found' || entry.status === 'error' || entry.status === 'instrumental') && (
         <div className="lyrics-empty-state">
           <p className="lyrics-empty-title" role={entry.status === 'error' ? 'alert' : 'status'}>
             {entry.status === 'error'

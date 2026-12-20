@@ -67,6 +67,7 @@ import { cleanMusicTitle, youtubeWatchUrl } from '../player/trackSources';
 import { EqualizerBars } from './EqualizerBars';
 import { filterOnlineSearchResults, stripRedundantArtistPrefix } from './useUnifiedSearch';
 import './jam.css';
+import { usePlaybackProfile } from '../config/playbackProfile';
 
 const REACTION_BUTTONS: ReadonlyArray<{
   kind: JamReactionKind;
@@ -658,6 +659,8 @@ export function JamPanel({
   const [searchingOnline, setSearchingOnline] = useState(false);
   const [bubbles, setBubbles] = useState<FloatingBubble[]>([]);
   const [cooldownNowMs, setCooldownNowMs] = useState(() => Date.now());
+  const playbackProfile = usePlaybackProfile();
+  const jamLockedForGuest = playbackProfile.requireAuthForPlayback && !userId;
   const displayNameInputRef = useRef<HTMLInputElement>(null);
   const seenReactionIdsRef = useRef<Set<string>>(new Set());
   const bubbleTimersRef = useRef<Map<string, number>>(new Map());
@@ -771,7 +774,11 @@ export function JamPanel({
 
   useEffect(() => {
     const trimmed = songQuery.trim();
-    if (trimmed.length < 2 || localCatalogMatches.length >= 4) {
+    if (
+      (!playbackProfile.allowGuestOnlineSearch && !userId)
+      || trimmed.length < 2
+      || localCatalogMatches.length >= 4
+    ) {
       setOnlineResults([]);
       setSearchingOnline(false);
       return;
@@ -804,7 +811,7 @@ export function JamPanel({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [localCatalogMatches.length, songQuery]);
+  }, [localCatalogMatches.length, playbackProfile.allowGuestOnlineSearch, songQuery, userId]);
 
   const combinedSearchMatches = useMemo(() => {
     const seen = new Set<string>();
@@ -1001,6 +1008,27 @@ export function JamPanel({
 
       <div className="jam-body">
         {!room ? (
+          jamLockedForGuest ? (
+            <div className="jam-lobby" data-testid="jam-auth-gate">
+              <div className="jam-card jam-hero-card">
+                <div className="jam-hero-icon" aria-hidden="true">
+                  <Radio size={20} />
+                </div>
+                <h3>Đăng nhập để mở hoặc tham gia Nghe chung</h3>
+                <p>
+                  Phòng Nghe chung yêu cầu đăng nhập tài khoản để đồng bộ bài hát và nhận đề xuất thời gian thực.
+                </p>
+                <button
+                  type="button"
+                  className="jam-btn-primary"
+                  data-testid="jam-auth-login-btn"
+                  onClick={() => onRequireAuth?.()}
+                >
+                  <span>Đăng nhập ngay</span>
+                </button>
+              </div>
+            </div>
+          ) : (
           <div className="jam-lobby">
             <div className="jam-field-group">
               <label htmlFor="jam-display-name" className="jam-field-label">
@@ -1037,6 +1065,7 @@ export function JamPanel({
               </p>
             )}
           </div>
+          )
         ) : (
           <div className="jam-room-stage">
             {/* Floating GPU Reaction Stage */}

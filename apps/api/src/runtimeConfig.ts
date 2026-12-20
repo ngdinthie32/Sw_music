@@ -2,6 +2,7 @@ import {isIP} from 'node:net';
 import type {FastifyInstance} from 'fastify';
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const DOCKER_INTERNAL_SERVICE_HOST_RE = /^[a-z0-9-]+$/i;
 
 function isValidIpv4Octet(part: string): boolean {
   if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return false;
@@ -96,7 +97,13 @@ export function assertProductionConfig(env = process.env) {
     throw new Error('Set DATABASE_URL to a dedicated production database connection');
   }
   const sslModes = database.searchParams.getAll('sslmode');
-  const localDatabase = isLocalPeer(database.hostname.replace(/^\[|\]$/g, '')) || database.hostname === 'localhost';
+  const normalizedDbHost = database.hostname.replace(/^\[|\]$/g, '');
+  const dockerInternalDatabase =
+    env.ALLOW_DOCKER_INTERNAL_DB === 'true'
+    && normalizedDbHost.toLowerCase() !== 'localhost'
+    && isIP(normalizedDbHost) === 0
+    && DOCKER_INTERNAL_SERVICE_HOST_RE.test(normalizedDbHost);
+  const localDatabase = isLocalPeer(normalizedDbHost) || database.hostname === 'localhost' || dockerInternalDatabase;
   if (sslModes.length > 1 || (!localDatabase && sslModes[0] !== 'verify-full')) {
     throw new Error('Remote production DATABASE_URL requires sslmode=verify-full');
   }
