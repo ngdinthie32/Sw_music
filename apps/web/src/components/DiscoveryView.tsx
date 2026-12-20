@@ -40,6 +40,7 @@ import {
   type YouTubeVideo
 } from '../player/trackSources';
 import './discovery.css';
+import { usePlaybackProfile } from '../config/playbackProfile';
 
 export interface DiscoveryViewProps {
   tracks?: Track[];
@@ -500,12 +501,13 @@ export const DiscoveryView = memo(function DiscoveryView({
     personalizedExcludedIds,
   ]);
 
+  const playbackProfile = usePlaybackProfile();
   const radarArtists = useMemo(() => livePersonalized.topArtists.slice(0, 4), [livePersonalized.topArtists]);
   const radarArtistsKey = radarArtists.join(',');
   const radarVariant = ((shelfSeeds['artist_release_radar'] ?? 0) + visitSeed) % 10;
 
   useEffect(() => {
-    if (!radarArtistsKey) {
+    if (!radarArtistsKey || (playbackProfile.requireAuthForPlayback && !user)) {
       setRadarOnlineTracks([]);
       return;
     }
@@ -533,7 +535,7 @@ export const DiscoveryView = memo(function DiscoveryView({
     return () => {
       controller.abort();
     };
-  }, [radarArtistsKey, radarVariant]);
+  }, [playbackProfile.requireAuthForPlayback, radarArtistsKey, radarVariant, user]);
 
   const artistReleaseRadarShelf = useMemo<CuratedShelfData | null>(() => {
     if (radarArtists.length === 0) return null;

@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { createApp, type StampedEvent } from './app.js';
 import { pruneExpiredPasswordResets, pruneExpiredSessions } from './accounts.js';
+import { pruneYoutubeSearchCache } from './youtubeSearchCache.js';
 import type { ListeningEvent } from '@swmusic/contracts';
 import {assertProductionConfig, registerProductionTransport} from './runtimeConfig.js';
 const production = process.env.NODE_ENV === 'production';
@@ -22,6 +23,7 @@ const app=createApp({
         AND to_regclass('app.account_playlists') IS NOT NULL
         AND to_regclass('app.account_playlist_items') IS NOT NULL
         AND to_regclass('app.account_telemetry_consent') IS NOT NULL
+        AND to_regclass('app.youtube_search_cache') IS NOT NULL
         AND to_regclass('app.playable_tracks') IS NOT NULL
         AND to_regclass('telemetry.events') IS NOT NULL
         AND to_regclass('dw.fact_playback') IS NOT NULL
@@ -74,6 +76,7 @@ const sessionPruneTimer = setInterval(() => {
   const runQuery = (sql: string, params?: unknown[]) => pool.query(sql, params as any[]);
   void pruneExpiredSessions(runQuery).catch(() => {});
   void pruneExpiredPasswordResets(runQuery).catch(() => {});
+  void pruneYoutubeSearchCache(runQuery).catch(() => {});
 }, SESSION_PRUNE_INTERVAL_MS);
 sessionPruneTimer.unref();
 app.addHook('onClose',async()=>{

@@ -1,4 +1,6 @@
 .auth-page {
+  display: flex;
+  flex-direction: column;
   position: relative;
   min-height: 100%;
   padding: clamp(16px, 3vw, 28px) clamp(16px, 4vw, 36px) calc(36px + var(--safe-bottom));
@@ -38,6 +40,8 @@
 }
 
 .auth-brand {
+  display: inline-flex;
+  align-items: center;
   gap: 9px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -253,10 +257,22 @@
 }
 
 .account-field input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--tint-08);
+  background: #121217;
+  color: #f4f4f5;
   border-radius: 10px;
   height: 44px;
   padding: 10px 12px;
   font-size: 14.5px;
+  transition: border-color 140ms, box-shadow 140ms;
+}
+
+.account-field input:is(:focus, :focus-visible) {
+  outline: 2px solid transparent;
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 0 3px var(--tint-06);
 }
 
 .account-field small,
@@ -282,10 +298,31 @@
 .account-secondary {
   min-height: 44px;
   padding: 8px 18px;
+  border-radius: 999px;
   font-weight: 700;
 }
 
+.account-primary {
+  background: var(--cta-bg);
+  color: var(--cta-fg);
+
+  &:hover:not(:disabled) {
+    background: #e4e4e7;
+  }
+}
+
+.account-secondary {
+  border: 1px solid var(--border-strong);
+
+  &:hover:not(:disabled) {
+    background: var(--tint-08);
+    color: #f4f4f5;
+  }
+}
+
 .account-page {
+  max-width: 56rem;
+  margin-inline: auto;
   container-type: inline-size;
 }
 
@@ -304,6 +341,7 @@
   grid-template-columns: minmax(135px, 0.6fr) minmax(220px, 1.4fr);
   gap: 13px 24px;
   padding-block: 22px;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .account-section:last-child {

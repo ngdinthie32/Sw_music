@@ -42,9 +42,12 @@ import {
 } from '../player/trackSources';
 import type { PlayTrackFn } from './usePlaybackQueue';
 import { checkMobileViewport, type DesktopPanelId, type MobileSheetId } from './useSidebarLayout';
+import { usePlaybackProfile } from '../config/playbackProfile';
 
 export interface UseLiveJamSessionOptions {
   user: { id: string; displayName: string; email: string } | null;
+  sessionLoading?: boolean;
+  onRequireAuth?: () => void;
   activeTrack: Track | null;
   activePlaying: boolean;
   activeSeek: (sec: number) => void;
@@ -77,6 +80,8 @@ export interface UseLiveJamSessionOptions {
 
 export function useLiveJamSession({
   user,
+  sessionLoading = false,
+  onRequireAuth,
   activeTrack,
   activePlaying,
   activeSeek,
@@ -106,6 +111,9 @@ export function useLiveJamSession({
   pushMobileSheet,
   navigate,
 }: UseLiveJamSessionOptions) {
+  const playbackProfile = usePlaybackProfile();
+  const jamLockedForGuest = playbackProfile.requireAuthForPlayback && !user;
+
   // Tab-isolated sessionStorage Jam state (sw_jam_session_v1)
   const [jamSession, setJamSession] = useState<StoredJamSession | null>(() => readStoredJamSession());
   const jamSessionRef = useRef<StoredJamSession | null>(jamSession);
@@ -401,6 +409,11 @@ export function useLiveJamSession({
 
   const handleCreateJamRoom = useCallback(
     async (displayName: string) => {
+      if (jamLockedForGuest) {
+        setJamError('Vui lòng đăng nhập để mở phòng Nghe chung.');
+        onRequireAuth?.();
+        return;
+      }
       if (jamBusy) return;
       setJamBusy(true);
       setJamError(null);
@@ -469,11 +482,16 @@ export function useLiveJamSession({
         setJamBusy(false);
       }
     },
-    [jamBusy, showToast],
+    [jamBusy, jamLockedForGuest, onRequireAuth, showToast],
   );
 
   const handleJoinJamRoom = useCallback(
     async (rawCode: string, displayName: string) => {
+      if (jamLockedForGuest) {
+        setJamError('Vui lòng đăng nhập để tham gia phòng Nghe chung.');
+        onRequireAuth?.();
+        return;
+      }
       const cleanCode = normalizeJamCodeInput(rawCode);
       if (!cleanCode) {
         setJamError('Mã phòng gồm 6 chữ số (ví dụ: 482-916).');
@@ -558,7 +576,7 @@ export function useLiveJamSession({
         setJamBusy(false);
       }
     },
-    [showToast],
+    [jamLockedForGuest, onRequireAuth, showToast],
   );
 
   const handleLeaveJamRoom = useCallback(async () => {
@@ -878,6 +896,11 @@ export function useLiveJamSession({
   // Hydrate stored sessionStorage Jam session on tab reload & subscribe to SSE stream
   useEffect(() => {
     if (!jamSession) return;
+    if (playbackProfile.requireAuthForPlayback && sessionLoading) return;
+    if (jamLockedForGuest) {
+      resetJamState();
+      return;
+    }
     let active = true;
 
     if (!jamRoomRef.current || jamRoomRef.current.code !== jamSession.roomCode) {
@@ -949,7 +972,7 @@ export function useLiveJamSession({
       active = false;
       disconnect();
     };
-  }, [appendUniqueJamReaction, applyListenerJamSync, jamSession, resetJamState, showToast]);
+  }, [appendUniqueJamReaction, applyListenerJamSync, jamLockedForGuest, jamSession, playbackProfile.requireAuthForPlayback, resetJamState, sessionLoading, showToast]);
 
   // Host: automatically push /sync (400ms throttled) when discrete track, play/pause, or upcoming queue changes
   useEffect(() => {
@@ -989,6 +1012,13 @@ export function useLiveJamSession({
   useEffect(() => {
     const match = /^\/jam\/([^/?#]+)\/?$/i.exec(pathname);
     if (!match) return;
+    if (playbackProfile.requireAuthForPlayback) {
+      if (sessionLoading) return;
+      if (!user) {
+        navigate('/login', { replace: true, state: { from: pathname } });
+        return;
+      }
+    }
     const rawCode = decodeURIComponent(match[1]);
     const normalized = normalizeJamCodeInput(rawCode);
     navigate('/', { replace: true });
@@ -1003,7 +1033,7 @@ export function useLiveJamSession({
     }
     setJamError(null);
     setPendingJamInviteCode(normalized);
-  }, [isMobileViewport, navigate, pathname, pushDesktopPanel, pushMobileSheet]);
+  }, [isMobileViewport, navigate, pathname, playbackProfile.requireAuthForPlayback, pushDesktopPanel, pushMobileSheet, sessionLoading, user]);
 
   return {
     jamSession,

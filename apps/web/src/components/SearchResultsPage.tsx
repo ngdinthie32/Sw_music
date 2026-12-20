@@ -85,7 +85,7 @@ export function SearchResultsPage({
     setMobileQuery(rawQuery);
   }, [rawQuery]);
 
-  const { searchTerm, results, isSearchingOnline } = useUnifiedSearch({
+  const { searchTerm, results, isSearchingOnline, guestOnlineRestricted } = useUnifiedSearch({
     active: Boolean(rawQuery.trim()),
     query: rawQuery,
     albums,
@@ -322,6 +322,20 @@ export function SearchResultsPage({
       {mobileSearchForm}
       <header className="sr-header">
         <h1>Kết quả cho “{searchTerm}”</h1>
+        {guestOnlineRestricted && (
+          <p className="sr-guest-online-hint" data-testid="search-guest-online-hint">
+            Đang hiển thị kết quả từ kho tuyển chọn.{' '}
+            {onRequireAuth ? (
+              <button type="button" className="auth-switch-link" onClick={onRequireAuth}>
+                Đăng nhập để tìm trực tuyến
+              </button>
+            ) : (
+              <Link to="/login" className="auth-switch-link">
+                Đăng nhập để tìm trực tuyến
+              </Link>
+            )}
+          </p>
+        )}
         <div className="albums-filter-tabs" role="tablist" aria-label="Lọc loại kết quả">
           {(
             [

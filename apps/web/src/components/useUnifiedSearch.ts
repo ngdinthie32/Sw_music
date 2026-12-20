@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { isMusicTrackCandidate, type PlaybackContext, type Track } from '@swmusic/contracts';
+import { getPlaybackProfile, usePlaybackProfile } from '../config/playbackProfile';
 import type { AlbumDetailData, AlbumTrackItem } from './AlbumDetailView';
 import { CURATED_ALBUMS, albumTracksToAllPlayable } from '../data/curatedAlbums';
 import { ALL_CURATED_SHELVES, ALL_HOT_TRACKS } from '../data/curatedTracks';
@@ -536,6 +537,34 @@ export interface UseUnifiedSearchOptions {
 }
 
 /** Unified catalog + debounced YouTube search hook shared by Topbar dropdown, /search, and Command Palette. */
+let unifiedSearchAuthenticated = false;
+const unifiedSearchAuthListeners = new Set<() => void>();
+
+export function setUnifiedSearchAuthenticated(isAuthenticated: boolean, notify = true): void {
+  if (unifiedSearchAuthenticated === isAuthenticated) return;
+  unifiedSearchAuthenticated = isAuthenticated;
+  if (notify) {
+    for (const listener of unifiedSearchAuthListeners) {
+      listener();
+    }
+  }
+}
+
+function getUnifiedSearchAuthenticated(): boolean {
+  return unifiedSearchAuthenticated;
+}
+
+function subscribeUnifiedSearchAuth(listener: () => void): () => void {
+  unifiedSearchAuthListeners.add(listener);
+  return () => {
+    unifiedSearchAuthListeners.delete(listener);
+  };
+}
+
+export function isUnifiedSearchOnlineAllowed(): boolean {
+  return getPlaybackProfile().allowGuestOnlineSearch || unifiedSearchAuthenticated;
+}
+
 export function useUnifiedSearch({
   active,
   query,
@@ -550,6 +579,14 @@ export function useUnifiedSearch({
   const searchTerm = query.trim();
   const normalizedSearch = normalizeMusicQuery(searchTerm);
   const hasOverride = onlineTracksOverride !== undefined;
+  const playbackProfile = usePlaybackProfile();
+  const isUserAuthenticated = useSyncExternalStore(
+    subscribeUnifiedSearchAuth,
+    getUnifiedSearchAuthenticated,
+    getUnifiedSearchAuthenticated,
+  );
+  const onlineSearchAllowed = playbackProfile.allowGuestOnlineSearch || isUserAuthenticated;
+  const guestOnlineRestricted = !onlineSearchAllowed;
 
   const [fetchedOnlineTracks, setFetchedOnlineTracks] = useState<Track[]>([]);
   const [fetchedOnlineAlbums, setFetchedOnlineAlbums] = useState<OnlineAlbumResult[]>([]);
@@ -564,6 +601,12 @@ export function useUnifiedSearch({
 
   const triggerOnlineSearch = useCallback(async (rawText: string) => {
     if (hasOverride) return;
+    if (!onlineSearchAllowed) {
+      setFetchedOnlineTracks([]);
+      setFetchedOnlineAlbums([]);
+      setFetchingOnline(false);
+      return;
+    }
     const text = rawText.trim();
     const seq = ++searchSeq.current;
     searchController.current?.abort();
@@ -627,11 +670,11 @@ export function useUnifiedSearch({
         setFetchingOnline(false);
       }
     }
-  }, [hasOverride]);
+  }, [hasOverride, onlineSearchAllowed]);
 
   useEffect(() => {
     if (hasOverride) return;
-    if (!active || searchTerm.length < 2) {
+    if (!onlineSearchAllowed || !active || searchTerm.length < 2) {
       searchSeq.current += 1;
       searchController.current?.abort();
       setFetchedOnlineTracks([]);
@@ -659,7 +702,7 @@ export function useUnifiedSearch({
       window.clearTimeout(timer);
       searchController.current?.abort();
     };
-  }, [active, hasOverride, searchTerm, triggerOnlineSearch]);
+  }, [active, hasOverride, onlineSearchAllowed, searchTerm, triggerOnlineSearch]);
 
   const onlineTracks = onlineTracksOverride ?? fetchedOnlineTracks;
   const onlineAlbums = onlineAlbumsOverride ?? fetchedOnlineAlbums;
@@ -999,6 +1042,7 @@ export function useUnifiedSearch({
     normalizedSearch,
     results,
     isSearchingOnline,
+    guestOnlineRestricted,
     triggerOnlineSearch,
   };
 }

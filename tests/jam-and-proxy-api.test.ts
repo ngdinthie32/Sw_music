@@ -82,7 +82,7 @@ describe('Batch 7B & 7E-B API — /api/artwork-proxy (SSRF-proof) & /api/jam (SS
       });
       expect(okRes.statusCode).toBe(200);
       expect(okRes.headers['content-type']).toBe('image/jpeg');
-      expect(okRes.headers['cache-control']).toBe('public, max-age=3600');
+      expect(okRes.headers['cache-control']).toBe('public, max-age=86400');
       expect(okRes.headers['access-control-allow-origin']).toBe('http://localhost:5173');
       expect(okRes.headers['x-ratelimit-limit']).toBe('120');
       expect(okRes.rawPayload.byteLength).toBe(samplePngBytes.byteLength);
