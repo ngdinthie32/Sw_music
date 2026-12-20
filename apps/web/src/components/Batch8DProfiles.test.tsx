@@ -62,6 +62,13 @@ describe('Batch 8D — Dual Playback Profiles (public-3a vs personal-3p1) & 5 Gu
   }
 
   it('Profile public-3a (default): allows Guests to play YouTube in visible section.youtube-player, skips SponsorBlock fetch, and hides MV Auto-Skip setting', async () => {
+    __setPlaybackProfileForTest({
+      id: 'public-3a',
+      requireAuthForPlayback: false,
+      youtubeAudioOnly: false,
+      enableMvAutoSkip: false,
+      allowGuestOnlineSearch: true,
+    });
     const calledUrls: string[] = [];
     vi.stubGlobal(
       'fetch',
